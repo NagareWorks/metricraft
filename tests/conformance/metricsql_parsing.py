@@ -6,6 +6,8 @@ from parsing import ROOT, native
 
 POSITIVE = [
     'sum by(job)(rate(requests_total{status=~"5.."})) > 100',
+    'AVG by(job)(a, b, c,)', 'avg(a, b, c) without(job)',
+    'sum(a, b + c, rate(d[5m]))', 'max(min(a, b), c)', 'sum2(a, b)',
     'rate(up)', 'increase(up)', 'abs(up,)', 'sum(up,) by(job,)',
     'avg_over_time((a + b)[5m])', 'up[5m:2i]', 'up[:1m]', 'up[:]',
     'up[.5]', 'up[1.5m]', 'up[2m1h]', 'up[1h1h]', 'up[010]',
@@ -76,6 +78,7 @@ NEGATIVE = [
     '', 'up + @', 'up{job=api}', 'abs(up', 'a + bool b',
     'up @ 1 @ 2', 'up offset 1h[5m]', 'up[5m][1m]', 'up offset +1h',
     'a + fill(+1) b', '1e1_0', 'up[1+2]', 'up[step()]',
+    'sum(a,,b)', 'avg by(job)(a,b) without(zone)', 'avg(a,b) by(job) by(zone)',
     'up{job="bad\\q"}', 'a + on(job) on(zone) b',
     '-a*b[5m][1m]', '+a*b[5m][1m]', '-a*b offset 1h offset 2h',
     'rate(up[.5m])', 'up offset .5m', 'up[1h.5m]', 'up[1h:.5m]',
@@ -150,6 +153,10 @@ def check_results(client, start, report, compare):
     from metricraft import QueryBuilder as Q
     cases = [
         ('sum by(job)(rate(mc_requests_total))', [({'job': 'api'}, 15), ({'job': 'worker'}, 3)]),
+        ('avg(mc_temperature, mc_temperature * 2) by(job)',
+         [({'job': 'api'}, 22.5), ({'job': 'worker'}, 15)]),
+        ('sum without(instance)(mc_temperature{instance="a"}, mc_temperature{instance="b"})',
+         [({'job': 'api'}, 30)]),
         ('mc_missing default sum(mc_temperature)', [({}, 40)]),
         ('sum(mc_temperature) if mc_missing', []),
         ('sum(mc_temperature) ifnot mc_missing', [({}, 40)]),

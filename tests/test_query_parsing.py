@@ -149,6 +149,38 @@ def test_metricsql_parse_edit_and_release_share_unchanged_subtrees():
     assert Q.parse(edited.build('metricsql'), 'metricsql').build('metricsql') == edited.build('metricsql')
 
 
+@pytest.mark.parametrize(('source', 'grouping'), [
+    ('AVG by(job)(a, b, c,)', 'by'),
+    ('avg(a, b, c) without(job)', 'without'),
+])
+def test_metricsql_aggregate_edits_preserve_grouping_and_sibling_inputs(source, grouping):
+    original = Q.parse(source, 'metricsql')
+    assert original.node_kind() == 'aggregate'
+    left, middle, right = original.children()
+    before = left.avg(middle, right)
+    before = before.by('job') if grouping == 'by' else before.without('job')
+    assert original.build('metricsql') == before.build('metricsql')
+
+    edited = original.replace_at([1], Q.from_metric('replacement'), 'metricsql')
+    assert edited.at_path([0]).shares_node(left)
+    assert edited.at_path([2]).shares_node(right)
+    assert original.at_path([1]).shares_node(middle)
+    assert edited.build('metricsql') == f'avg {grouping} (job) (a, replacement, c)'
+    with pytest.raises(ParseError):
+        Q.parse(f'avg {grouping} (job) (a, b, c)', 'promql')
+    with pytest.raises(ValueError):
+        edited.build('promql')
+
+
+def test_metricsql_aggregate_parameters_are_not_extra_vector_inputs():
+    for source in ('topk(3, a, b)', 'quantile(0.5, a, b)', 'count_values("v", a, b)',
+                   'outliers_iqr(a, b)', 'avg(a, "b")', 'sum()'):
+        with pytest.raises(ParseError) as failure:
+            Q.parse(source, 'metricsql')
+        assert failure.value.kind == 'validation'
+    assert Q.parse('topk(3, a)', 'promql').build('promql') == 'topk (3, a)'
+
+
 @pytest.mark.parametrize('mode', ['promql', 'metricsql'])
 def test_parse_budgets_cover_both_dialects(mode):
     with pytest.raises(ParseError) as failure:

@@ -5,7 +5,7 @@ mod lexer;
 mod metricsql;
 mod names;
 mod numbers;
-mod regex;
+pub(super) mod regex;
 mod selectors;
 mod time;
 mod with;
@@ -126,6 +126,8 @@ impl Expr {
             options,
             work: 0,
             bindings: Vec::new(),
+            grouped_strings: 0,
+            matcher_references: 0,
         };
         let expr = parser.expression(-1, 0)?;
         if !matches!(parser.current().value, Value::End) {
@@ -161,6 +163,10 @@ struct Parser<'a> {
     work: usize,
     // A variable occurrence shares its typed reference, never an expanded value.
     bindings: Vec<(&'a str, with::Binding<'a>)>,
+    // Compare counters at WITH boundaries, before normalization discards
+    // parentheses. Independent sibling expressions never share a window.
+    grouped_strings: usize,
+    matcher_references: usize,
 }
 
 impl Parser<'_> {

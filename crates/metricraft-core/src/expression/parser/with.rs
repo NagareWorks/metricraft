@@ -72,6 +72,8 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn vm_with(&mut self, start: usize, depth: usize) -> Result<Expr> {
+        let groups = self.grouped_strings;
+        let matchers = self.matcher_references;
         self.expect("with")?;
         self.expect("(")?;
         if self.is(")") {
@@ -102,6 +104,9 @@ impl<'a> Parser<'a> {
         }
         self.expect(")")?;
         let body = self.expression(-1, depth + 1)?;
+        if self.grouped_strings != groups && self.matcher_references != matchers {
+            return Err(self.error(Error::Unsupported, "grouped strings in WITH matchers"));
+        }
         let mut definitions = Vec::with_capacity(self.bindings.len() - outer);
         for (name, binding) in self.bindings.split_off(outer) {
             let value = match binding {

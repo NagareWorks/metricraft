@@ -345,13 +345,47 @@ fn with_function_errors_keep_their_kind_and_respect_budgets() {
 }
 
 #[test]
+fn matcher_bindings_keep_one_reference_and_validate_at_the_value() {
+    let source = r#"WITH (s="api") up{job=s,service!=s}"#;
+    let expr = parse(source);
+    assert!(expr
+        .at_path(&[1, 1])
+        .unwrap()
+        .shares_node(&expr.at_path(&[1, 0, 1]).unwrap()));
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(expr.complexity().output_bytes, text.len());
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    assert!(Expr::parse("up{job=s}", Mode::PromQl).is_err());
+    for invalid in [
+        r#"WITH (s=1) up{job=s}"#,
+        r#"WITH (s="[") up{job=~s}"#,
+        "up{job=s}",
+    ] {
+        let error = Expr::parse(invalid, Mode::MetricsQl).unwrap_err();
+        assert_eq!(&invalid[error.start..error.end], "s");
+    }
+    let pattern = format!(r#"WITH (s="{}") up{{job=~s}}"#, "a".repeat(256));
+    let options = ParseOptions {
+        max_work: 4096,
+        ..Default::default()
+    };
+    assert_eq!(
+        Expr::parse_with_options(&pattern, Mode::MetricsQl, options)
+            .unwrap_err()
+            .kind,
+        ParseErrorKind::Limit
+    );
+}
+
+#[test]
 fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
         "WITH (f(x) = x) f(up) + f(2)",
         "WITH (f(x) = x) up",
         "WITH (x = up) x{job=\"api\"}",
         "WITH (x = up) {__name__=\"x\"}",
-        "WITH (s = \"api\") up{job=s}",
+        r#"WITH (s = "api") {__name__=s}"#,
+        r#"WITH (f(s) = up{job=~s}) f("a.*")"#,
         "WITH (x = job) sum by(x) (up)",
         "WITH (abs = up) ABS(other)",
         "WITH (start = 123) up @ START()",

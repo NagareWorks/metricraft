@@ -1,4 +1,6 @@
 //! Selector values remain decoded data; no query fragments cross into the AST.
+use super::super::{syntax, Kind, Type};
+use super::with::Binding;
 use super::{Expr, Mode, ParseErrorKind as Error, Parser, Result, Value};
 use std::borrow::Cow;
 
@@ -114,13 +116,9 @@ impl Parser<'_> {
         let mut alternatives = Vec::with_capacity(groups.len());
         for group in groups {
             alternatives.push(match common {
-                Some(name) if !group.has_name_filter => self.apply(
-                    start,
-                    "=",
-                    "__name__",
-                    name,
-                    std::slice::from_ref(&group.expr),
-                )?,
+                Some(name) if !group.has_name_filter => {
+                    self.literal_matcher(start, group.expr.clone(), "__name__", "=", name)?
+                }
                 _ => group.expr.clone(),
             });
         }
@@ -160,7 +158,7 @@ impl Parser<'_> {
                 }
                 self.check_metric_name(&mut exact_name, &label)?;
                 has_name_filter = true;
-                selector = self.apply(start, "=", "__name__", &label, &[selector])?;
+                selector = self.literal_matcher(start, selector, "__name__", "=", &label)?;
             } else {
                 if self.mode == Mode::PromQl && label == "__name__" && !metric.is_empty() {
                     return Err(self.error(Error::Validation, "metric name must not be set twice"));
@@ -173,35 +171,30 @@ impl Parser<'_> {
                     return Err(self.error(Error::Syntax, "expected a label matcher"));
                 }
                 self.index += 1;
-                let Value::String(value) = &self.current().value else {
-                    if let Value::Word(name) = self.tokens[self.index].value {
-                        if self.vm_binding(name)?.is_some() {
-                            return Err(
-                                self.error(Error::Unsupported, "WITH expansion in matcher values")
-                            );
+                if let Value::String(value) = &self.current().value {
+                    let value = value.clone();
+                    if label == "__name__" {
+                        has_name_filter = true;
+                        if op == "=" {
+                            if self.vm_expands_name(&value)? {
+                                return Err(self
+                                    .error(Error::Unsupported, "WITH expansion in metric names"));
+                            }
+                            self.check_metric_name(&mut exact_name, &value)?;
                         }
                     }
+                    if matches!(op.as_str(), "=~" | "!~") {
+                        self.charge(value.len().saturating_mul(32))?;
+                        super::regex::validate(&value)
+                            .map_err(|(kind, message)| self.error(kind, message))?;
+                    }
+                    self.index += 1;
+                    selector = self.literal_matcher(start, selector, &label, &op, &value)?;
+                } else if self.mode == Mode::MetricsQl {
+                    selector = self.bound_matcher(start, selector, &label, &op)?;
+                } else {
                     return Err(self.error(Error::Syntax, "expected a quoted matcher value"));
-                };
-                let value = value.clone();
-                if label == "__name__" {
-                    has_name_filter = true;
-                    if op == "=" {
-                        if self.vm_expands_name(&value)? {
-                            return Err(
-                                self.error(Error::Unsupported, "WITH expansion in metric names")
-                            );
-                        }
-                        self.check_metric_name(&mut exact_name, &value)?;
-                    }
                 }
-                if matches!(op.as_str(), "=~" | "!~") {
-                    self.charge(value.len().saturating_mul(32))?;
-                    super::regex::validate(&value)
-                        .map_err(|(kind, message)| self.error(kind, message))?;
-                }
-                self.index += 1;
-                selector = self.apply(start, &op, &label, &value, &[selector])?;
             }
             if self.mode == Mode::MetricsQl && self.is("+") {
                 return Err(self.error(
@@ -220,13 +213,89 @@ impl Parser<'_> {
         })
     }
 
+    // After a reference, literals are editable children too. Keep shorthand
+    // and names inherited across alternatives under the same edit checks.
+    fn literal_matcher(
+        &mut self,
+        start: usize,
+        selector: Expr,
+        label: &str,
+        op: &str,
+        value: &str,
+    ) -> Result<Expr> {
+        if matches!(
+            selector.0.kind,
+            Kind::Extra(super::super::Extra::Matcher(..))
+        ) {
+            let literal = self.apply(start, "string", value, "", &[])?;
+            self.checked_matcher(start, label, op, selector, literal)
+        } else {
+            self.apply(start, op, label, value, &[selector])
+        }
+    }
+
+    fn bound_matcher(
+        &mut self,
+        start: usize,
+        selector: Expr,
+        label: &str,
+        op: &str,
+    ) -> Result<Expr> {
+        let Value::Word(name) = self.tokens[self.index].value else {
+            return Err(self.error(
+                Error::Syntax,
+                "expected a quoted matcher value or WITH name",
+            ));
+        };
+        let Some(slot) = self.vm_binding(name)? else {
+            return Err(self.error(Error::Validation, "unbound WITH matcher value"));
+        };
+        if label == "__name__" {
+            return Err(self.error(Error::Unsupported, "WITH expansion in metric names"));
+        }
+        let (reference, binding) = match &self.bindings[slot].1 {
+            Binding::Value { reference, value } => (reference.clone(), Some(value.clone())),
+            Binding::Parameter(reference) => (reference.clone(), None),
+            Binding::Function(_) => {
+                return Err(self.error(Error::Unsupported, "function in matcher value"))
+            }
+        };
+        if reference.0.ty != Type::String {
+            return Err(self.error(Error::Validation, "matcher value requires a string binding"));
+        }
+        if matches!(op, "=~" | "!~") {
+            let Some(Kind::String(pattern)) = binding.as_ref().map(|expr| &expr.0.kind) else {
+                return Err(self.error(
+                    Error::Unsupported,
+                    "regex matcher requires a literal WITH binding",
+                ));
+            };
+            self.charge(pattern.len().saturating_mul(32))?;
+            super::regex::validate(pattern).map_err(|(kind, message)| self.error(kind, message))?;
+        }
+        self.matcher_references += 1;
+        self.index += 1;
+        self.checked_matcher(start, label, op, selector, reference)
+    }
+
+    fn checked_matcher(
+        &mut self,
+        start: usize,
+        label: &str,
+        op: &str,
+        selector: Expr,
+        reference: Expr,
+    ) -> Result<Expr> {
+        self.charge(label.len() + op.len() + 3)?;
+        let result = syntax::bound_matcher(label, op, &[selector, reference])
+            .map_err(|message| self.error(Error::Validation, message))?;
+        self.checked_expr(start, self.tokens[self.index - 1].end, result)
+    }
+
     fn check_metric_name(&self, previous: &mut Cow<'_, str>, value: &str) -> Result<()> {
         if self.mode == Mode::MetricsQl {
-            // Upstream treats an empty earlier name as unset, but rejects a
-            // different name (including empty) after a nonempty exact name.
-            if !previous.is_empty() && previous.as_ref() != value {
-                return Err(self.error(Error::Validation, "conflicting exact metric names"));
-            }
+            super::super::selector::check_exact_name(previous, value)
+                .map_err(|message| self.error(Error::Validation, message))?;
             if previous.is_empty() {
                 *previous = Cow::Owned(value.to_owned());
             }

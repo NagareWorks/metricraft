@@ -268,9 +268,35 @@ Computed exact `__name__` matchers are rejected in typed scopes because
 the resulting metric name could refer to a parameter.
 String-valued `WITH` bodies render without parentheses so VM can substitute them.
 
-Use simple names and a nonempty binding list. Substitution in selectors,
-grouping and matching labels, and durations remains unsupported, as do
-function names that conflict with aggregate syntax. PromQL rejects `WITH`.
+Use simple names and a nonempty binding list. PromQL rejects `WITH`.
+
+### Edit a WITH matcher
+
+Change one binding to update all filters that refer to it. The selector
+retains its symbolic references, so the edit can share the entire selector.
+
+```python
+from metricraft import QueryBuilder as Q
+
+source = 'WITH (service = "api") up{job=service,owner!=service}'
+query = Q.parse(source, "metricsql")
+updated = query.replace_at([0], Q.from_string("worker"))
+assert updated.at_path([1]).shares_node(query.at_path([1]))
+assert 'job=service,owner!=service' in updated.build()
+assert 'service = "worker"' in updated.build()
+```
+
+Use string bindings or string parameters with `=` and `!=`. For `=~` and
+`!~`, bind the pattern directly to a quoted string, as in
+`WITH (rx = "api|worker") up{job=~rx}`. Regex aliases and parameters,
+computed matcher strings, dynamic metric names, whole filter lists,
+grouping and vector matching label substitutions, durations and function
+names that conflict with aggregate syntax remain unsupported.
+When editing a selector with bound filters, keep `__name__` values literal.
+An explicit metric and exact name filters must agree within each `or` branch.
+Avoid grouped strings anywhere inside a `WITH` that substitutes label values.
+VM substitutes strings before it removes parentheses, and the parser
+conservatively rejects this combination even across aliases.
 
 ### Selector alternatives
 

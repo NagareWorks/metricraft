@@ -2,6 +2,15 @@
 use super::{identifier, quote_len, valid_name, Result};
 use std::sync::Arc;
 
+// VM treats an empty earlier name as unset, but a later empty name
+// conflicts with an existing nonempty one.
+pub(super) fn check_exact_name(previous: &str, next: &str) -> Result<()> {
+    if !previous.is_empty() && previous != next {
+        return Err("conflicting exact metric names".into());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Selector {
     pub name: Arc<str>,

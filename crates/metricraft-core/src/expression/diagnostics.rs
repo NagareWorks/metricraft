@@ -183,8 +183,18 @@ pub(super) fn inspect(
     let mut or_count = 0;
     let mut comparisons = false;
     let mut arithmetic = false;
+    // Plain matchers have their own shared chains. Computed matchers are
+    // expression nodes and have already been deduplicated by identity.
+    let mut labels: BTreeSet<_> = matchers.iter().map(|m| m.label.as_ref()).collect();
+    let mut matcher_count = matchers.len();
+    let mut regex = matchers.iter().any(|m| matches!(m.op, "=~" | "!~"));
     for expr in &nodes {
         match &expr.0.kind {
+            Kind::Extra(super::Extra::Matcher(_, label, op, ..)) => {
+                labels.insert(label.as_str());
+                matcher_count += 1;
+                regex |= matches!(*op, "=~" | "!~");
+            }
             Kind::Selector(s) if !s.name.is_empty() => {
                 metrics.insert(s.name.as_ref());
             }
@@ -203,9 +213,8 @@ pub(super) fn inspect(
             _ => {}
         }
     }
-    let labels: BTreeSet<_> = matchers.iter().map(|m| m.label.as_ref()).collect();
     let mut issues = Vec::new();
-    if matchers.iter().any(|m| matches!(m.op, "=~" | "!~")) {
+    if regex {
         issues.push("Contains regex label matchers (potentially expensive)");
     }
     if or_count > 3 {
@@ -263,7 +272,7 @@ pub(super) fn inspect(
             ",\"function_count\":{function_count},\"function_types\":"
         )?;
         out.strings(functions.iter().copied())?;
-        write!(out, "}},\"complexity\":{{\"depth\":{},\"node_count\":{},\"matcher_count\":{},\"function_count\":{function_count},\"expanded_nodes\":{},\"output_bytes\":{},\"complexity_score\":{score},\"complexity_level\":\"{level}\"}},\"performance\":{{\"issue_count\":{},\"potential_issues\":", depths[0].unwrap(), nodes.len(), matchers.len(), root.complexity().expanded_nodes, root.complexity().output_bytes, issues.len())?;
+        write!(out, "}},\"complexity\":{{\"depth\":{},\"node_count\":{},\"matcher_count\":{matcher_count},\"function_count\":{function_count},\"expanded_nodes\":{},\"output_bytes\":{},\"complexity_score\":{score},\"complexity_level\":\"{level}\"}},\"performance\":{{\"issue_count\":{},\"potential_issues\":", depths[0].unwrap(), nodes.len(), root.complexity().expanded_nodes, root.complexity().output_bytes, issues.len())?;
         out.strings(issues.iter().copied())?;
         out.write_str(",\"range_durations\":")?;
         out.strings(ranges.iter().copied())?;

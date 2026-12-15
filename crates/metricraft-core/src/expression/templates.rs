@@ -49,6 +49,9 @@ pub(super) struct TypeChecks<'a> {
     dynamic_call: Option<&'a str>,
     captured: Option<&'a str>,
     computed_metric: bool,
+    grouped_string: bool,
+    matcher_reference: bool,
+    checked_patterns: HashSet<&'a str>,
     earlier_params: HashSet<&'a str>,
     modifier_labels: HashSet<&'a str>,
     bindings: HashSet<Cow<'a, str>>,
@@ -112,7 +115,46 @@ impl<'a> TypeChecks<'a> {
         Ok(())
     }
 
+    pub(super) fn grouped_string(&mut self) -> Result<()> {
+        self.grouped_string = true;
+        self.validate()
+    }
+
+    pub(super) fn matcher_reference(&mut self) -> Result<()> {
+        self.matcher_reference = true;
+        self.validate()
+    }
+
+    // Revalidate after edits, including moves between lexical scopes.
+    pub(super) fn bound_pattern(&mut self, scopes: &[Scope<'a>], value: &'a Expr) -> Result<()> {
+        let mut binding = value;
+        if let Kind::Template(Template::Reference(name, ..)) = &value.0.kind {
+            for scope in scopes.iter().rev() {
+                match scope {
+                    Scope::Parameters(params) if params.names.contains(name) => break,
+                    Scope::Bindings(values) => {
+                        if let Some((_, expr)) = values.iter().rev().find(|(key, _)| key == name) {
+                            binding = expr;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let Kind::String(pattern) = &binding.0.kind else {
+            return Err("regex matcher requires a literal WITH binding".into());
+        };
+        if self.checked_patterns.insert(pattern) {
+            super::parser::regex::validate(pattern).map_err(|(_, message)| message.to_owned())?;
+        }
+        Ok(())
+    }
+
     fn validate(&self) -> Result<()> {
+        if self.grouped_string && self.matcher_reference {
+            return Err("grouped strings cannot be substituted in WITH matchers".into());
+        }
         if self.inferred {
             if self.computed_metric {
                 return Err("computed metric name may capture a typed WITH binding".into());

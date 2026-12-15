@@ -4,7 +4,18 @@ import subprocess
 
 from parsing import ROOT, native
 
-POSITIVE = [
+WITH_VALUES = [
+    'WITH (x = up) x', 'WiTh (x = y, y = 1, z = x + x,) z + y',
+    'WITH (x = up) (WITH (x = x + 1) x) + x', '(WITH (x = up) x)[5m]',
+    'WITH (r = up[5m]) rate(r)', 'WITH (s = "api") s',
+    'WITH (x = 1, X = 2) x + X', 'WITH (x = up) x[5m]',
+    'WITH (r = rate(http_requests_total[5m]), threshold = 10) sum by(job) (r) > threshold',
+    'WITH (sum = up) (sum) or down', 'WITH (fill = up) down or (fill)',
+    'WITH (fill = up) down or (fill offset 1h)', 'WITH (fill = up) down or (fill @ 100)',
+    'WITH (s = "outer") ("a" + (WITH (s = "inner") s)) + s',
+]
+
+POSITIVE = WITH_VALUES + [
     'sum by(job)(rate(requests_total{status=~"5.."})) > 100',
     'rate(up)', 'increase(up)', 'abs(up,)', 'sum(up,) by(job,)',
     'avg_over_time((a + b)[5m])', 'up[5m:2i]', 'up[:1m]', 'up[:]',
@@ -73,6 +84,8 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (x = up, x = down) x', 'WITH (x = ) x', 'WITH (x=up)', 'WITH (x up) x',
+    'WITH (sum=up) sum or x', 'WITH (x=up) x[5m][5m]',
     '', 'up + @', 'up{job=api}', 'abs(up', 'a + bool b',
     'up @ 1 @ 2', 'up offset 1h[5m]', 'up[5m][1m]', 'up offset +1h',
     'a + fill(+1) b', '1e1_0', 'up[1+2]', 'up[step()]',
@@ -95,7 +108,10 @@ NEGATIVE += ['up {} {} {}'.format(op, matching, name)
 NEGATIVE += ['up {} on(job) group_left(zone) {}'.format(op, name)
              for op in ('+', '*', '==') for name in ('prefix', 'PREFIX')]
 UNSUPPORTED = [
-    'WITH (x = up) x', 'up{job="api" or job="work"+"er"}',
+    'WITH (f(x) = x) f(up)', 'WITH () up', 'WITH (x = up) x{job="api"}',
+    'WITH (x = up) {__name__="x"}', 'WITH (s = "api") up{job=s}',
+    'WITH (start = 123) up @ START()', 'WITH (END = 123) up @ END()',
+    'up{job="api" or job="work"+"er"}',
     'a + fill_left(0) fill_right(-1) b',
     'up{job="a"+"b"}', 'abs(up) keep_metric_names', 'sum(up) limit 1',
     'up offset 1h-5m', 'up @ (end()-1)', '1m', '1MiB', '0x1E+2',
@@ -130,16 +146,19 @@ def check(env):
             if not (reference['ok'] and status == 'ok'):
                 failures.append((source, reference, result))
                 continue
-            normalized.append(value)
+            normalized.append((source, value, reference))
         elif index < len(POSITIVE) + len(NEGATIVE):
             if not (not reference['ok'] and status == 'err'):
                 failures.append((source, reference, result))
         else:
             if not (reference['ok'] and (status, kind) == ('err', 'Unsupported')):
                 failures.append((source, reference, result))
-    for source, result in zip(normalized, oracle(normalized, env)):
+    rendered = oracle([text for _, text, _ in normalized], env)
+    for (source, text, reference), result in zip(normalized, rendered):
         if not result['ok']:
-            failures.append((source, result))
+            failures.append((source, text, result))
+        elif source in WITH_VALUES and result['expanded'] != reference['expanded']:
+            failures.append((source, text, reference['expanded'], result['expanded']))
     assert not failures, failures
     print('Native MetricsQL parsing: {} valid roundtrips, {} invalid, {} unsupported witnesses.'.format(
         len(POSITIVE), len(NEGATIVE), len(UNSUPPORTED)))
@@ -149,6 +168,9 @@ def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        ('WITH (m = mc_temperature, total = sum(m)) total + total', [({}, 80)]),
+        ('WITH (m = mc_temperature) (WITH (m = m * 2) sum(m)) + sum(m)', [({}, 120)]),
+        ('(WITH (mc_temperature = vector(7)) sum(mc_temperature)) + sum(mc_temperature)', [({}, 47)]),
         ('sum by(job)(rate(mc_requests_total))', [({'job': 'api'}, 15), ({'job': 'worker'}, 3)]),
         ('mc_missing default sum(mc_temperature)', [({}, 40)]),
         ('sum(mc_temperature) if mc_missing', []),

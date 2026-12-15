@@ -117,7 +117,7 @@ fn parse_arguments_limits_and_dialect_fail_without_partial_handles() {
         assert_eq!(info.kind, 0);
         assert!(mc_expr_parse(b"up".as_ptr(), 2, 99, ptr::null(), &mut info).is_null());
         assert!(message().contains("query mode"));
-        let source = b"WITH (x = up) x";
+        let source = b"WITH (f(x) = x) f(up)";
         assert!(mc_expr_parse(source.as_ptr(), source.len(), 1, ptr::null(), &mut info).is_null());
         assert_eq!(info.kind, 4);
         assert!(message().contains("MetricsQL WITH"));
@@ -168,7 +168,7 @@ fn parsing_errors_are_per_call_and_thread_local() {
 #[test]
 fn metricsql_uses_the_existing_counted_entrypoint_and_owns_its_source() {
     unsafe {
-        let mut source = b"sum(rate(up)) > 10".to_vec();
+        let mut source = b"WITH (m = up) sum(rate(m)) > 10".to_vec();
         let mut info = McParseErrorInfo::default();
         let expr = mc_expr_parse(source.as_ptr(), source.len(), 1, ptr::null(), &mut info);
         assert!(!expr.is_null(), "{}", message());
@@ -179,7 +179,7 @@ fn metricsql_uses_the_existing_counted_entrypoint_and_owns_its_source() {
         assert!(!output.is_null(), "{}", message());
         assert_eq!(
             CStr::from_ptr(output).to_str().unwrap(),
-            "(sum (rate(up)) > 10)"
+            "WITH (m = up) ((sum (rate(m)) > 10))"
         );
         mc_string_free(output);
         assert!(mc_expr_build(expr, 0).is_null());

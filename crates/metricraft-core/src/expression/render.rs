@@ -1,5 +1,6 @@
 //! One syntax emitter supplies both cached expansion sizes and iterative rendering.
 use super::selector::{Matcher, Selector};
+use super::templates::Template;
 use super::{comparison, identifier, quote, quote_len, Expr, Kind, Mode, Result, Type};
 use std::fmt::{self, Write};
 
@@ -120,6 +121,41 @@ fn arguments<'a>(values: &'a [Expr], emit: &mut impl FnMut(Part<'a>)) {
     }
 }
 
+// A WITH body owns the rest of its expression. Delimit it before appending
+// operators or rollups so a following sibling cannot enter the binding scope.
+fn is_with(value: &Expr) -> bool {
+    matches!(value.0.kind, Kind::Template(Template::With(..)))
+}
+
+fn operand<'a>(value: &'a Expr, group: bool, emit: &mut impl FnMut(Part<'a>)) {
+    // Rollup suffixes leave the first token exposed, e.g. "or fill offset 1h".
+    // Stop at an explicit group or any node that supplies its own leading token.
+    let mut first = value;
+    while let Kind::Offset(child, _)
+    | Kind::At(child, _)
+    | Kind::Range(child, _)
+    | Kind::KeepNames(child) = &first.0.kind
+    {
+        first = child;
+    }
+    // A bare reference cannot use the __name__ escape for modifier-like
+    // identifiers. Parentheses keep it in expression position on either side.
+    // Computed selector strings instead require bare names (prefix + "...").
+    let group = group
+        || matches!(
+            &first.0.kind,
+            Kind::Template(Template::Reference(name, _, false))
+                if first.0.ty != Type::String && !identifier(name, true)
+        );
+    if group {
+        emit(Part::Text("("));
+    }
+    emit(Part::Child(value));
+    if group {
+        emit(Part::Text(")"));
+    }
+}
+
 fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
     use Part::*;
     match kind {
@@ -144,7 +180,8 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
             let grouped = matches!(
                 child.0.kind,
                 Kind::Unary(..) | Kind::Offset(..) | Kind::At(..)
-            ) || matches!(child.0.kind, Kind::Number(n) if n.is_sign_negative());
+            ) || matches!(child.0.kind, Kind::Number(n) if n.is_sign_negative())
+                || is_with(child);
             if grouped {
                 emit(Text("("));
             }
@@ -186,9 +223,11 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
         }
         Kind::Binary(binary) => {
             if binary.lhs.0.ty == Type::String {
-                emit(Child(&binary.lhs));
+                // String concatenations flatten, so either side may acquire
+                // a following sibling when nested inside another concatenation.
+                operand(&binary.lhs, is_with(&binary.lhs), &mut emit);
                 emit(Text(" + "));
-                emit(Child(&binary.rhs));
+                operand(&binary.rhs, is_with(&binary.rhs), &mut emit);
                 return;
             }
             emit(Text("("));
@@ -205,13 +244,8 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
                 &binary.lhs.0.kind,
                 Kind::Extra(super::Extra::Offset(..))
             ) || matches!(&binary.lhs.0.kind, Kind::At(child, _) if matches!(child.0.kind, Kind::Extra(super::Extra::Offset(..))));
-            if protect_sign || protect_offset {
-                emit(Text("("));
-            }
-            emit(Child(&binary.lhs));
-            if protect_sign || protect_offset {
-                emit(Text(")"));
-            }
+            let group_left = protect_sign || protect_offset || is_with(&binary.lhs);
+            operand(&binary.lhs, group_left, &mut emit);
             emit(Text(" "));
             emit(Text(&binary.op));
             if binary.return_bool {
@@ -250,7 +284,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
                 }
             }
             emit(Text(" "));
-            emit(Child(&binary.rhs));
+            operand(&binary.rhs, false, &mut emit);
             emit(Text(")"));
         }
         Kind::KeepNames(child) => {
@@ -273,7 +307,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
             emit(Text("]"));
         }
         Kind::Offset(child, window) => {
-            let grouped = matches!(child.0.kind, Kind::Unary(..));
+            let grouped = matches!(child.0.kind, Kind::Unary(..)) || is_with(child);
             if grouped {
                 emit(Text("("));
             }
@@ -285,7 +319,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
             emit(Text(window));
         }
         Kind::At(child, value) => {
-            let grouped = matches!(child.0.kind, Kind::Unary(..));
+            let grouped = matches!(child.0.kind, Kind::Unary(..)) || is_with(child);
             if grouped {
                 emit(Text("("));
             }

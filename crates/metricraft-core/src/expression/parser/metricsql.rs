@@ -136,6 +136,9 @@ impl Parser<'_> {
     fn vm_at(&mut self, start: usize, expr: Expr) -> Result<Expr> {
         let value = if self.is("start") || self.is("end") {
             let value = self.current().text().to_ascii_lowercase();
+            if let Value::Word(name) = self.tokens[self.index].value {
+                self.vm_check_call(name, &value)?;
+            }
             self.index += 1;
             self.expect("(")?;
             self.expect(")")?;

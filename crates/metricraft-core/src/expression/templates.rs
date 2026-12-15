@@ -14,7 +14,7 @@ pub(super) enum Scope<'a> {
     Parameters(&'a [String]),
 }
 
-fn symbol(name: &str) -> bool {
+pub(super) fn symbol(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
         && chars.all(|c| c.is_alphanumeric() || c == '_')

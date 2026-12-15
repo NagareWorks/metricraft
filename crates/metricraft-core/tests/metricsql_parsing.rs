@@ -183,9 +183,106 @@ fn builder_signed_operands_keep_their_own_multiplicative_scope_in_vm() {
 }
 
 #[test]
+fn with_bindings_resolve_in_order_and_share_references_without_expansion() {
+    let expr = parse("WiTh (x = y, y = 1, z = x + x,) z + y");
+    let children = expr.children();
+    assert_eq!(children[0].node_kind(), "selector"); // y is still a metric here.
+    assert_eq!(children[3].children()[1].value_type(), "scalar");
+    let uses = children[2].children();
+    assert!(uses[0].shares_node(&uses[1]));
+    assert!(!uses[0].shares_node(&children[0]));
+    assert_eq!(
+        expr.build(Mode::MetricsQl).unwrap(),
+        "WITH (x = y, y = 1, z = (x + x)) ((z + y))"
+    );
+    assert!(expr.build(Mode::PromQl).is_err());
+    let nested = parse("WITH (x = up) (WITH (x = x + 1) x) + x");
+    let outer = nested.at_path(&[1, 1]).unwrap();
+    assert!(nested.at_path(&[1, 0, 0, 0]).unwrap().shares_node(&outer));
+    assert!(!nested.at_path(&[1, 0, 1]).unwrap().shares_node(&outer));
+}
+
+#[test]
+fn with_scope_ends_before_an_outer_operator_or_range() {
+    for (source, expected) in [
+        (
+            "WITH (sum = up) (sum) or down",
+            "WITH (sum = up) (((sum) or down))",
+        ),
+        (
+            "WITH (fill = up) down or (fill)",
+            "WITH (fill = up) ((down or (fill)))",
+        ),
+        (
+            "WITH (fill = up) down or (fill offset 1h)",
+            "WITH (fill = up) ((down or (fill offset 1h)))",
+        ),
+        (
+            "WITH (fill = up) down or (fill @ 100)",
+            "WITH (fill = up) ((down or (fill @ 100)))",
+        ),
+        (
+            r#"WITH (s = "outer") ("a" + (WITH (s = "inner") s)) + s"#,
+            r#"WITH (s = "outer") ("a" + (WITH (s = "inner") (s)) + s)"#,
+        ),
+        ("(WITH (x = up) x) + x", "((WITH (x = up) (x)) + x)"),
+        ("(WITH (x = up) x)[5m]", "(WITH (x = up) (x))[5m]"),
+        ("WITH (x = up[5m]) rate(x)", "WITH (x = up[5m]) (rate(x))"),
+    ] {
+        let expr = parse(source);
+        let text = expr.build(Mode::MetricsQl).unwrap();
+        assert_eq!(text, expected);
+        assert_eq!(expr.complexity().output_bytes, text.len());
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    }
+}
+
+#[test]
+fn with_errors_and_budgets_are_explicit() {
+    let duplicate = Expr::parse("WITH (x=1,x=2) x", Mode::MetricsQl).unwrap_err();
+    assert_eq!(
+        (duplicate.kind, duplicate.start, duplicate.end),
+        (ParseErrorKind::Validation, 10, 11)
+    );
+    for source in [
+        "WITH (x = ) x",
+        "WITH (x=up)",
+        "WITH (x up) x",
+        "WITH (sum=up) sum or x",
+    ] {
+        assert_eq!(
+            Expr::parse(source, Mode::MetricsQl).unwrap_err().kind,
+            ParseErrorKind::Syntax
+        );
+    }
+    for options in [
+        ParseOptions {
+            max_depth: 2,
+            ..Default::default()
+        },
+        ParseOptions {
+            max_work: 20,
+            ..Default::default()
+        },
+    ] {
+        let err =
+            Expr::parse_with_options("WITH (x=up) WITH (y=x) y + y", Mode::MetricsQl, options)
+                .unwrap_err();
+        assert_eq!(err.kind, ParseErrorKind::Limit);
+    }
+}
+
+#[test]
 fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
-        "WITH (x = up) x",
+        "WITH (f(x) = x) f(up)",
+        "WITH (x = up) x{job=\"api\"}",
+        "WITH (x = up) {__name__=\"x\"}",
+        "WITH (s = \"api\") up{job=s}",
+        "WITH (x = job) sum by(x) (up)",
+        "WITH (abs = up) ABS(other)",
+        "WITH (start = 123) up @ START()",
+        "WITH (END = 123) up @ END()",
         "up{job=\"a\"+\"b\"}",
         "abs(up) keep_metric_names",
         "up offset 1h-5m",

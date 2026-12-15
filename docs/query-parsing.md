@@ -203,6 +203,34 @@ assert updated.at_path([0]).shares_node(original.at_path([0]))
 text = updated.build("metricsql")
 ```
 
+### Edit a WITH binding
+
+The parser keeps each definition and its typed references. For example, a
+dashboard can change a shared threshold once and keep the alert body intact.
+
+```python
+from metricraft import QueryBuilder as Q
+
+saved = "WITH (r = rate(requests_total[5m]), threshold = 100) sum(r) > threshold"
+alert = Q.parse(saved, mode="metricsql")
+updated = alert.replace_at([1], Q.from_scalar(200), mode="metricsql")
+assert updated.at_path([2]).shares_node(alert.at_path([2]))
+assert updated.build() == "WITH (r = rate(requests_total[5m]), threshold = 200) ((sum (r) > threshold))"
+```
+
+Children are the values in declaration order, then the body. Names are
+case-sensitive. Each value sees earlier bindings and outer scopes. An inner
+binding can shadow an outer one. A bare name with no visible binding is a
+metric. Repeated uses share a reference node and the parser never expands
+the definition into each use. A detached reference needs its enclosing scope
+to build.
+
+This subset accepts nonempty lists of value bindings with simple names.
+Function templates and substitutions inside selectors, grouping and matching
+labels, and durations remain unsupported. PromQL rejects `WITH` expressions.
+
+### Selector alternatives
+
 Inside a MetricsQL selector, commas join matchers in one branch and `or`
 separates branches. A metric name before `{` applies to every branch. The
 parser creates the same ordered children as `or_selector()`, so you can
@@ -230,6 +258,8 @@ name and skips branches with any `__name__` matcher. Use explicit `__name__=`
 for `ru`, `ttf`, `range_median` and `alias` because MetricsQL treats those
 quoted shorthands as built-in template references.
 
+### Supported MetricsQL syntax
+
 The parser accepts ASCII metric/label names, selectors, ordinary strings,
 decimal/octal scalars, supported function calls (including implicit rollup windows
 and trailing commas), single-input aggregations, vector matching, and binary
@@ -247,7 +277,7 @@ The conformance job checks original and normalized queries against the pinned
 Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
-Follow-up slices will add `WITH`, tuples/multi-input aggregations,
+Follow-up slices will add function templates, tuples/multi-input aggregations,
 computed strings and timestamps, `keep_metric_names`, aggregation limits,
 join prefixes/copy-all labels, fill modifiers, extended/escaped identifiers, non-decimal integer
 prefixes, scalar duration/size suffixes, placeholders and signed compound

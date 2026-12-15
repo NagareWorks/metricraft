@@ -12,6 +12,13 @@ impl Parser<'_> {
             return Err(self.error(Error::Limit, "parse depth limit exceeded"));
         }
         let start = self.current().start;
+        if self.is("with") && self.tokens[self.index + 1].text() == "(" {
+            if self.mode != Mode::MetricsQl {
+                return Err(self.error(Error::Dialect, "WITH requires MetricsQL"));
+            }
+            // The body consumes a full expression, including its own rollup tail.
+            return self.vm_with(start, depth).map(|expr| (expr, false));
+        }
         let grouped = self.is("(");
         let atom = self.atom(minimum, depth)?;
         let mut left = self.postfix(start, atom, grouped, depth)?;
@@ -114,12 +121,6 @@ impl Parser<'_> {
                 let name = (*word).to_owned();
                 let keyword = name.to_ascii_lowercase();
                 self.index += 1;
-                if self.mode == Mode::MetricsQl && keyword == "with" && self.is("(") {
-                    return Err(self.error(
-                        Error::Unsupported,
-                        "MetricsQL WITH parsing is not implemented yet",
-                    ));
-                }
                 if matches!(keyword.as_str(), "inf" | "nan") {
                     return self.apply(start, "number", &keyword, "", &[]);
                 }
@@ -136,9 +137,12 @@ impl Parser<'_> {
                         "keyword cannot be an unquoted metric name",
                     ));
                 }
-                if aggregation::is_name(&keyword)
-                    && (self.is("(") || self.is("by") || self.is("without"))
-                {
+                let aggregate = aggregation::is_name(&keyword);
+                let call = self.is("(") || aggregate && (self.is("by") || self.is("without"));
+                if call {
+                    self.vm_check_call(&name, &keyword)?;
+                }
+                if aggregate && call {
                     let grouping = self.grouping()?;
                     let args = self.arguments(depth, false)?;
                     let expr = self.apply(start, &keyword, "", "", &args)?;
@@ -154,7 +158,7 @@ impl Parser<'_> {
                     };
                 }
                 if self.mode == Mode::MetricsQl
-                    && aggregation::is_name(&keyword)
+                    && aggregate
                     && keyword != "limit_ratio" // PromQL-only aggregate; an ordinary VM metric.
                     && matches!(self.current().value, Value::Word(_))
                     && !self.is("offset")
@@ -178,6 +182,12 @@ impl Parser<'_> {
                         &name
                     };
                     return self.apply(start, "call", function, "", &args);
+                }
+                if let Some(reference) = self.vm_binding(&name)? {
+                    if self.is("{") {
+                        return Err(self.error(Error::Unsupported, "WITH expansion in selectors"));
+                    }
+                    return Ok(reference);
                 }
                 if !super::names::valid(
                     &name,

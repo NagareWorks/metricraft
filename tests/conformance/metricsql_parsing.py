@@ -4,7 +4,27 @@ import subprocess
 
 from parsing import ROOT, native
 
-WITH_VALUES = [
+WITH_EXPRESSIONS = [
+    'WITH (f(s)="a"+s) f(WITH (v="b") v)',
+    'WITH (f(s)="a"+s) f(WITH (v="b") v+"c")',
+    'WITH (fill(s)=s, f(s)="a"+s) f(fill("b")+"c")',
+    'WITH (fill(s)=s) "a" + (fill("b") + "c")',
+    'WITH (prefix(s)=s, f(s)="a"+s) f("b"+prefix("c"))',
+    'WITH (PREFIX(s)=s, f(s)="a"+s) f("b"+PREFIX("c"))',
+    'WITH (prefix(x)=x) up + on(job) prefix(down)',
+    'WITH (prefix(x)=x) up + on(job) group_left(zone) (prefix(down))',
+    'WITH (f(x)=x) f(up @ start()) + f(down @ end())',
+    'WITH (f(abs, x) = x) f(1, up)',
+    'WITH (job(x)=x) sum by(job)(job(up))', 'WITH (job(x)=x) job(up) + on(job) down',
+    'WITH (fill(x)=x) fill(up) + (fill)', 'WITH (fill(x)=x) "a" + (fill("b"))',
+    'WITH (f(x) = x) f(up)', 'WITH (f(x) = rate(x[5m])) f(up) + f(down)',
+    'WITH (f() = 2) vector(f())', 'WITH (x=10, f(x)=x+x, y=f(2)) y+x',
+    'WITH (f(x,y,)=x+y) f(up,down,)', 'WITH (id(x)=x) rate(id(up[5m]))',
+    'WITH (f(x)=x) f(f(up))', 'WITH (f(x)=x,g(y)=f(y)) g(up)',
+    'WITH (f(x)=x+1) (WITH (f(x)=f(x)*2) f(up))',
+    'WITH (fill(x)=x) up or (fill(down))', 'WITH (f(x)=x) f(up) + f',
+    'WITH (f(s)=s+"bar") f("foo")', 'WITH (f(x)=WITH(y=x+1) y) f(2)',
+    'WITH (pick(x) = x + sum(up{job="api,)",env="p"})) pick(down)',
     'WITH (x = up) x', 'WiTh (x = y, y = 1, z = x + x,) z + y',
     'WITH (x = up) (WITH (x = x + 1) x) + x', '(WITH (x = up) x)[5m]',
     'WITH (r = up[5m]) rate(r)', 'WITH (s = "api") s',
@@ -15,7 +35,7 @@ WITH_VALUES = [
     'WITH (s = "outer") ("a" + (WITH (s = "inner") s)) + s',
 ]
 
-POSITIVE = WITH_VALUES + [
+POSITIVE = WITH_EXPRESSIONS + [
     'sum by(job)(rate(requests_total{status=~"5.."})) > 100',
     'rate(up)', 'increase(up)', 'abs(up,)', 'sum(up,) by(job,)',
     'avg_over_time((a + b)[5m])', 'up[5m:2i]', 'up[:1m]', 'up[:]',
@@ -84,6 +104,13 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (f(x,x)=x) f(1)', 'WITH (f(x)=x) f()', 'WITH (f(x)=x) f(up,down)',
+    'WITH (f(x)=x + ) f(up)', 'WITH (f(x)=f(x)) f(up)', 'WITH (f(x)=g(x),g(x)=x) f(up)',
+    'WITH (f(abs, x) = x) f(1, abs(up))',
+    'WITH (f(abs, x) = x, a=abs(up)) f(1, a)',
+    'WITH (f(job, x) = x) f(1, sum by(job)(up))',
+    'WITH (a=sum by(job)(up), f(job, x) = x) f(1, a)',
+    'WITH (f(job, x) = x) f(1, up + on(job) down)',
     'WITH (x = up, x = down) x', 'WITH (x = ) x', 'WITH (x=up)', 'WITH (x up) x',
     'WITH (sum=up) sum or x', 'WITH (x=up) x[5m][5m]',
     '', 'up + @', 'up{job=api}', 'abs(up', 'a + bool b',
@@ -108,7 +135,8 @@ NEGATIVE += ['up {} {} {}'.format(op, matching, name)
 NEGATIVE += ['up {} on(job) group_left(zone) {}'.format(op, name)
              for op in ('+', '*', '==') for name in ('prefix', 'PREFIX')]
 UNSUPPORTED = [
-    'WITH (f(x) = x) f(up)', 'WITH () up', 'WITH (x = up) x{job="api"}',
+    'WITH (f(x) = x) f(up) + f(2)', 'WITH (f(x) = x) up',
+    'WITH () up', 'WITH (x = up) x{job="api"}',
     'WITH (x = up) {__name__="x"}', 'WITH (s = "api") up{job=s}',
     'WITH (start = 123) up @ START()', 'WITH (END = 123) up @ END()',
     'up{job="api" or job="work"+"er"}',
@@ -119,6 +147,17 @@ UNSUPPORTED = [
     'up @ +1700000000 offset 1h', 'up @ -1 offset 1h', 'up @ +1[5m]',
     'a + on(job) group_left() prefix "src_" b',
     'a + on(job) group_right() PREFIX "src_" b',
+]
+
+
+# VM can resolve these names again while substituting an argument. A typed
+# tree must reject the ambiguous capture before it can emit a different query.
+CAPTURES = [
+    'WITH (a=ABS(up), abs(x)=down, f(y)=y) f(a) + abs(up)',
+    'WITH (a=ABS(up), ABS(x)=down, f(y)=y) f(a) + ABS(up)',
+    'WITH (f(start,x)=x) f(1, up @ start())',
+    'WITH (f(end,x)=x) f(1, up @ end())',
+    'WITH (a=up @ START(), start()=1, f(y)=y) f(a) + start()',
 ]
 
 
@@ -135,7 +174,7 @@ def oracle(texts, env):
 
 
 def check(env):
-    sources = POSITIVE + NEGATIVE + UNSUPPORTED
+    sources = POSITIVE + NEGATIVE + UNSUPPORTED + CAPTURES
     upstream = oracle(sources, env)
     results = native(sources, mode='metricsql')
     normalized = []
@@ -151,23 +190,27 @@ def check(env):
             if not (not reference['ok'] and status == 'err'):
                 failures.append((source, reference, result))
         else:
-            if not (reference['ok'] and (status, kind) == ('err', 'Unsupported')):
+            expected = 'Validation' if source in CAPTURES else 'Unsupported'
+            if not (reference['ok'] and (status, kind) == ('err', expected)):
                 failures.append((source, reference, result))
     rendered = oracle([text for _, text, _ in normalized], env)
     for (source, text, reference), result in zip(normalized, rendered):
         if not result['ok']:
             failures.append((source, text, result))
-        elif source in WITH_VALUES and result['expanded'] != reference['expanded']:
+        elif source in WITH_EXPRESSIONS and result['expanded'] != reference['expanded']:
             failures.append((source, text, reference['expanded'], result['expanded']))
     assert not failures, failures
-    print('Native MetricsQL parsing: {} valid roundtrips, {} invalid, {} unsupported witnesses.'.format(
-        len(POSITIVE), len(NEGATIVE), len(UNSUPPORTED)))
+    print('Native MetricsQL parsing: {} valid roundtrips, {} invalid, {} unsupported, {} capture witnesses.'.format(
+        len(POSITIVE), len(NEGATIVE), len(UNSUPPORTED), len(CAPTURES)))
 
 
 def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        ('WITH (scale(x, n) = x * n) sum(scale(mc_temperature, 2))', [({}, 80)]),
+        ('WITH (x = 10, add(x, y) = x + y) vector(add(2, x))', [({}, 12)]),
+        ('WITH (f(x) = x * 2, g(x) = f(x) + 1) vector(g(4))', [({}, 9)]),
         ('WITH (m = mc_temperature, total = sum(m)) total + total', [({}, 80)]),
         ('WITH (m = mc_temperature) (WITH (m = m * 2) sum(m)) + sum(m)', [({}, 120)]),
         ('(WITH (mc_temperature = vector(7)) sum(mc_temperature)) + sum(mc_temperature)', [({}, 47)]),

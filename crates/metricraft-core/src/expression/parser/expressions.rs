@@ -139,7 +139,12 @@ impl Parser<'_> {
                 }
                 let aggregate = aggregation::is_name(&keyword);
                 let call = self.is("(") || aggregate && (self.is("by") || self.is("without"));
-                if call {
+                if call && !self.bindings.is_empty() {
+                    if !aggregate {
+                        if let Some(expr) = self.vm_template_call(start, &name, depth)? {
+                            return Ok(expr);
+                        }
+                    }
                     self.vm_check_call(&name, &keyword)?;
                 }
                 if aggregate && call {
@@ -183,7 +188,7 @@ impl Parser<'_> {
                     };
                     return self.apply(start, "call", function, "", &args);
                 }
-                if let Some(reference) = self.vm_binding(&name)? {
+                if let Some(reference) = self.vm_reference(&name)? {
                     if self.is("{") {
                         return Err(self.error(Error::Unsupported, "WITH expansion in selectors"));
                     }
@@ -218,7 +223,7 @@ impl Parser<'_> {
         self.apply(start, "number", &value.to_string(), "", &[])
     }
 
-    fn arguments(&mut self, depth: usize, info: bool) -> Result<Vec<Expr>> {
+    pub(super) fn arguments(&mut self, depth: usize, info: bool) -> Result<Vec<Expr>> {
         self.expect("(")?;
         let mut args = Vec::new();
         if self.eat(")") {

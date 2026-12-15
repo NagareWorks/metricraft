@@ -78,9 +78,173 @@ def test_edit_with_without_expanding_shared_references():
         left.build()
 
 
+def test_with_function_edits_share_the_definition_or_the_call_site():
+    original = Q.parse("WITH (scale(x, n) = x * n) scale(up, 2) + scale(down, 3)", "metricsql")
+    definition, body = original.children()
+    first, second = body.children()
+    assert [arg.value_type() for arg in first.children()] == ["instant", "scalar"]
+    assert definition.at_path([0, 1]).value_type() == "scalar"
+    changed_call = original.replace_at([1, 0, 1], Q.from_scalar(5))
+    assert changed_call.at_path([0]).shares_node(definition)
+    assert changed_call.at_path([1, 1]).shares_node(second)
+    assert changed_call.build().endswith("((scale(up, 5) + scale(down, 3)))")
+    changed_function = original.replace_at([0, 0, 1], Q.from_scalar(10))
+    assert changed_function.at_path([1]).shares_node(body)
+    assert changed_function.build().startswith("WITH (scale(x, n) = (x * 10))")
+    assert original.build() == "WITH (scale(x, n) = (x * n)) ((scale(up, 2) + scale(down, 3)))"
+    with pytest.raises(ValueError, match="type"):
+        original.replace_at([1, 0, 1], Q.from_metric("other"))
+
+
+def test_with_call_signature_survives_edits_and_rejects_foreign_arguments():
+    source = Q.parse("WITH (f(x) = x + up) f(1) + f(2)", "metricsql")
+    other = Q.parse("WITH (f(x) = x + up) f(down)", "metricsql")
+    changed = source.replace_at([0, 0, 1], Q.from_metric("other"))
+    for query in (source, changed):
+        with pytest.raises(ValueError, match="signature"):
+            query.replace_at([1, 0], other.at_path([1]))
+        with pytest.raises(ValueError, match="signature"):
+            query.replace_at([0], other.at_path([0]))
+        with pytest.raises(ValueError, match="parameter type"):
+            query.replace_at([0, 0, 1], other.at_path([0, 0, 0]))
+    assert changed.at_path([1]).shares_node(source.at_path([1]))
+    shadowed = Q.parse("WITH (f(x) = x, g(f) = f) f(up) + g(up)", "metricsql")
+    with pytest.raises(ValueError, match="cannot call WITH parameter"):
+        shadowed.replace_at([1, 0], shadowed.at_path([2, 0]))
+
+
+def test_edits_reject_selectors_and_calls_that_become_template_references():
+    source = Q.parse("WITH (a = 1, f(x) = up) f(1)", "metricsql")
+    for replacement in (Q.from_metric("x"), Q.from_metric("a"), Q.parse('{__name__="x"}')):
+        with pytest.raises(ValueError, match="capture"):
+            source.replace_at([1, 0], replacement)
+    assert source.replace_at([1, 0], Q.from_metric("other")).at_path([2]).shares_node(
+        source.at_path([2])
+    )
+    other = Q.parse("WITH (f(abs) = up) f(1)", "metricsql")
+    with pytest.raises(ValueError, match="capture"):
+        other.replace_at([0, 0], Q.parse("abs(up)"))
+
+
+def test_computed_metric_name_cannot_capture_a_typed_binding():
+    source = Q.parse('WITH (f(x, s) = up) f(1, "x")', "metricsql")
+    ref = Q.reference("s", kind="string")
+    for value in (ref, "" + ref):
+        selector = Q.from_labels().where_eq("__name__", value)
+        with pytest.raises(ValueError, match="computed metric name"):
+            source.replace_at([0, 0], selector)
+        assert selector.with_(s="x").build()
+    indirect = Q.from_labels().where_eq("__name__", ref).with_(s="x")
+    with pytest.raises(ValueError, match="computed metric name"):
+        source.at_path([1]).with_(m=indirect, f=source.at_path([0])).build()
+
+
+def test_modifier_capture_and_repeated_argument_expansion():
+    source = Q.parse("WITH (f(job) = up) f(1)", "metricsql")
+    for expr in ("sum by (job)(up)", "up + on(job) down", "up + ignoring(job) down"):
+        with pytest.raises(ValueError, match="capture"):
+            source.replace_at([0, 0], Q.parse(expr))
+    quoted = Q.parse("WITH (f(without) = up) f(1)", "metricsql")
+    with pytest.raises(ValueError, match="capture"):
+        quoted.replace_at([0, 0], Q.from_metric("up").sum().by("without"))
+    later = Q.parse("WITH (f(job, x) = x) f(1, up)", "metricsql")
+    with pytest.raises(ValueError, match="capture"):
+        later.replace_at([1, 1], Q.from_metric("up").sum().by("job"))
+
+
+@pytest.mark.parametrize("name", ["start", "end"])
+def test_timestamp_capture_is_rejected_during_parsing_and_editing(name):
+    with pytest.raises(ParseError, match="capture"):
+        Q.parse(f"WITH (f({name}, x) = x) f(1, up @ {name}())", "metricsql")
+    source = Q.parse(f"WITH (f({name}) = up) f(1)", "metricsql")
+    with pytest.raises(ValueError, match="capture"):
+        source.replace_at([0, 0], Q.parse(f"up @ {name}()"))
+    assert source.replace_at([0, 0], Q.parse("up @ 1")).at_path([1]).shares_node(source.at_path([1]))
+
+
+def test_intervening_binding_cannot_capture_a_normalized_call():
+    with pytest.raises(ParseError, match="capture"):
+        Q.parse("WITH (a=ABS(up), abs(x)=down, f(y)=y) f(a) + abs(up)", "metricsql")
+    source = Q.parse("WITH (a=up, abs(x)=down, f(y)=y) f(a) + abs(up)", "metricsql")
+    with pytest.raises(ValueError, match="capture"):
+        source.replace_at([0], Q.parse("abs(up)"))
+    assert source.replace_at([0], Q.parse("ceil(up)")).at_path([3]).shares_node(source.at_path([3]))
+
+
+def test_string_with_argument_preserves_substitution_after_edit():
+    source = Q.parse('WITH (f(s) = "a" + s) f("b")', "metricsql")
+    arg = Q.reference("v", kind="string").with_(v="b")
+    updated = source.replace_at([1, 0], arg)
+    assert 'f(WITH (v = "b") v)' in updated.build()
+    assert Q.parse(updated.build(), "metricsql").build() == updated.build()
+
+
+def test_nested_with_calls_keep_a_single_definition():
+    depth = 16
+    source = "WITH (dup(x) = x + x) " + "dup(" * depth + "up" + ")" * depth
+    original = Q.parse(source, "metricsql")
+    assert original.analyze()["complexity"]["node_count"] <= depth + 6
+    edited = original.replace_at([1] + [0] * depth, Q.from_metric("down"))
+    assert original.at_path([0]).shares_node(edited.at_path([0]))
+    assert edited.build().count("dup(") == depth + 1
+
+
+def test_call_argument_reference_is_checked_in_its_destination_scope():
+    original = Q.parse("WITH (a = down, f(x) = x + up) f(1) + f(2)", "metricsql")
+    foreign = Q.parse("WITH (a = 1, f(x) = x + up) f(a)", "metricsql")
+    for target in (original, original.replace_at([0], Q.from_metric("other"))):
+        with pytest.raises(ValueError, match="wrong declared type"):
+            target.replace_at([2, 0], foreign.at_path([2]))
+    compatible = Q.parse("WITH (a = 3, f(x) = x + up) f(1) + f(2)", "metricsql")
+    moved = compatible.replace_at([2, 0], foreign.at_path([2]))
+    assert Q.parse(moved.build(), "metricsql").build() == moved.build()
+
+    ref = foreign.at_path([2, 0])
+    dynamic = ref.with_(a=Q.from_metric("down"))
+    assert dynamic.build() == "WITH (a = down) (a)"
+    with pytest.raises(ValueError, match="wrong declared type"):
+        original.replace_at([2, 0, 0], dynamic)
+    with pytest.raises(ValueError, match="wrong declared type"):
+        foreign.at_path([2]).with_(a=Q.from_metric("down"), f=original.at_path([1])).build()
+    valid = original.replace_at([2, 0, 0], ref.with_(a=3))
+    assert Q.parse(valid.build(), "metricsql").build() == valid.build()
+
+    calls = (foreign.at_path([2]) + original.at_path([2, 1])).with_(f=original.at_path([1]))
+    with pytest.raises(ValueError, match="wrong declared type"):
+        calls.with_(a=dynamic).build()
+    outer = calls.with_(a=ref.with_(a=3))
+    assert Q.parse(outer.build(), "metricsql").build() == outer.build()
+    for combined in (original + dynamic, dynamic + original):
+        assert dynamic.build() in combined.build()
+
+
+def test_builder_function_without_a_signature_cannot_supply_a_typed_argument():
+    original = Q.parse("WITH (f(x) = x + up) f(1) + f(2)", "metricsql")
+    dynamic = Q.template_call("g", Q.from_metric("down"), kind="scalar").with_(
+        g=Q.template("y", body=Q.reference("y", kind="scalar"))
+    )
+    assert dynamic.build() == "WITH (g(y) = y) (g(down))"
+    with pytest.raises(ValueError, match="signature"):
+        original.replace_at([1, 0, 0], dynamic)
+
+
+def test_parsed_call_requires_a_typed_definition_after_rebinding():
+    source = Q.parse("WITH (f(x) = x + up) f(1)", "metricsql")
+    untyped = Q.template("x", body=Q.reference("x"))
+    typed = Q.parse("WITH (f(x) = down + x) f(3)", "metricsql").at_path([0])
+    for query in (source, source.replace_at([1, 0], Q.from_scalar(2))):
+        with pytest.raises(ValueError, match="signature"):
+            query.replace_at([0], untyped)
+        with pytest.raises(ValueError, match="signature"):
+            query.at_path([1]).with_(f=untyped).build()
+        updated = query.replace_at([0], typed)
+        assert Q.parse(updated.build(), "metricsql").build() == updated.build()
+        assert query.at_path([1]).shares_node(updated.at_path([1]))
+
+
 def test_dialect_and_experimental_features_are_explicit():
     with pytest.raises(ParseError, match="MetricsQL WITH") as failure:
-        Q.parse("WITH (f(x) = x) f(up)", "metricsql")
+        Q.parse("WITH (f(x) = x) f(up) + f(2)", "metricsql")
     assert failure.value.kind == "unsupported"
     source = 'sort_by_label(up, "job")'
     with pytest.raises(ParseError, match="experimental_functions"):

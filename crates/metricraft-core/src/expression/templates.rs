@@ -1,17 +1,214 @@
 //! Lexically scoped MetricsQL WITH values and functions. All names are validated.
 use super::render::Part;
 use super::{Expr, Kind, Mode, Result, Type};
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+/// Builder templates leave types open. Parsed templates keep the signature
+/// inferred at the first call, including after a body or call-site edit.
+#[derive(Debug)]
+pub(super) struct Signature {
+    names: Vec<String>,
+    types: Option<Vec<Type>>,
+}
+
+impl Signature {
+    pub(super) fn inferred(params: &[&str], args: &[Expr]) -> Self {
+        Self {
+            names: params.iter().map(|name| (*name).to_owned()).collect(),
+            types: Some(args.iter().map(|arg| arg.0.ty).collect()),
+        }
+    }
+
+    pub(super) fn accepts(&self, args: &[Expr]) -> bool {
+        self.names.len() == args.len()
+            && self
+                .types
+                .as_ref()
+                .is_none_or(|types| types.iter().copied().eq(args.iter().map(|arg| arg.0.ty)))
+    }
+
+    pub(super) fn define(self: &Arc<Self>, body: Expr) -> Expr {
+        let ty = body.0.ty;
+        Expr::new(
+            Kind::Template(Template::Definition(self.clone(), body)),
+            ty,
+            Some(Mode::MetricsQl),
+        )
+    }
+}
+
+// A builder binding can be rendered before a nested definition consumes it.
+// Track dynamic uses across one outer WITH, in either order, without walking
+// shared subtrees again or storing validation state on the AST.
+#[derive(Default)]
+pub(super) struct TypeChecks<'a> {
+    inferred: bool,
+    dynamic_reference: Option<&'a str>,
+    dynamic_call: Option<&'a str>,
+    captured: Option<&'a str>,
+    computed_metric: bool,
+    earlier_params: HashSet<&'a str>,
+    modifier_labels: HashSet<&'a str>,
+    bindings: HashSet<Cow<'a, str>>,
+    builtins: HashSet<&'a str>,
+}
+
+impl<'a> TypeChecks<'a> {
+    // VM may re-expand an alias as a call argument after another binding
+    // enters scope. Built-ins have already been normalized to lowercase,
+    // so check both declaration orders without expanding any alias.
+    fn binding(&mut self, name: &'a str) {
+        let key = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Owned(name.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(name)
+        };
+        if self.builtins.contains(key.as_ref()) {
+            self.captured = Some(name);
+        }
+        self.bindings.insert(key);
+    }
+
+    pub(super) fn parameters(&mut self, params: &'a Signature) -> Result<()> {
+        if params.types.is_some() {
+            self.inferred = true;
+            // VM expands each argument again with earlier parameters in
+            // scope. A call or modifier can come from a previously seen alias.
+            for name in params
+                .names
+                .iter()
+                .take(params.names.len().saturating_sub(1))
+            {
+                self.binding(name);
+                self.earlier_params.insert(name);
+                if self.modifier_labels.contains(name.as_str()) {
+                    self.captured = Some(name);
+                }
+            }
+        }
+        self.validate()
+    }
+
+    pub(super) fn modifier_label(&mut self, name: &'a str) -> Result<()> {
+        if self.earlier_params.contains(name) {
+            return Err(format!("earlier WITH parameter may capture {name:?}"));
+        }
+        self.modifier_labels.insert(name);
+        Ok(())
+    }
+
+    pub(super) fn metric_name(&mut self, scopes: &[Scope<'_>], value: &'a Expr) -> Result<()> {
+        if let Kind::String(name) = &value.0.kind {
+            return self.check_capture(scopes, name, false);
+        }
+        // VM resolves __name__ after string substitution. Its value could
+        // then name a parameter, including one supplied by a later call.
+        if !scopes.is_empty() {
+            self.computed_metric = true;
+            self.validate()?;
+        }
+        Ok(())
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.inferred {
+            if self.computed_metric {
+                return Err("computed metric name may capture a typed WITH binding".into());
+            }
+            if let Some(name) = self.captured {
+                return Err(format!("WITH binding would capture {name:?}"));
+            }
+            if let Some(name) = self.dynamic_call {
+                return Err(format!("template call {name:?} needs a typed signature"));
+            }
+            if let Some(name) = self.dynamic_reference {
+                return Err(format!("reference {name:?} has the wrong declared type"));
+            }
+        }
+        Ok(())
+    }
+}
+
+// A parsed call requires a typed definition even after it is detached,
+// edited, or rebound by the builder.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ReferenceKind {
+    Value,
+    Call,
+    InferredCall,
+}
+
+impl ReferenceKind {
+    pub(super) fn is_call(self) -> bool {
+        self != Self::Value
+    }
+
+    pub(super) fn reference(self, name: &str, args: Vec<Expr>, ty: Type) -> Expr {
+        Expr::new(
+            Kind::Template(Template::Reference(name.to_owned(), args, self)),
+            ty,
+            Some(Mode::MetricsQl),
+        )
+    }
+}
 
 #[derive(Debug)]
 pub(super) enum Template {
-    Reference(String, Vec<Expr>, bool),
-    Definition(Vec<String>, Expr),
+    Reference(String, Vec<Expr>, ReferenceKind),
+    Definition(Arc<Signature>, Expr),
     With(Vec<(String, Expr)>, Expr),
 }
 
 pub(super) enum Scope<'a> {
     Bindings(&'a [(String, Expr)]),
-    Parameters(&'a [String]),
+    Parameters(&'a Signature),
+}
+
+// A selector or built-in introduced by an edit must not silently change
+// into a template reference when VM parses the emitted text.
+impl<'a> TypeChecks<'a> {
+    pub(super) fn check_capture(
+        &mut self,
+        scopes: &[Scope<'_>],
+        name: &'a str,
+        call: bool,
+    ) -> Result<()> {
+        if scopes.is_empty() || name.is_empty() {
+            return Ok(());
+        }
+        if call {
+            if self.bindings.contains(name) {
+                self.captured = Some(name);
+                self.validate()?;
+            }
+            self.builtins.insert(name);
+        }
+        for scope in scopes.iter().rev() {
+            match scope {
+                Scope::Parameters(params) if params.names.iter().any(|p| p == name) => {
+                    if params.types.is_some() {
+                        return Err(format!("WITH parameter would capture {name:?}"));
+                    }
+                    return Ok(());
+                }
+                Scope::Bindings(values) => {
+                    if let Some((_, value)) = values.iter().rev().find(|(key, _)| key == name) {
+                        if !call
+                            && matches!(&value.0.kind, Kind::Template(Template::Definition(sig, _)) if !sig.names.is_empty())
+                        {
+                            return Ok(());
+                        }
+                        self.captured = Some(name);
+                        return self.validate();
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn symbol(name: &str) -> bool {
@@ -25,6 +222,17 @@ pub(super) fn symbol(name: &str) -> bool {
 }
 
 impl Template {
+    // Names have already been validated and checked for duplicates by the
+    // parser or builder. Edits change only the child expressions.
+    pub(super) fn bind(bindings: Vec<(String, Expr)>, body: Expr) -> Expr {
+        let ty = body.0.ty;
+        Expr::new(
+            Kind::Template(Self::With(bindings, body)),
+            ty,
+            Some(Mode::MetricsQl),
+        )
+    }
+
     pub fn children(&self) -> Vec<&Expr> {
         match self {
             Self::Reference(_, args, _) => args.iter().collect(),
@@ -45,9 +253,9 @@ impl Template {
     pub fn parts<'a>(&'a self, emit: &mut impl FnMut(Part<'a>)) {
         use Part::*;
         match self {
-            Self::Reference(name, args, called) => {
+            Self::Reference(name, args, kind) => {
                 emit(Text(name));
-                if *called {
+                if kind.is_call() {
                     emit(Text("("));
                     for (i, arg) in args.iter().enumerate() {
                         if i > 0 {
@@ -69,7 +277,7 @@ impl Template {
                     emit(Bindings(&bindings[..i]));
                     if let Kind::Template(Self::Definition(params, definition)) = &value.0.kind {
                         emit(Text("("));
-                        for (j, param) in params.iter().enumerate() {
+                        for (j, param) in params.names.iter().enumerate() {
                             if j > 0 {
                                 emit(Text(", "));
                             }
@@ -85,36 +293,62 @@ impl Template {
                     }
                     emit(EndScope);
                 }
-                emit(Text(") ("));
+                // VM substitutes string tokens before removing parentheses.
+                // A grouped string body cannot be used as a string argument.
+                let group = body.0.ty != Type::String;
+                emit(Text(if group { ") (" } else { ") " }));
                 emit(Bindings(bindings));
                 emit(Child(body));
                 emit(EndScope);
-                emit(Text(")"));
+                if group {
+                    emit(Text(")"));
+                }
             }
         }
     }
-    pub fn check(&self, ty: Type, scopes: &[Scope<'_>]) -> Result<()> {
+    pub fn check<'a>(
+        &'a self,
+        ty: Type,
+        scopes: &[Scope<'_>],
+        checks: &mut TypeChecks<'a>,
+    ) -> Result<()> {
         match self {
             Self::Definition(..) => {
                 return Err("template definitions can only appear as WITH bindings".into())
             }
-            Self::Reference(name, args, called) => {
+            Self::Reference(name, args, kind) => {
+                let called = kind.is_call();
                 for scope in scopes.iter().rev() {
                     match scope {
-                        Scope::Parameters(params) if params.contains(name) && !called => {
-                            return Ok(())
+                        Scope::Parameters(params) if !called || params.types.is_some() => {
+                            if let Some(i) = params.names.iter().position(|n| n == name) {
+                                if called {
+                                    return Err(format!("cannot call WITH parameter {name:?}"));
+                                }
+                                if params.types.as_ref().is_some_and(|types| types[i] != ty) {
+                                    return Err(format!("wrong parameter type for {name:?}"));
+                                }
+                                return Ok(());
+                            }
                         }
                         Scope::Bindings(bindings) => {
                             if let Some((_, value)) =
                                 bindings.iter().rev().find(|(key, _)| key == name)
                             {
-                                let (arity, function) =
-                                    if let Kind::Template(Self::Definition(p, _)) = &value.0.kind {
-                                        (p.len(), true)
-                                    } else {
-                                        (0, false)
-                                    };
-                                if arity != args.len() || function != *called {
+                                if let Kind::Template(Self::Definition(p, _)) = &value.0.kind {
+                                    if !called
+                                        || !p.accepts(args)
+                                        || *kind == ReferenceKind::InferredCall && p.types.is_none()
+                                        || p.types.is_some() && ty != value.0.ty
+                                    {
+                                        return Err(format!(
+                                            "invalid template call {name:?}: signature mismatch"
+                                        ));
+                                    }
+                                    if p.types.is_none() && !args.is_empty() {
+                                        checks.dynamic_call = Some(name);
+                                    }
+                                } else if called {
                                     return Err(format!("invalid template call {name:?}"));
                                 }
                                 if (ty == Type::String) != (value.0.ty == Type::String) {
@@ -122,7 +356,10 @@ impl Template {
                                         "reference {name:?} has the wrong declared type"
                                     ));
                                 }
-                                return Ok(());
+                                if ty != value.0.ty {
+                                    checks.dynamic_reference = Some(name);
+                                }
+                                return checks.validate();
                             }
                         }
                         _ => {}
@@ -130,7 +367,15 @@ impl Template {
                 }
                 return Err(format!("unbound template reference {name:?}"));
             }
-            _ => {}
+            Self::With(bindings, _) => {
+                if scopes.is_empty() {
+                    *checks = TypeChecks::default();
+                }
+                for (name, _) in bindings {
+                    checks.binding(name);
+                }
+                checks.validate()?;
+            }
         }
         Ok(())
     }
@@ -146,7 +391,7 @@ pub(super) fn apply(op: &str, name: &str, kind: &str, args: &[Expr]) -> Result<E
         }
         Ok(s.clone())
     };
-    let (template, ty) = match op {
+    match op {
         "reference" | "template_call" => {
             if !symbol(name) || op == "reference" && !args.is_empty() {
                 return Err("invalid reference".into());
@@ -158,10 +403,12 @@ pub(super) fn apply(op: &str, name: &str, kind: &str, args: &[Expr]) -> Result<E
                 "range" => Type::Range,
                 _ => return Err("invalid reference type".into()),
             };
-            (
-                Template::Reference(name.into(), args.to_vec(), op == "template_call"),
-                ty,
-            )
+            let reference = if op == "template_call" {
+                ReferenceKind::Call
+            } else {
+                ReferenceKind::Value
+            };
+            Ok(reference.reference(name, args.to_vec(), ty))
         }
         "template" => {
             let Some(body) = args.last() else {
@@ -178,7 +425,11 @@ pub(super) fn apply(op: &str, name: &str, kind: &str, args: &[Expr]) -> Result<E
             {
                 return Err("duplicate template parameter".into());
             }
-            (Template::Definition(params, body.clone()), body.0.ty)
+            let signature = Signature {
+                names: params,
+                types: None,
+            };
+            Ok(Arc::new(signature).define(body.clone()))
         }
         "with" if !args.is_empty() && args.len() % 2 == 1 => {
             let mut bindings = Vec::new();
@@ -192,13 +443,8 @@ pub(super) fn apply(op: &str, name: &str, kind: &str, args: &[Expr]) -> Result<E
             if bindings.is_empty() {
                 return Err("WITH needs at least one binding".into());
             }
-            (Template::With(bindings, args[0].clone()), args[0].0.ty)
+            Ok(Template::bind(bindings, args[0].clone()))
         }
-        _ => return Err("invalid template arguments".into()),
-    };
-    Ok(Expr::new(
-        Kind::Template(template),
-        ty,
-        Some(Mode::MetricsQl),
-    ))
+        _ => Err("invalid template arguments".into()),
+    }
 }

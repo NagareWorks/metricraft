@@ -48,7 +48,7 @@ impl Parser<'_> {
                 ));
             }
             let name = self.label(true)?;
-            if self.vm_binding(&name)?.is_some() {
+            if self.vm_expands_name(&name)? {
                 return Err(self.error(Error::Unsupported, "WITH expansion in modifier lists"));
             }
             if !seen.insert(name.clone()) {
@@ -152,6 +152,12 @@ impl Parser<'_> {
                         self.error(Error::Validation, "built-in template requires arguments")
                     );
                 }
+                // Unlike __name__="...", quoted shorthand invokes the binding.
+                if self.vm_binding(&label)?.is_some() {
+                    return Err(
+                        self.error(Error::Unsupported, "WITH expansion in quoted selectors")
+                    );
+                }
                 self.check_metric_name(&mut exact_name, &label)?;
                 has_name_filter = true;
                 selector = self.apply(start, "=", "__name__", &label, &[selector])?;
@@ -181,6 +187,11 @@ impl Parser<'_> {
                 if label == "__name__" {
                     has_name_filter = true;
                     if op == "=" {
+                        if self.vm_expands_name(&value)? {
+                            return Err(
+                                self.error(Error::Unsupported, "WITH expansion in metric names")
+                            );
+                        }
                         self.check_metric_name(&mut exact_name, &value)?;
                     }
                 }
@@ -209,11 +220,8 @@ impl Parser<'_> {
         })
     }
 
-    fn check_metric_name(&mut self, previous: &mut Cow<'_, str>, value: &str) -> Result<()> {
+    fn check_metric_name(&self, previous: &mut Cow<'_, str>, value: &str) -> Result<()> {
         if self.mode == Mode::MetricsQl {
-            if self.vm_binding(value)?.is_some() {
-                return Err(self.error(Error::Unsupported, "WITH expansion in metric names"));
-            }
             // Upstream treats an empty earlier name as unset, but rejects a
             // different name (including empty) after a nonempty exact name.
             if !previous.is_empty() && previous.as_ref() != value {

@@ -180,7 +180,7 @@ def test_extended_ranges_reject_functions_without_boundary_semantics(modifier, f
 
 def test_literal_string_prefixes_and_empty_vm_overloads():
     q = ("prefix_" + Q.reference("s", kind="string")).with_(s="suffix")
-    assert q.build() == 'WITH (s = "suffix") ("prefix_" + s)'
+    assert q.build() == 'WITH (s = "suffix") "prefix_" + s'
     a = Q.from_metric("a")
     for name in ("label_set", "label_keep", "label_del", "union"):
         assert getattr(a, name)().build() == name + "(a)"

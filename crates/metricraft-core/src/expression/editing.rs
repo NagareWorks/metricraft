@@ -197,30 +197,16 @@ impl Expr {
                 ),
             },
             Kind::Template(template) => match template {
-                Template::Reference(name, _, called) => apply(
-                    if *called {
-                        "template_call"
-                    } else {
-                        "reference"
-                    },
-                    name,
-                    self.value_type(),
-                ),
-                Template::Definition(parameters, _) => {
-                    let mut args = Vec::new();
-                    for name in parameters {
-                        args.push(Self::apply("string", name, "", &[])?);
-                    }
-                    args.push(children[0].clone());
-                    Self::apply("template", "", "", &args)
-                }
+                Template::Reference(name, _, kind) => Ok(kind.reference(name, children, self.0.ty)),
+                Template::Definition(signature, _) => Ok(signature.define(children[0].clone())),
                 Template::With(bindings, _) => {
-                    let mut args = vec![children.last().unwrap().clone()];
-                    for ((name, _), value) in bindings.iter().zip(&children) {
-                        args.push(Self::apply("string", name, "", &[])?);
-                        args.push(value.clone());
-                    }
-                    Self::apply("with", "", "", &args)
+                    let body = children.pop().unwrap();
+                    let values = bindings
+                        .iter()
+                        .zip(children)
+                        .map(|((name, _), value)| (name.clone(), value))
+                        .collect();
+                    Ok(Template::bind(values, body))
                 }
             },
             _ => Err("leaf nodes have no expression children".into()),

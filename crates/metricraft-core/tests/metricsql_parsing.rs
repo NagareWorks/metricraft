@@ -223,7 +223,7 @@ fn with_scope_ends_before_an_outer_operator_or_range() {
         ),
         (
             r#"WITH (s = "outer") ("a" + (WITH (s = "inner") s)) + s"#,
-            r#"WITH (s = "outer") ("a" + (WITH (s = "inner") (s)) + s)"#,
+            r#"WITH (s = "outer") "a" + (WITH (s = "inner") s) + s"#,
         ),
         ("(WITH (x = up) x) + x", "((WITH (x = up) (x)) + x)"),
         ("(WITH (x = up) x)[5m]", "(WITH (x = up) (x))[5m]"),
@@ -273,9 +273,82 @@ fn with_errors_and_budgets_are_explicit() {
 }
 
 #[test]
+fn with_function_calls_retain_typed_definitions_and_lexical_scope() {
+    let query = parse("WITH (x = up, f(x) = x + x, g(y) = f(y) + 1) g(2) + g(3)");
+    let parts = query.children();
+    assert_eq!(parts[0].value_type(), "instant");
+    assert_eq!(parts[1].value_type(), "scalar");
+    assert_eq!(query.value_type(), "scalar");
+    let params = parts[1].children()[0].children();
+    assert!(params[0].shares_node(&params[1]));
+    assert!(!params[0].shares_node(&parts[0]));
+    assert_eq!(parts[3].children()[1].children().len(), 1);
+    assert!(query.build(Mode::PromQl).is_err());
+    for source in [
+        "WITH (f(x) = x) f(f(up))",
+        "WITH (f(x) = x + 1) (WITH (f(x) = f(x) * 2) f(up))",
+        "WITH (f(x) = x, a = f(up)) a + a",
+        "WITH (fill(x) = x) up or (fill(down))",
+        r#"WITH (fill(s) = s, f(s) = "a" + s) f(fill("b") + "c")"#,
+        r#"WITH (fill(s) = s) "a" + (fill("b") + "c")"#,
+        r#"WITH (prefix(s) = s, f(s) = "a" + s) f("b" + prefix("c"))"#,
+        "WITH (prefix(x) = x) up + on(job) group_right(zone) (prefix(down))",
+        "WITH (f(x) = rate(x[5m])) f(up)",
+        r#"WITH (f(s) = s + "bar") f("foo")"#,
+        r#"WITH (f(s) = "a" + s) f(WITH (v = "b") v)"#,
+    ] {
+        let expr = parse(source);
+        let text = expr.build(Mode::MetricsQl).unwrap();
+        assert_eq!(expr.complexity().output_bytes, text.len());
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    }
+}
+
+#[test]
+fn with_function_errors_keep_their_kind_and_respect_budgets() {
+    for source in [
+        "WITH (f(x,x) = x) f(1)",
+        "WITH (f(x)=x) f()",
+        "WITH (f(x)=x) f(up,down)",
+    ] {
+        assert_eq!(
+            Expr::parse(source, Mode::MetricsQl).unwrap_err().kind,
+            ParseErrorKind::Validation
+        );
+    }
+    for source in [
+        "WITH (f(x) = ) f(1)",
+        "WITH (f(x)=x[5m)) f(up)",
+        "WITH (f(x)=x + ) f(up)",
+        "WITH (f(x)=x",
+    ] {
+        assert_eq!(
+            Expr::parse(source, Mode::MetricsQl).unwrap_err().kind,
+            ParseErrorKind::Syntax
+        );
+    }
+    for options in [
+        ParseOptions {
+            max_depth: 3,
+            ..Default::default()
+        },
+        ParseOptions {
+            max_work: 25,
+            ..Default::default()
+        },
+    ] {
+        let err =
+            Expr::parse_with_options("WITH (f(x)=x, g(x)=f(x)) g(up)", Mode::MetricsQl, options)
+                .unwrap_err();
+        assert_eq!(err.kind, ParseErrorKind::Limit);
+    }
+}
+
+#[test]
 fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
-        "WITH (f(x) = x) f(up)",
+        "WITH (f(x) = x) f(up) + f(2)",
+        "WITH (f(x) = x) up",
         "WITH (x = up) x{job=\"api\"}",
         "WITH (x = up) {__name__=\"x\"}",
         "WITH (s = \"api\") up{job=s}",

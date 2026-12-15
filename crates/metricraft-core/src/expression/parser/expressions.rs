@@ -104,6 +104,10 @@ impl Parser<'_> {
         if self.eat("(") {
             let value = self.expression(-1, depth + 1)?;
             self.expect(")")?;
+            // Track syntax without hiding literals from label validation.
+            if self.mode == Mode::MetricsQl && value.0.ty == Type::String {
+                self.grouped_strings += 1;
+            }
             return Ok(value);
         }
         match &self.current().value {

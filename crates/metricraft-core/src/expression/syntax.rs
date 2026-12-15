@@ -1,10 +1,16 @@
 //! Structured syntax extensions; no field is interpreted as a raw query fragment.
 use super::{Expr, Kind, Mode, Result, Type};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MatcherMode {
+    Expression,
+    Bound,
+}
+
 #[derive(Debug)]
 pub(super) enum Extra {
     Selectors(Vec<Expr>, usize, usize), // branches, expanded alternatives, empty alternatives
-    Matcher(Expr, String, &'static str, Expr, usize),
+    Matcher(Expr, String, &'static str, Expr, usize, MatcherMode),
     Range(Expr, Expr),
     Subquery(Expr, Expr, Option<Expr>),
     At(Expr, Expr),
@@ -29,7 +35,7 @@ impl Extra {
     pub fn children(&self) -> Vec<&Expr> {
         match self {
             Self::Selectors(args, ..) => args.iter().collect(),
-            Self::Matcher(source, _, _, value, _) => vec![source, value],
+            Self::Matcher(source, _, _, value, ..) => vec![source, value],
             Self::Range(a, b) | Self::At(a, b) | Self::Offset(a, b) => vec![a, b],
             Self::Subquery(a, b, c) => {
                 let mut v = vec![a, b];
@@ -42,7 +48,7 @@ impl Extra {
     pub fn detach(self, out: &mut Vec<Expr>) {
         match self {
             Self::Selectors(args, ..) => out.extend(args),
-            Self::Matcher(source, _, _, value, _) => out.extend([source, value]),
+            Self::Matcher(source, _, _, value, ..) => out.extend([source, value]),
             Self::Range(a, b) | Self::At(a, b) | Self::Offset(a, b) => out.extend([a, b]),
             Self::Subquery(a, b, c) => {
                 out.extend([a, b]);
@@ -139,7 +145,7 @@ impl Extra {
 
     pub fn filter_parts<'a>(&'a self, emit: &mut impl FnMut(super::render::Part<'a>)) {
         use super::render::Part::*;
-        let Self::Matcher(_, label, op, value, _) = self else {
+        let Self::Matcher(_, label, op, value, ..) = self else {
             unreachable!()
         };
         emit(if super::identifier(label, false) {
@@ -158,12 +164,73 @@ pub(super) fn selector_counts(expr: &Expr) -> Option<(usize, usize)> {
     match &expr.0.kind {
         Kind::Selector(s) => Some((1, usize::from(s.name.is_empty() && s.matchers.is_none()))),
         Kind::Extra(Extra::Selectors(_, count, empty)) => Some((*count, *empty)),
-        Kind::Extra(Extra::Matcher(_, _, _, _, count)) => Some((*count, 0)),
+        Kind::Extra(Extra::Matcher(_, _, _, _, count, _)) => Some((*count, 0)),
         _ => None,
     }
 }
 
 pub(super) fn matcher(label: &str, op: &str, args: &[Expr]) -> Result<Expr> {
+    make_matcher(label, op, args, MatcherMode::Expression)
+}
+
+pub(super) fn bound_matcher(label: &str, op: &str, args: &[Expr]) -> Result<Expr> {
+    use super::templates::{ReferenceKind, Template};
+    if label == "__name__" && !matches!(args.get(1).map(|v| &v.0.kind), Some(Kind::String(_))) {
+        return Err("metric name matcher requires a string literal".into());
+    }
+    if !matches!(
+        args.get(1).map(|arg| &arg.0.kind),
+        Some(Kind::String(_) | Kind::Template(Template::Reference(_, _, ReferenceKind::Value)))
+    ) {
+        return Err("matcher value must be a string literal or a WITH reference".into());
+    }
+    make_matcher(label, op, args, MatcherMode::Bound)
+}
+
+// Validate each emitted OR branch independently. Both the pending filters
+// and the persistent matcher chain run from the last filter to the first.
+// Checking here also covers edits to the source of a shared matcher.
+pub(super) fn check_bound_names<'a>(
+    selector: &'a super::selector::Selector,
+    filters: &[&'a Extra],
+) -> Result<()> {
+    if !filters
+        .iter()
+        .any(|f| matches!(f, Extra::Matcher(.., MatcherMode::Bound)))
+    {
+        return Ok(());
+    }
+    let mut next: Option<&str> = None;
+    let mut prepend = |name: &'a str| -> Result<()> {
+        if let Some(later) = next {
+            super::selector::check_exact_name(name, later)?;
+        }
+        next = Some(name);
+        Ok(())
+    };
+    for filter in filters {
+        if let Extra::Matcher(_, label, op, value, ..) = filter {
+            if label == "__name__" {
+                let Kind::String(name) = &value.0.kind else {
+                    return Err("metric name matcher requires a string literal".into());
+                };
+                if *op == "=" {
+                    prepend(name)?;
+                }
+            }
+        }
+    }
+    let mut current = selector.matchers.as_deref();
+    while let Some(matcher) = current {
+        if matcher.op == "=" && matcher.label.as_ref() == "__name__" {
+            prepend(&matcher.value)?;
+        }
+        current = matcher.previous.as_deref();
+    }
+    prepend(&selector.name)
+}
+
+fn make_matcher(label: &str, op: &str, args: &[Expr], mode: MatcherMode) -> Result<Expr> {
     if !super::valid_name(label)
         || args.len() != 2
         || args[1].0.ty != Type::String
@@ -185,6 +252,7 @@ pub(super) fn matcher(label: &str, op: &str, args: &[Expr]) -> Result<Expr> {
             op,
             args[1].clone(),
             selector_counts(&args[0]).unwrap().0,
+            mode,
         )),
         Type::Instant,
         Some(Mode::MetricsQl),

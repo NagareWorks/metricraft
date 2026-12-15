@@ -180,6 +180,9 @@ impl Expr {
             Kind::KeepNames(_) => unary("keep_metric_names", "", ""),
             Kind::Extra(extra) => match extra {
                 Extra::Selectors(..) => apply("selector_or", "", ""),
+                Extra::Matcher(_, label, op, _, _, super::syntax::MatcherMode::Bound) => {
+                    super::syntax::bound_matcher(label, op, &children)
+                }
                 Extra::Matcher(_, label, op, ..) => apply("match_expr", label, op),
                 Extra::Range(..) => apply("range_expr", "", ""),
                 Extra::Subquery(..) => apply("subquery_expr", "", ""),

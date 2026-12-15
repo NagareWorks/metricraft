@@ -39,6 +39,7 @@ pub struct BuildOptions {
 
 pub(super) enum Part<'a> {
     Text(&'a str),
+    StringGroup,
     Quoted(&'a str),
     Label(&'a str, bool),
     Number(f64),
@@ -177,7 +178,11 @@ fn operand<'a>(value: &'a Expr, group: bool, position: Position, emit: &mut impl
         _ => false,
     };
     if group || ambiguous {
-        emit(Part::Text("("));
+        emit(if value.0.ty == Type::String {
+            Part::StringGroup
+        } else {
+            Part::Text("(")
+        });
     }
     emit(Part::Child(value));
     if group || ambiguous {
@@ -395,7 +400,7 @@ pub(super) fn complexity(kind: &Kind) -> Complexity {
             Part::Bindings(..) | Part::Parameters(_) | Part::EndScope | Part::EndSelectorFilter => {
                 (0, 0)
             }
-            Part::SelectorFilter(super::Extra::Matcher(source, label, op, value, count)) => {
+            Part::SelectorFilter(super::Extra::Matcher(source, label, op, value, count, _)) => {
                 let (_, empty) = super::syntax::selector_counts(source).unwrap();
                 let label_bytes = if identifier(label, false) {
                     label.len()
@@ -414,6 +419,7 @@ pub(super) fn complexity(kind: &Kind) -> Complexity {
             }
             Part::SelectorFilter(_) => unreachable!(),
             Part::Text(s) => (s.len(), 0),
+            Part::StringGroup => (1, 0),
             Part::Quoted(s) => (quote_len(s), 0),
             Part::Label(s, true) => (quote_len(s), 0),
             Part::Label(s, false) => (label_size(s), 0),
@@ -496,9 +502,17 @@ pub(super) fn build_observed(
     while let Some(part) = pending.pop() {
         match part {
             Part::SelectorFilter(filter) => {
-                if let super::Extra::Matcher(_, label, "=", value, _) = filter {
-                    if label == "__name__" {
+                if let super::Extra::Matcher(_, label, op, value, _, origin) = filter {
+                    if label == "__name__" && *op == "=" {
                         checks.metric_name(&scopes, value)?;
+                    }
+                    if *origin == super::syntax::MatcherMode::Bound {
+                        if matches!(value.0.kind, Kind::Template(_)) {
+                            checks.matcher_reference()?;
+                        }
+                        if matches!(*op, "=~" | "!~") {
+                            checks.bound_pattern(&scopes, value)?;
+                        }
                     }
                 }
                 selector_filters.push(filter);
@@ -526,6 +540,12 @@ pub(super) fn build_observed(
                 scopes.pop();
             }
             Part::Text(s) => out.push_str(s),
+            Part::StringGroup => {
+                if !scopes.is_empty() {
+                    checks.grouped_string()?;
+                }
+                out.push('(');
+            }
             Part::Quoted(s) => quote(s, &mut out),
             Part::Label(s, quoted) => {
                 if !scopes.is_empty() {
@@ -588,6 +608,7 @@ pub(super) fn build_observed(
             }
             Part::SelectorInside(expr) => match &expr.0.kind {
                 Kind::Selector(s) => {
+                    super::syntax::check_bound_names(s, &selector_filters)?;
                     let start = pending.len();
                     pending.push(Part::SelectorBody(s));
                     let mut nonempty = !s.name.is_empty() || s.matchers.is_some();
@@ -645,6 +666,9 @@ pub(super) fn build_observed(
                 }
                 observe(expr, out.len())?;
                 match &expr.0.kind {
+                    Kind::Parenthesized(_) if expr.0.ty == Type::String && !scopes.is_empty() => {
+                        checks.grouped_string()?
+                    }
                     Kind::Template(template) => template.check(expr.0.ty, &scopes, &mut checks)?,
                     Kind::Call(name, _) | Kind::Aggregate(name, ..) => {
                         checks.check_capture(&scopes, name, true)?

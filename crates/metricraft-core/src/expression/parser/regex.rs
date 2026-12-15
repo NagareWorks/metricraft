@@ -3,7 +3,7 @@ use super::ParseErrorKind::{self, Unsupported, Validation};
 use regex_syntax::ast::{self, Ast};
 type Result = std::result::Result<(), (ParseErrorKind, &'static str)>;
 
-pub(super) fn validate(pattern: &str) -> Result {
+pub(in crate::expression) fn validate(pattern: &str) -> Result {
     let mut chars = pattern.chars().peekable();
     let mut quoted = false;
     let mut in_class = false;

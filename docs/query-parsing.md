@@ -225,9 +225,52 @@ metric. Repeated uses share a reference node and the parser never expands
 the definition into each use. A detached reference needs its enclosing scope
 to build.
 
-This subset accepts nonempty lists of value bindings with simple names.
-Function templates and substitutions inside selectors, grouping and matching
-labels, and durations remain unsupported. PromQL rejects `WITH` expressions.
+### Edit a WITH function
+
+Change one argument at a call site or edit the definition shared by all calls.
+The first child of a function definition is its body. A call's children are
+its arguments in source order.
+
+```python
+from metricraft import QueryBuilder as Q
+
+source = "WITH (scale(x, n) = x * n) scale(up, 2) + scale(down, 3)"
+query = Q.parse(source, mode="metricsql")
+edited = query.replace_at([1, 0, 1], Q.from_scalar(5))
+assert edited.build().endswith("((scale(up, 5) + scale(down, 3)))")
+assert edited.at_path([0]).shares_node(query.at_path([0]))
+
+fixed = query.replace_at([0, 0, 1], Q.from_scalar(10))
+assert fixed.build().startswith("WITH (scale(x, n) = (x * 10))")
+assert fixed.at_path([1]).shares_node(query.at_path([1]))
+```
+
+Arguments use the caller's scope. The function body sees its parameters and
+earlier declarations. The first call determines each parameter's value type.
+The parser keeps one typed definition even for nested calls. Moving a call
+from another query checks its arguments and result against that definition.
+Within a `WITH` expression containing a parsed function, even enclosing and
+nested bindings must preserve the declared reference types. Use parsed
+definitions when rebinding parsed calls or adding calls with arguments in that
+scope because `Q.template()` does not record parameter types. Independent
+builder expressions remain dynamic.
+Every function needs an explicit call, including `f()` for zero arguments.
+Unused definitions and calls with different argument types return `unsupported`.
+VictoriaMetrics can resolve calls and modifier labels in later arguments
+against earlier parameters, including through aliases. Within one outer
+`WITH`, choose non-final parameter names distinct from modifier labels.
+Keep binding names and non-final parameters distinct from built-in calls
+(including `@ start()` and `@ end()`) regardless of case. A call such as
+`ABS(up)` can otherwise become a local `abs` call when an argument is expanded
+again. Parsing and editing reject these ambiguous names as validation errors.
+An edit that would turn a metric or built-in call into a parameter reference fails.
+Computed exact `__name__` matchers are rejected in typed scopes because
+the resulting metric name could refer to a parameter.
+String-valued `WITH` bodies render without parentheses so VM can substitute them.
+
+Use simple names and a nonempty binding list. Substitution in selectors,
+grouping and matching labels, and durations remains unsupported, as do
+function names that conflict with aggregate syntax. PromQL rejects `WITH`.
 
 ### Selector alternatives
 
@@ -277,7 +320,7 @@ The conformance job checks original and normalized queries against the pinned
 Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
-Follow-up slices will add function templates, tuples/multi-input aggregations,
+Follow-up slices will add polymorphic templates, tuples/multi-input aggregations,
 computed strings and timestamps, `keep_metric_names`, aggregation limits,
 join prefixes/copy-all labels, fill modifiers, extended/escaped identifiers, non-decimal integer
 prefixes, scalar duration/size suffixes, placeholders and signed compound

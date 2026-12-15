@@ -1,6 +1,6 @@
 //! One syntax emitter supplies both cached expansion sizes and iterative rendering.
 use super::selector::{Matcher, Selector};
-use super::templates::Template;
+use super::templates::{Signature, Template, TypeChecks};
 use super::{comparison, identifier, quote, quote_len, Expr, Kind, Mode, Result, Type};
 use std::fmt::{self, Write};
 
@@ -40,13 +40,13 @@ pub struct BuildOptions {
 pub(super) enum Part<'a> {
     Text(&'a str),
     Quoted(&'a str),
-    Label(&'a str),
+    Label(&'a str, bool),
     Number(f64),
     Child(&'a Expr),
     InfoSelector(&'a Expr),
     DurationChild(&'a Expr),
     Bindings(&'a [(String, Expr)]),
-    Parameters(&'a [String]),
+    Parameters(&'a Signature),
     EndScope,
     Selector(&'a Selector),
     InfoLabels(&'a Selector),
@@ -64,14 +64,10 @@ fn labels<'a>(values: &'a [String], emit: &mut impl FnMut(Part<'a>)) {
         if i != 0 {
             emit(Part::Text(", "));
         }
-        if ["inf", "nan", "without"]
+        let quoted = ["inf", "nan", "without"]
             .iter()
-            .any(|word| value.eq_ignore_ascii_case(word))
-        {
-            emit(Part::Quoted(value));
-        } else {
-            emit(Part::Label(value));
-        }
+            .any(|word| value.eq_ignore_ascii_case(word));
+        emit(Part::Label(value, quoted));
     }
 }
 
@@ -127,7 +123,13 @@ fn is_with(value: &Expr) -> bool {
     matches!(value.0.kind, Kind::Template(Template::With(..)))
 }
 
-fn operand<'a>(value: &'a Expr, group: bool, emit: &mut impl FnMut(Part<'a>)) {
+enum Position {
+    Left,
+    Right,
+    AfterJoin,
+}
+
+fn operand<'a>(value: &'a Expr, group: bool, position: Position, emit: &mut impl FnMut(Part<'a>)) {
     // Rollup suffixes leave the first token exposed, e.g. "or fill offset 1h".
     // Stop at an explicit group or any node that supplies its own leading token.
     let mut first = value;
@@ -138,20 +140,47 @@ fn operand<'a>(value: &'a Expr, group: bool, emit: &mut impl FnMut(Part<'a>)) {
     {
         first = child;
     }
-    // A bare reference cannot use the __name__ escape for modifier-like
-    // identifiers. Parentheses keep it in expression position on either side.
-    // Computed selector strings instead require bare names (prefix + "...").
-    let group = group
-        || matches!(
-            &first.0.kind,
-            Kind::Template(Template::Reference(name, _, false))
-                if first.0.ty != Type::String && !identifier(name, true)
-        );
-    if group {
+    // Only a call after an operator can be mistaken for a modifier.
+    // Grouping a leading fill("b") in fill("b") + "c" would prevent VM
+    // from substituting the concatenation into a string parameter.
+    if !matches!(position, Position::Left) {
+        while let Kind::Binary(binary) = &first.0.kind {
+            if binary.lhs.0.ty != Type::String {
+                break;
+            }
+            first = &binary.lhs;
+        }
+    }
+    let ambiguous = match &first.0.kind {
+        Kind::Template(Template::Reference(name, _, kind)) if kind.is_call() => {
+            // Unlike fill(), prefix() is only a modifier immediately after
+            // group_left or group_right. Ordinary string addition needs it bare.
+            !matches!(position, Position::Left)
+                && ([
+                    "fill",
+                    "fill_left",
+                    "fill_right",
+                    "bool",
+                    "on",
+                    "ignoring",
+                    "group_left",
+                    "group_right",
+                ]
+                .iter()
+                .any(|word| name.eq_ignore_ascii_case(word))
+                    || matches!(position, Position::AfterJoin)
+                        && name.eq_ignore_ascii_case("prefix"))
+        }
+        Kind::Template(Template::Reference(name, ..)) => {
+            first.0.ty != Type::String && !identifier(name, true)
+        }
+        _ => false,
+    };
+    if group || ambiguous {
         emit(Part::Text("("));
     }
     emit(Part::Child(value));
-    if group {
+    if group || ambiguous {
         emit(Part::Text(")"));
     }
 }
@@ -225,9 +254,14 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
             if binary.lhs.0.ty == Type::String {
                 // String concatenations flatten, so either side may acquire
                 // a following sibling when nested inside another concatenation.
-                operand(&binary.lhs, is_with(&binary.lhs), &mut emit);
+                operand(&binary.lhs, is_with(&binary.lhs), Position::Left, &mut emit);
                 emit(Text(" + "));
-                operand(&binary.rhs, is_with(&binary.rhs), &mut emit);
+                operand(
+                    &binary.rhs,
+                    is_with(&binary.rhs),
+                    Position::Right,
+                    &mut emit,
+                );
                 return;
             }
             emit(Text("("));
@@ -245,7 +279,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
                 Kind::Extra(super::Extra::Offset(..))
             ) || matches!(&binary.lhs.0.kind, Kind::At(child, _) if matches!(child.0.kind, Kind::Extra(super::Extra::Offset(..))));
             let group_left = protect_sign || protect_offset || is_with(&binary.lhs);
-            operand(&binary.lhs, group_left, &mut emit);
+            operand(&binary.lhs, group_left, Position::Left, &mut emit);
             emit(Text(" "));
             emit(Text(&binary.op));
             if binary.return_bool {
@@ -284,7 +318,17 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
                 }
             }
             emit(Text(" "));
-            operand(&binary.rhs, false, &mut emit);
+            let position = if binary.grouping.is_some()
+                && binary
+                    .extra
+                    .as_ref()
+                    .is_none_or(|extra| extra.prefix.is_none())
+            {
+                Position::AfterJoin
+            } else {
+                Position::Right
+            };
+            operand(&binary.rhs, false, position, &mut emit);
             emit(Text(")"));
         }
         Kind::KeepNames(child) => {
@@ -348,7 +392,7 @@ pub(super) fn complexity(kind: &Kind) -> Complexity {
     };
     parts(kind, Mode::MetricsQl, |part| {
         let (bytes, nodes) = match part {
-            Part::Bindings(_) | Part::Parameters(_) | Part::EndScope | Part::EndSelectorFilter => {
+            Part::Bindings(..) | Part::Parameters(_) | Part::EndScope | Part::EndSelectorFilter => {
                 (0, 0)
             }
             Part::SelectorFilter(super::Extra::Matcher(source, label, op, value, count)) => {
@@ -371,7 +415,8 @@ pub(super) fn complexity(kind: &Kind) -> Complexity {
             Part::SelectorFilter(_) => unreachable!(),
             Part::Text(s) => (s.len(), 0),
             Part::Quoted(s) => (quote_len(s), 0),
-            Part::Label(s) => (label_size(s), 0),
+            Part::Label(s, true) => (quote_len(s), 0),
+            Part::Label(s, false) => (label_size(s), 0),
             Part::Number(n) => {
                 let mut count = Count(0);
                 write!(count, "{n}").unwrap();
@@ -446,10 +491,18 @@ pub(super) fn build_observed(
         .map_err(|_| "unable to reserve query output")?;
     let mut pending = vec![Part::Child(root)];
     let mut scopes = Vec::new();
+    let mut checks = TypeChecks::default();
     let mut selector_filters = Vec::new();
     while let Some(part) = pending.pop() {
         match part {
-            Part::SelectorFilter(filter) => selector_filters.push(filter),
+            Part::SelectorFilter(filter) => {
+                if let super::Extra::Matcher(_, label, "=", value, _) = filter {
+                    if label == "__name__" {
+                        checks.metric_name(&scopes, value)?;
+                    }
+                }
+                selector_filters.push(filter);
+            }
             Part::EndSelectorFilter => {
                 selector_filters.pop();
             }
@@ -465,23 +518,35 @@ pub(super) fn build_observed(
             }
             Part::RestoreSelectorFilters(filters) => selector_filters = filters,
             Part::Bindings(bindings) => scopes.push(super::templates::Scope::Bindings(bindings)),
-            Part::Parameters(params) => scopes.push(super::templates::Scope::Parameters(params)),
+            Part::Parameters(params) => {
+                checks.parameters(params)?;
+                scopes.push(super::templates::Scope::Parameters(params));
+            }
             Part::EndScope => {
                 scopes.pop();
             }
             Part::Text(s) => out.push_str(s),
             Part::Quoted(s) => quote(s, &mut out),
-            Part::Label(s) => {
+            Part::Label(s, quoted) => {
+                if !scopes.is_empty() {
+                    checks.modifier_label(s)?;
+                    checks.check_capture(&scopes, s, false)?;
+                }
                 if mode == Mode::MetricsQl && s.contains('\u{fffd}') {
                     return Err(
                         "U+FFFD grouping or matching labels are not supported in MetricsQL mode"
                             .into(),
                     );
                 }
-                write_label(s, &mut out);
+                if quoted {
+                    quote(s, &mut out);
+                } else {
+                    write_label(s, &mut out);
+                }
             }
             Part::Number(n) => write!(out, "{n}").unwrap(),
             Part::Selector(selector) | Part::InfoLabels(selector) => {
+                checks.check_capture(&scopes, &selector.name, false)?;
                 if mode == Mode::PromQl
                     && !matches!(part, Part::InfoLabels(_))
                     && !selector.prom_valid()
@@ -543,6 +608,7 @@ pub(super) fn build_observed(
                 _ => unreachable!(),
             },
             Part::SelectorBody(selector) => {
+                checks.check_capture(&scopes, &selector.name, false)?;
                 if !selector.name.is_empty() {
                     out.push_str("__name__=");
                     quote(&selector.name, &mut out);
@@ -560,6 +626,9 @@ pub(super) fn build_observed(
                 }
             }
             Part::Matcher(matcher) => {
+                if matcher.op == "=" && matcher.label.as_ref() == "__name__" {
+                    checks.check_capture(&scopes, &matcher.value, false)?;
+                }
                 if identifier(&matcher.label, false) {
                     out.push_str(&matcher.label);
                 } else {
@@ -575,8 +644,17 @@ pub(super) fn build_observed(
                     super::literals::validate_duration_node(expr)?;
                 }
                 observe(expr, out.len())?;
-                if let Kind::Template(template) = &expr.0.kind {
-                    template.check(expr.0.ty, &scopes)?;
+                match &expr.0.kind {
+                    Kind::Template(template) => template.check(expr.0.ty, &scopes, &mut checks)?,
+                    Kind::Call(name, _) | Kind::Aggregate(name, ..) => {
+                        checks.check_capture(&scopes, name, true)?
+                    }
+                    Kind::At(_, value) => {
+                        if let Some(name) = value.strip_suffix("()") {
+                            checks.check_capture(&scopes, name, true)?;
+                        }
+                    }
+                    _ => {}
                 }
                 if mode == Mode::PromQl {
                     if let Kind::Extra(extra) = &expr.0.kind {

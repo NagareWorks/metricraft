@@ -160,7 +160,7 @@ struct Parser<'a> {
     options: ParseOptions,
     work: usize,
     // A variable occurrence shares its typed reference, never an expanded value.
-    bindings: Vec<(&'a str, Expr)>,
+    bindings: Vec<(&'a str, with::Binding<'a>)>,
 }
 
 impl Parser<'_> {
@@ -218,6 +218,10 @@ impl Parser<'_> {
         let end = self.tokens[self.index.saturating_sub(1)].end.max(start);
         let expr = Expr::apply(op, a, b, args)
             .map_err(|message| ParseError::kind(ParseErrorKind::Validation, start, end, message))?;
+        self.checked_expr(start, end, expr)
+    }
+
+    fn checked_expr(&self, start: usize, end: usize, expr: Expr) -> Result<Expr> {
         if expr
             .0
             .required_mode

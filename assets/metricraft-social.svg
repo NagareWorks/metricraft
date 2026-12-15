@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
+  <title id="title">MetriCraft</title>
+  <desc id="desc">Turn dashboard filters into PromQL and MetricsQL in Python.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1">
+      <stop stop-color="#0b1020"/><stop offset="1" stop-color="#102d36"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#9edbdf" stroke-opacity=".12"/>
+    </pattern>
+    <linearGradient id="fill" x2="0" y2="1">
+      <stop stop-color="#70d9ac" stop-opacity=".26"/><stop offset="1" stop-color="#70d9ac" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#grid)"/>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="86" y="249" font-weight="700" font-size="116" letter-spacing="-4" fill="#f2f7ff">MetriCraft</text>
+    <text x="92" y="338" font-size="42" fill="#d2e3ee">Turn dashboard filters into</text>
+    <text x="92" y="398" font-size="42" fill="#d2e3ee"><tspan fill="#7ddde3">PromQL</tspan> and <tspan fill="#9ce5bb">MetricsQL</tspan> in Python.</text>
+  </g>
+  <g transform="translate(850 172)">
+    <rect width="343" height="260" rx="22" fill="#0a1725" stroke="#345660" stroke-width="2"/>
+    <g stroke="#264451" fill="none" stroke-width="2">
+      <path d="M28 57H315M28 104H315M28 151H315M28 198H315"/>
+    </g>
+    <path d="M29 179L73 169 99 178 134 125 158 147 192 90 219 111 252 63 275 84 310 53V219H29Z" fill="url(#fill)"/>
+    <path d="M29 179L73 169 99 178 134 125 158 147 192 90 219 111 252 63 275 84 310 53" fill="none" stroke="#70d9ac" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="310" cy="53" r="8" fill="#b5edcb"/>
+  </g>
+</svg>

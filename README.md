@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/metricraft-banner.svg" alt="MetriCraft — immutable metrics queries, powered by Rust" width="100%">
+  <img src="assets/metricraft-banner.svg" alt="MetriCraft — build monitoring queries from dashboard filters" width="100%">
 </p>
 
 <p align="center">
@@ -10,12 +10,11 @@
 </p>
 
 <p align="center">
-  <b>Compose queries. Reuse expressions. Query your metrics.</b><br>
-  An immutable Python SDK for PromQL and MetricsQL, with a shared Rust core<br>
-  and a synchronous / asynchronous Prometheus and VictoriaMetrics client.
+  <b>Turn dashboard filters and alert settings into PromQL or MetricsQL queries in Python.</b>
 </p>
 
 <p align="center">
+  <b><a href="https://nagareworks.github.io/metricraft/en/playground/">Try the playground</a></b> ·
   <a href="https://nagareworks.github.io/metricraft/">Documentation</a> ·
   <a href="#start-here">Get started</a> ·
   <a href="docs/examples/01_configurable_query/README.md">Examples</a> ·
@@ -23,7 +22,14 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
+- Build selectors from form inputs. The builder validates label names and escapes literal values.
+- Reuse a base selector across panels and alerts. Immutable expressions share unchanged Rust nodes.
+- Render the query as a string and save it in your existing YAML, XML or database.
+- Read the string back and run it against Prometheus or VictoriaMetrics with the sync or async client.
+
 ## Build once, use anywhere
+
+For example, a dashboard can use the same service selector for both sides of an HTTP error ratio:
 
 ```python
 from metricraft import QueryBuilder as Q
@@ -77,14 +83,9 @@ for examples and [contributing](CONTRIBUTING.md) for source setup.
 
 ## One builder, two dialects
 
-- **PromQL and MetricsQL:** select the dialect at build time; unsupported forms
-  are rejected, including inside nested expressions.
-- **Pure composition:** immutable trees share subexpressions across branches;
-  the Rust core owns validation, rendering and native memory lifetime.
-- **Structured extensions:** vector matching, chained `.by()` / `.without()`,
-  subqueries and MetricsQL `WITH` templates stay within the same API.
-- **Independent client:** sync and async queries support Prometheus,
-  VictoriaMetrics single-node and cluster configurations in one package.
+Select the dialect at build time. The builder checks nested expressions and
+dialect-specific features such as MetricsQL `WITH` templates. Both dialects
+use the same API for vector matching, grouping and subqueries.
 
 The development language baseline is **Prometheus 3.16.0 / VictoriaMetrics 1.156.0**;
 the published 0.3.0 package targets **3.15.0 / 1.153.0**.

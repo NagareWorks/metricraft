@@ -22,7 +22,7 @@
   <g font-family="Inter, Segoe UI, Arial, sans-serif">
     <text x="48" y="62" font-size="12" font-weight="600" letter-spacing="3" fill="#70dce0">COMPOSE / REUSE / QUERY</text>
     <text x="46" y="143" font-size="64" font-weight="700" letter-spacing="-2" fill="#f2f7ff">MetriCraft</text>
-    <text x="49" y="187" font-size="23" fill="#d2e3ee">Metrics queries, thoughtfully composed.</text>
+    <text x="49" y="187" font-size="23" fill="#d2e3ee">Build queries from dashboard filters.</text>
     <text x="49" y="221" font-size="17" fill="#91aebf">An immutable Python API. A shared Rust core.</text>
     <g font-size="13" font-weight="600" text-anchor="middle">
       <rect x="49" y="264" width="90" height="31" rx="15.5" fill="#143443" stroke="#246473"/>

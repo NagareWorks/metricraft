@@ -2,45 +2,53 @@ name: Packages
 
 on:
   workflow_call:
+    inputs:
+      macos-only:
+        type: boolean
+        default: false
+      source-repository:
+        type: string
+        default: ${{ github.repository }}
+      source-sha:
+        type: string
+        default: ${{ github.sha }}
 
 permissions:
   contents: read
 
 jobs:
   native-wheel:
-    name: Native wheel (${{ matrix.name }})
-    runs-on: ${{ matrix.runner }}
-    container: ${{ matrix.container || null }}
+    name: Native wheel (${{ matrix.platform.name }})
+    runs-on: ${{ matrix.platform.runner }}
+    container: ${{ matrix.platform.container || null }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: linux-x86_64
-            runner: ubuntu-22.04
-            container: quay.io/pypa/manylinux_2_28_x86_64:latest
-            target: x86_64-unknown-linux-gnu
-          - name: windows-x86_64
-            runner: windows-2022
-            target: x86_64-pc-windows-msvc
-          - name: macos-x86_64
-            runner: macos-15-intel
-            target: x86_64-apple-darwin
-          - name: macos-arm64
-            runner: macos-15
-            target: aarch64-apple-darwin
+        # Build and install the same set of wheels in each invocation.
+        platform: &platforms >-
+          ${{ fromJSON(inputs.macos-only && '[
+            {"name":"macos-x86_64","runner":"macos-15-intel","target":"x86_64-apple-darwin"},
+            {"name":"macos-arm64","runner":"macos-15","target":"aarch64-apple-darwin"}
+          ]' || '[
+            {"name":"linux-x86_64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu",
+             "container":"quay.io/pypa/manylinux_2_28_x86_64:latest"},
+            {"name":"windows-x86_64","runner":"windows-2022","target":"x86_64-pc-windows-msvc"}
+          ]') }}
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps:
       - uses: actions/checkout@v5
         with:
+          repository: ${{ inputs.source-repository }}
+          ref: ${{ inputs.source-sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Verify Git provenance in the container
         if: runner.os == 'Linux'
         env:
-          EXPECTED_SOURCE_COMMIT: ${{ github.sha }}
+          EXPECTED_SOURCE_COMMIT: ${{ inputs.source-sha }}
         run: |
           # checkout's temporary Git config is not inherited by build subprocesses.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -54,9 +62,9 @@ jobs:
         run: echo /opt/python/cp311-cp311/bin >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.platform.target }}
       - name: Test native core and ABI on the target platform
-        run: cargo test --workspace --locked --target ${{ matrix.target }}
+        run: cargo test --workspace --locked --target ${{ matrix.platform.target }}
       - name: Build native wheel from the same source commit
         run: |
           python -m pip install build
@@ -73,17 +81,21 @@ jobs:
           mkdir -p artifacts/dist
           cp artifacts/bundled/*.whl artifacts/dist/
       - name: Verify packaged native library and source identity
-        run: python scripts/check_native_wheel.py artifacts/dist --source-commit ${{ github.sha }}
+        shell: bash
+        env:
+          EXPECTED_SOURCE_COMMIT: ${{ inputs.source-sha }}
+        run: python scripts/check_native_wheel.py artifacts/dist --source-commit "$EXPECTED_SOURCE_COMMIT"
       - name: Test installed wheel without checkout or external library fallback
         run: python scripts/check_python_package.py artifacts/dist --require-bundled-native
       - uses: actions/upload-artifact@v6
         with:
-          name: metricraft-dist-${{ matrix.name }}
+          name: metricraft-dist-${{ matrix.platform.name }}
           path: artifacts/dist/*.whl
           if-no-files-found: error
           retention-days: 14
 
   typing:
+    if: ${{ !inputs.macos-only }}
     needs: native-wheel
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -107,34 +119,27 @@ jobs:
         run: python scripts/check_python_typing.py artifacts/dist/*.whl --pyright
 
   installed-wheel:
-    name: Installed wheel (${{ matrix.platform }}, Python ${{ matrix.python }})
+    name: Installed wheel (${{ matrix.platform.name }}, Python ${{ matrix.python }})
     needs: native-wheel
     strategy:
       fail-fast: false
       matrix:
         python: ['3.14', '3.15', '3.14t', '3.15t']
-        platform: [linux-x86_64, windows-x86_64, macos-x86_64, macos-arm64]
-        include:
-          - platform: linux-x86_64
-            runner: ubuntu-22.04
-          - platform: windows-x86_64
-            runner: windows-2022
-          - platform: macos-x86_64
-            runner: macos-15-intel
-          - platform: macos-arm64
-            runner: macos-15
-    runs-on: ${{ matrix.runner }}
+        platform: *platforms
+    runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
         with:
+          repository: ${{ inputs.source-repository }}
+          ref: ${{ inputs.source-sha }}
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - uses: actions/download-artifact@v7
         with:
-          name: metricraft-dist-${{ matrix.platform }}
+          name: metricraft-dist-${{ matrix.platform.name }}
           path: artifacts/dist
       - name: Verify isolated wheel installation on the selected Python runtime
         # Installer helpers can use regular Python, including macOS certificate setup.
@@ -144,6 +149,7 @@ jobs:
         run: python scripts/check_python_package.py artifacts/dist --require-bundled-native ${{ endsWith(matrix.python, 't') && '--require-free-threaded' || '' }}
 
   sdist:
+    if: ${{ !inputs.macos-only }}
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:

@@ -30,11 +30,14 @@ function fixture() {
   return { github, context, calls, access, pr };
 }
 
-test('both commands resolve a fork PR to its immutable head, after checking the commenter', async () => {
-  for (const command of ['/ci run', '/ci run compatibility', '/ci run compatibility\r\n']) {
+test('each suite resolves a fork PR to its immutable head after checking the commenter', async () => {
+  for (const [command, suite] of [
+    ['/ci run', 'compatibility'], ['/ci run compatibility', 'compatibility'],
+    ['/ci run compatibility\r\n', 'compatibility'], ['/ci run macos', 'macos'],
+  ]) {
     const f = fixture();
     f.context.payload.comment.body = command;
-    assert.deepEqual(await resolve(f), { repository: 'fork/sdk', sha: 'b'.repeat(40), pr: '17' });
+    assert.deepEqual(await resolve(f), { suite, repository: 'fork/sdk', sha: 'b'.repeat(40), pr: '17' });
     assert.deepEqual(f.calls, [
       ['permission', { owner: 'example', repo: 'sdk', username: 'reviewer' }],
       ['pull', { owner: 'example', repo: 'sdk', pull_number: 17 }],
@@ -53,11 +56,14 @@ test('same-repository heads and maintain/admin permissions are supported', async
 
 test('read/triage/unknown roles cannot authorize work, even with MEMBER association', async () => {
   for (const permission of ['read', 'triage', 'none', undefined]) {
-    const f = fixture();
-    f.access.permission = permission;
-    f.context.payload.comment.author_association = 'MEMBER';
-    await assert.rejects(resolve(f), /requires repository write access/);
-    assert.equal(f.calls.length, 1);
+    for (const command of ['/ci run', '/ci run macos']) {
+      const f = fixture();
+      f.access.permission = permission;
+      f.context.payload.comment.body = command;
+      f.context.payload.comment.author_association = 'MEMBER';
+      await assert.rejects(resolve(f), /requires repository write access/);
+      assert.equal(f.calls.length, 1);
+    }
   }
 });
 
@@ -65,6 +71,7 @@ test('unsupported commands, extra arguments and quoted text never call the API',
   for (const body of [
     '', 'please /ci run', '> /ci run', '```\n/ci run\n```', '/ci runner',
     '/ci run unknown', '/ci run compatibility main', '/ci run; echo unsafe',
+    '/ci run macos main', '/ci run macos\n/ci run', '/ci run macosx',
     '/ci run\n/ci run compatibility', '/ci run\nthanks',
   ]) {
     const f = fixture();
@@ -111,6 +118,8 @@ test('manual dispatch preserves the selected workflow commit without a PR lookup
   const f = fixture();
   f.context.eventName = 'workflow_dispatch';
   f.context.payload = {};
-  assert.deepEqual(await resolve(f), { repository: 'example/sdk', sha: 'a'.repeat(40), pr: '' });
+  assert.deepEqual(await resolve(f), {
+    suite: 'compatibility', repository: 'example/sdk', sha: 'a'.repeat(40), pr: '',
+  });
   assert.deepEqual(f.calls, []);
 });

@@ -36,9 +36,15 @@ jobs:
     needs: validate-source
     uses: ./.github/workflows/ci.yml
 
+  macos:
+    needs: validate-source
+    uses: ./.github/workflows/packages.yml
+    with:
+      macos-only: true
+
   publish:
     environment: release
-    needs: ci
+    needs: [ci, macos]
     if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-22.04
     timeout-minutes: 15

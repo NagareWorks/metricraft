@@ -3,21 +3,21 @@
 module.exports = async function resolveRequest({ github, context }) {
   const repository = `${context.repo.owner}/${context.repo.repo}`;
   if (context.eventName === 'workflow_dispatch') {
-    return { repository, sha: context.sha, pr: '' };
+    return { suite: 'compatibility', repository, sha: context.sha, pr: '' };
   }
 
   const { action, issue, comment } = context.payload;
+  const command = /^\/ci run(?: (compatibility|macos))?$/.exec(comment?.body?.trim() ?? '');
   if (
     context.eventName !== 'issue_comment' || action !== 'created' ||
-    !issue?.pull_request ||
-    !/^\/ci run(?: compatibility)?$/.test(comment?.body?.trim() ?? '')
+    !issue?.pull_request || !command
   ) return null;
 
   const { data: access } = await github.rest.repos.getCollaboratorPermissionLevel({
     ...context.repo, username: comment.user.login,
   });
   if (!['write', 'maintain', 'admin'].includes(access.permission)) {
-    throw new Error('Running upstream compatibility requires repository write access.');
+    throw new Error('Running optional CI requires repository write access.');
   }
 
   const { data: pr } = await github.rest.pulls.get({
@@ -29,5 +29,8 @@ module.exports = async function resolveRequest({ github, context }) {
   if (!/^[0-9a-f]{40}$/.test(pr.head.sha)) {
     throw new Error('GitHub did not return a valid pull request head commit.');
   }
-  return { repository: pr.head.repo.full_name, sha: pr.head.sha, pr: String(issue.number) };
+  return {
+    suite: command[1] ?? 'compatibility',
+    repository: pr.head.repo.full_name, sha: pr.head.sha, pr: String(issue.number),
+  };
 };

@@ -21,6 +21,12 @@ POSITIVE = [
     'label_set(up, "team", "core")', 'union(a,b)',
     'sum by(NaN,without)(up)', 'sum by("job")(up)',
     '{}', '{job=~".*"}', 'up{__name__=~"u.*"}', '{"up", job="api"}',
+    'up{job="api" or job="worker"}', 'up{or="x" OR or="y",}',
+    '{"up" or "down"}', '{__name__="up" or job!="worker"}',
+    '{job="api" or "up" or __name__=~"foo.*" or __name__!="down" or __name__=""}',
+    '{"up" or "down" or job="worker"}', '{"RU" or __name__="ru"}',
+    'up{job="api",zone=~"eu.+" OR job="worker" or or="or",}',
+    'rate(up{job="api" or job="worker"}[5m] offset 1h) or other',
     'up # comment\r + ignored', 'up # comment\n + other',
     'up{job=`a\rb`}', 'up{job="a\rb"}', 'up{job="中"}',
     r'up{job="a\"b\\c\n"}', r'label_replace(up, "dst", "$1", "src", `(.*)`) ',
@@ -76,14 +82,20 @@ NEGATIVE = [
     'up{__name__="down"}', '{__name__="up",__name__="down"}',
     '{"up",__name__="down"}', '{__name__="up","down"}', 'up{"down"}',
     '{__name__="up",__name__=""}',
+    'up{or job="x"}', 'up{job="x" or }', 'up{job="x" or or job="y"}',
+    'up{job="x", or job="y"}', 'up{job="x" or ,job="y"}',
+    'up{job="x" or __name__="down"}', '{"up" or "down",__name__="other"}',
 ]
+for name in ('ru', 'ttf', 'range_median', 'alias'):
+    NEGATIVE.append('{"' + name + '" or "down"}')
+    POSITIVE.append('{__name__="' + name + '" or "down"}')
 NEGATIVE += [name + ' or up' for word in AGGREGATE_METRICS for name in (word, word.upper())]
 NEGATIVE += ['up {} {} {}'.format(op, matching, name)
              for op in SET_OPERATORS for name in FILL_NAMES for matching in ('', 'on(job)')]
 NEGATIVE += ['up {} on(job) group_left(zone) {}'.format(op, name)
              for op in ('+', '*', '==') for name in ('prefix', 'PREFIX')]
 UNSUPPORTED = [
-    'WITH (x = up) x', 'up{job="api" or job="worker"}',
+    'WITH (x = up) x', 'up{job="api" or job="work"+"er"}',
     'a + fill_left(0) fill_right(-1) b',
     'up{job="a"+"b"}', 'abs(up) keep_metric_names', 'sum(up) limit 1',
     'up offset 1h-5m', 'up @ (end()-1)', '1m', '1MiB', '0x1E+2',
@@ -146,6 +158,9 @@ def check_results(client, start, report, compare):
         ('sum((mc_temperature @ {}) offset 2m)'.format(start + 7 * 60), [({}, 31)]),
         ('sum((mc_temperature offset 1m) offset 1m)', [({}, 34)]),
         ('sum(mc_temperature{job=~"a.*"}) > 25', [({}, 30)]),
+        ('sum by(job)(mc_temperature{job="api",instance="b" or job="worker"})',
+         [({'job': 'api'}, 20), ({'job': 'worker'}, 10)]),
+        ('sum({__name__="mc_temperature",instance="b" or job="worker"})', [({}, 30)]),
         ('vector(1 > 2)', []),
         ('vector(-2^2)', [({}, -4)]),
         ('vector(2^-2*3)', [({}, .75)]),

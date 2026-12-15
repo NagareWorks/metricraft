@@ -203,7 +203,34 @@ assert updated.at_path([0]).shares_node(original.at_path([0]))
 text = updated.build("metricsql")
 ```
 
-This first slice accepts ASCII metric/label names, selectors, ordinary strings,
+Inside a MetricsQL selector, commas join matchers in one branch and `or`
+separates branches. A metric name before `{` applies to every branch. The
+parser creates the same ordered children as `or_selector()`, so you can
+edit just one branch of a saved query.
+
+```python
+from metricraft import QueryBuilder as Q
+
+original = Q.parse('up{job="api" or job="worker"}', mode="metricsql")
+api, worker = original.children()
+edited = original.replace_at([1], worker.where_eq("zone", "eu"), mode="metricsql")
+assert edited.at_path([0]).shares_node(api)
+assert edited.build("metricsql") == (
+    '{__name__="up",job="api" or __name__="up",job="worker",zone="eu"}'
+)
+```
+
+An `or` outside the braces remains a binary set operator in both dialects.
+PromQL rejects `or` between matchers.
+
+In `{__name__="up",job="api" or job="worker"}`, the worker branch inherits
+`__name__="up"` during parsing. Replacing the first branch keeps the worker
+branch scoped to `up`. Inheritance requires a single agreed nonempty exact
+name and skips branches with any `__name__` matcher. Use explicit `__name__=`
+for `ru`, `ttf`, `range_median` and `alias` because MetricsQL treats those
+quoted shorthands as built-in template references.
+
+The parser accepts ASCII metric/label names, selectors, ordinary strings,
 decimal/octal scalars, supported function calls (including implicit rollup windows
 and trailing commas), single-input aggregations, vector matching, and binary
 operators including `default`, `if` and `ifnot`. Literal ranges/subqueries accept
@@ -220,7 +247,7 @@ The conformance job checks original and normalized queries against the pinned
 Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
-Follow-up slices will add `WITH`, selector `or`, tuples/multi-input aggregations,
+Follow-up slices will add `WITH`, tuples/multi-input aggregations,
 computed strings and timestamps, `keep_metric_names`, aggregation limits,
 join prefixes/copy-all labels, fill modifiers, extended/escaped identifiers, non-decimal integer
 prefixes, scalar duration/size suffixes, placeholders and signed compound

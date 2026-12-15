@@ -89,6 +89,88 @@ fn common_vm_queries_roundtrip_without_a_second_ast() {
 }
 
 #[test]
+fn selector_alternatives_are_flat_and_keep_each_groups_matchers() {
+    let source = r#"up{job="api",zone=~"eu.+" OR job="worker" or or="or",}"#;
+    let expr = parse(source);
+    assert_eq!(expr.node_kind(), "selector_alternatives");
+    let groups = expr.children();
+    assert_eq!(groups.len(), 3);
+    for (group, expected) in groups.iter().zip([
+        r#"up{job="api",zone=~"eu.+"}"#,
+        r#"up{job="worker"}"#,
+        r#"up{or="or"}"#,
+    ]) {
+        assert_eq!(group.node_kind(), "selector");
+        assert_eq!(group.build(Mode::MetricsQl).unwrap(), expected);
+    }
+    assert!(Expr::parse(source, Mode::PromQl).is_err());
+    assert!(expr.build(Mode::PromQl).is_err());
+    for query in [
+        source,
+        r#"{"up" or "down"}"#,
+        r#"{__name__="up" or job!="worker"}"#,
+        r#"rate(up{job="api" or job="worker"}[5m] offset 1h) or other"#,
+    ] {
+        let text = parse(query).build(Mode::MetricsQl).unwrap();
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    }
+}
+
+#[test]
+fn vm_inherits_an_unambiguous_name_only_when_a_branch_has_no_name_filter() {
+    let expr =
+        parse(r#"{job="api" or "up" or __name__=~"foo.*" or __name__!="down" or __name__=""}"#);
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(
+        text,
+        r#"{job="api",__name__="up" or __name__="up" or __name__=~"foo.*" or __name__!="down" or __name__=""}"#
+    );
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    let mixed = parse(r#"{"up" or "down" or job="worker"}"#);
+    assert_eq!(
+        mixed.children()[2].build(Mode::MetricsQl).unwrap(),
+        r#"{job="worker"}"#
+    );
+    for name in ["ru", "ttf", "range_median", "alias"] {
+        let quoted = format!(r#"{{"up" or "{name}"}}"#);
+        assert!(Expr::parse(&quoted, Mode::MetricsQl).is_err());
+        parse(&format!(r#"{{"up" or __name__="{name}"}}"#));
+        assert!(Expr::parse(&format!(r#"{{"{name}"}}"#), Mode::PromQl).is_ok());
+    }
+}
+
+#[test]
+fn selector_alternatives_require_complete_groups_and_budget_repeated_names() {
+    for source in [
+        r#"up{or job="x"}"#,
+        r#"up{job="x" or }"#,
+        r#"up{job="x" or or job="y"}"#,
+        r#"up{job="x", or job="y"}"#,
+        r#"up{job="x" or ,job="y"}"#,
+        r#"up{job="x" or __name__="down"}"#,
+        r#"{"up" or "down",__name__="other"}"#,
+    ] {
+        assert!(Expr::parse(source, Mode::MetricsQl).is_err(), "{source}");
+    }
+    let name = "m".repeat(64);
+    for query in [
+        format!(r#"{name}{{a="x" or b="y"}}"#),
+        format!(r#"{{__name__="{name}" or b="y"}}"#),
+    ] {
+        let options = ParseOptions {
+            max_work: 100,
+            ..Default::default()
+        };
+        assert_eq!(
+            Expr::parse_with_options(&query, Mode::MetricsQl, options)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Limit
+        );
+    }
+}
+
+#[test]
 fn builder_signed_operands_keep_their_own_multiplicative_scope_in_vm() {
     let left = Expr::apply("number", "-2", "", &[]).unwrap();
     let expr = Expr::apply("*", "", "", &[left, parse("3")]).unwrap();
@@ -104,7 +186,6 @@ fn builder_signed_operands_keep_their_own_multiplicative_scope_in_vm() {
 fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
         "WITH (x = up) x",
-        "up{job=\"api\" or job=\"worker\"}",
         "up{job=\"a\"+\"b\"}",
         "abs(up) keep_metric_names",
         "up offset 1h-5m",

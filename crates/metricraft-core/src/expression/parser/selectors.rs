@@ -1,5 +1,12 @@
 //! Selector values remain decoded data; no query fragments cross into the AST.
 use super::{Expr, Mode, ParseErrorKind as Error, Parser, Result, Value};
+use std::borrow::Cow;
+
+struct SelectorGroup<'a> {
+    expr: Expr,
+    exact_name: Cow<'a, str>,
+    has_name_filter: bool,
+}
 
 impl Parser<'_> {
     fn label(&mut self, grouping: bool) -> Result<String> {
@@ -57,7 +64,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn selector(&mut self, start: usize, metric: &str) -> Result<Expr> {
-        let mut selector = self.apply(
+        let base = self.apply(
             start,
             if metric.is_empty() {
                 "selector"
@@ -68,18 +75,82 @@ impl Parser<'_> {
             "",
             &[],
         )?;
-        if !self.eat("{") {
-            return Ok(selector);
+        if !self.eat("{") || self.eat("}") {
+            return Ok(base);
         }
-        let mut exact_name = std::borrow::Cow::Borrowed(metric);
-        while !self.eat("}") {
+        let mut group = self.selector_group(start, metric, base.clone())?;
+        let mut groups = Vec::new();
+        while self.mode == Mode::MetricsQl && self.eat("or") {
+            // Each branch shares the name in memory but emits its own copy.
+            self.charge(metric.len())?;
+            groups.push(group);
+            group = self.selector_group(self.current().start, metric, base.clone())?;
+        }
+        self.expect("}")?;
+        if groups.is_empty() {
+            return Ok(group.expr);
+        }
+        groups.push(group);
+        self.selector_alternatives(start, &groups)
+    }
+
+    // VM propagates a single common exact name to branches without any name
+    // filter. Resolve it now so extracting or replacing a sibling cannot retarget them.
+    fn selector_alternatives(
+        &mut self,
+        start: usize,
+        groups: &[SelectorGroup<'_>],
+    ) -> Result<Expr> {
+        let mut names = groups
+            .iter()
+            .map(|g| g.exact_name.as_ref())
+            .filter(|name| !name.is_empty());
+        let common = names
+            .next()
+            .filter(|first| names.all(|name| name == *first));
+        let mut alternatives = Vec::with_capacity(groups.len());
+        for group in groups {
+            alternatives.push(match common {
+                Some(name) if !group.has_name_filter => self.apply(
+                    start,
+                    "=",
+                    "__name__",
+                    name,
+                    std::slice::from_ref(&group.expr),
+                )?,
+                _ => group.expr.clone(),
+            });
+        }
+        self.apply(start, "selector_or", "", "", &alternatives)
+    }
+
+    fn selector_group<'a>(
+        &mut self,
+        start: usize,
+        metric: &'a str,
+        mut selector: Expr,
+    ) -> Result<SelectorGroup<'a>> {
+        let mut exact_name = Cow::Borrowed(metric);
+        let mut has_name_filter = !metric.is_empty();
+        loop {
             let quoted = matches!(self.current().value, Value::String(_));
             let label = self.label(false)?;
-            if quoted && (self.is(",") || self.is("}")) {
+            if quoted
+                && (self.is(",") || self.is("}") || (self.mode == Mode::MetricsQl && self.is("or")))
+            {
                 if self.mode == Mode::PromQl && !metric.is_empty() {
                     return Err(self.error(Error::Syntax, "duplicate metric name"));
                 }
+                // VM resolves quoted shorthand through its default WITH bindings first.
+                if self.mode == Mode::MetricsQl
+                    && matches!(label.as_str(), "ru" | "ttf" | "range_median" | "alias")
+                {
+                    return Err(
+                        self.error(Error::Validation, "built-in template requires arguments")
+                    );
+                }
                 self.check_metric_name(&mut exact_name, &label)?;
+                has_name_filter = true;
                 selector = self.apply(start, "=", "__name__", &label, &[selector])?;
             } else {
                 if self.mode == Mode::PromQl && label == "__name__" && !metric.is_empty() {
@@ -94,8 +165,11 @@ impl Parser<'_> {
                     return Err(self.error(Error::Syntax, "expected a quoted matcher value"));
                 };
                 let value = value.clone();
-                if label == "__name__" && op == "=" {
-                    self.check_metric_name(&mut exact_name, &value)?;
+                if label == "__name__" {
+                    has_name_filter = true;
+                    if op == "=" {
+                        self.check_metric_name(&mut exact_name, &value)?;
+                    }
                 }
                 if matches!(op.as_str(), "=~" | "!~") {
                     self.charge(value.len().saturating_mul(32))?;
@@ -105,25 +179,24 @@ impl Parser<'_> {
                 self.index += 1;
                 selector = self.apply(start, &op, &label, &value, &[selector])?;
             }
-            if self.mode == Mode::MetricsQl && (self.is("or") || self.is("+")) {
+            if self.mode == Mode::MetricsQl && self.is("+") {
                 return Err(self.error(
                     Error::Unsupported,
-                    "MetricsQL selector alternatives and computed strings are not implemented yet",
+                    "MetricsQL computed strings are not implemented yet",
                 ));
             }
-            if !self.eat(",") {
-                self.expect("}")?;
+            if !self.eat(",") || self.is("}") {
                 break;
             }
         }
-        Ok(selector)
+        Ok(SelectorGroup {
+            expr: selector,
+            exact_name,
+            has_name_filter,
+        })
     }
 
-    fn check_metric_name(
-        &self,
-        previous: &mut std::borrow::Cow<'_, str>,
-        value: &str,
-    ) -> Result<()> {
+    fn check_metric_name(&self, previous: &mut Cow<'_, str>, value: &str) -> Result<()> {
         if self.mode == Mode::MetricsQl {
             // Upstream treats an empty earlier name as unset, but rejects a
             // different name (including empty) after a nonempty exact name.
@@ -131,7 +204,7 @@ impl Parser<'_> {
                 return Err(self.error(Error::Validation, "conflicting exact metric names"));
             }
             if previous.is_empty() {
-                *previous = std::borrow::Cow::Owned(value.to_owned());
+                *previous = Cow::Owned(value.to_owned());
             }
         }
         Ok(())

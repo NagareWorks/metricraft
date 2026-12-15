@@ -112,6 +112,28 @@ def test_parse_errors_and_results_are_independent_between_threads():
         assert list(executor.map(run, range(32))) == ['up{worker="%s"}' % i for i in range(32)]
 
 
+def test_metricsql_selector_edit_shares_the_untouched_alternative():
+    original = Q.parse('up{job="api" or job="worker"}', 'metricsql')
+    api, worker = original.children()
+    before = api.or_selector(worker).build('metricsql')
+    assert before == '{__name__="up",job="api" or __name__="up",job="worker"}'
+    edited = original.replace_at([1], worker.where_eq('zone', 'eu'), 'metricsql')
+    assert edited.at_path([0]).shares_node(api)
+    assert original.build('metricsql') == before
+    assert edited.build('metricsql') == (
+        '{__name__="up",job="api" or __name__="up",job="worker",zone="eu"}'
+    )
+
+
+def test_metricsql_replacing_the_named_branch_keeps_its_siblings_metric():
+    original = Q.parse('{__name__="up",job="api" or job="worker"}', 'metricsql')
+    worker = original.at_path([1])
+    edited = original.replace_at([0], Q.from_metric('down'), 'metricsql')
+    assert worker.build('metricsql') == '{job="worker",__name__="up"}'
+    assert edited.at_path([1]).shares_node(worker)
+    assert edited.build('metricsql') == '{__name__="down" or job="worker",__name__="up"}'
+
+
 def test_metricsql_parse_edit_and_release_share_unchanged_subtrees():
     original = Q.parse('sum by(job)(rate(requests_total)) > 100', 'metricsql')
     query = original.at_path([0])

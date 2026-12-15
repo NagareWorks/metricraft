@@ -1,6 +1,6 @@
-name: Upstream compatibility matrix
+name: Optional CI
 run-name: >-
-  Upstream compatibility · ${{ github.event.issue.number && format('PR #{0}', github.event.issue.number) || github.ref_name }}
+  ${{ startsWith(github.event.comment.body, '/ci run macos') && 'macOS wheels' || 'Upstream compatibility' }} · ${{ github.event.issue.number && format('PR #{0}', github.event.issue.number) || github.ref_name }}
 
 on:
   workflow_dispatch:
@@ -21,6 +21,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      suite: ${{ steps.resolve.outputs.suite }}
       sha: ${{ steps.resolve.outputs.sha }}
       repository: ${{ steps.resolve.outputs.repository }}
       pr: ${{ steps.resolve.outputs.pr }}
@@ -37,21 +38,34 @@ jobs:
             const resolve = require('./.github/scripts/ci-command.cjs');
             const target = await resolve({ github, context });
             if (!target) {
-              await core.summary.addRaw('Use `/ci run` or `/ci run compatibility` in a new PR conversation comment.').write();
+              await core.summary.addRaw('Use `/ci run`, `/ci run compatibility` or `/ci run macos` in a new PR conversation comment.').write();
               return;
             }
             for (const [key, value] of Object.entries(target)) core.setOutput(key, value);
             await core.summary
-              .addHeading('Upstream compatibility request')
+              .addHeading('Optional CI request')
               .addTable([
+                ['Suite', target.suite],
                 ['Source repository', target.repository],
                 ['Tested commit', target.sha],
                 ['Pull request', target.pr || 'Manual dispatch'],
               ]).write();
 
+  macos:
+    needs: request
+    if: needs.request.outputs.suite == 'macos' && needs.request.outputs.sha != ''
+    concurrency:
+      group: macos-${{ needs.request.outputs.pr }}
+      cancel-in-progress: true
+    uses: ./.github/workflows/packages.yml
+    with:
+      macos-only: true
+      source-repository: ${{ needs.request.outputs.repository }}
+      source-sha: ${{ needs.request.outputs.sha }}
+
   upstream-matrix:
     needs: request
-    if: needs.request.outputs.sha != ''
+    if: needs.request.outputs.suite == 'compatibility' && needs.request.outputs.sha != ''
     # Only accepted requests can supersede a run; comments on other PRs cannot.
     concurrency:
       group: compatibility-${{ needs.request.outputs.pr || github.ref }}

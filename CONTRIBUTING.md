@@ -80,24 +80,27 @@ See [backend result validation](docs/backend-validation.md) for local reproducti
 Backend failures block the existing conformance job and release gate; generated
 reports stay in Actions artifacts, outside the library and unit-test collection.
 
-The independent [compatibility workflow](.github/workflows/compatibility.yml)
+The [upstream compatibility job](.github/workflows/compatibility.yml)
 discovers official PromQL/MetricsQL capabilities and publishes a Job Summary plus
 the `metricraft-upstream-compatibility` Actions artifact. The artifact contains
 `matrix.md`, `matrix.json`, verified upstream source snapshots and the run log.
 Reports, inventories and comparison snapshots are generated outputs, never committed.
 This workflow is separate from unit tests and the pinned release parser corpus.
 
-Live upstream discovery runs on demand, not on PR pushes. A contributor with
-repository write access (including maintain/admin) can post a new PR conversation
-comment containing only `/ci run` or `/ci run compatibility`; both run the live
-compatibility matrix. Other suite names are not supported. The command resolves
-the current PR head once, including fork PRs, and tests that exact commit with a
-read-only token and no shared build caches. Later pushes need a new command.
-Find the run under **Actions → Upstream compatibility matrix → PR #…**; its
-summary and artifact record the tested repository and SHA. This optional report
-does not attach a required check to the PR head. The command handler must first
-land on the default branch. **Run workflow** remains available to test a selected
-branch or tag manually. Fixed-version conformance still runs on every PR in CI.
+Contributors with write, maintain or admin access can request optional CI by
+posting one command in a new PR conversation comment.
+
+| Command | Checks |
+| --- | --- |
+| `/ci run` or `/ci run compatibility` | Discover and test live upstream capabilities. |
+| `/ci run macos` | Test the Rust core and ABI, build wheels and verify installation on Intel and Apple Silicon. |
+
+Each command tests the current PR head, including forks, with a read-only token
+and no shared build caches. Find the tested repository and SHA in the run summary
+under **Actions → Optional CI**. Request a new run after pushing changes.
+These suites run independently of `required-checks`. **Run workflow** runs
+upstream compatibility for a selected branch or tag. Fixed-version conformance
+still runs on every PR.
 
 For local reproduction, build the native SDK and run
 `python scripts/compatibility/check.py --output /path/outside/checkout/compatibility`.
@@ -188,13 +191,14 @@ required status to `required-checks`; failures, cancellations and skipped requir
 jobs all prevent success.
 
 The reusable `Packages` workflow tests the Rust core/ABI and builds wheels for
-Linux x86_64, Windows x86_64, macOS Intel and macOS Apple Silicon. Linux builds run
+Linux x86_64 and Windows x86_64 on every PR. Releases also require both macOS
+architectures before publication, regardless of PR commands. Linux builds run
 inside manylinux_2_28 and pass `auditwheel repair`. Each wheel contains one native
 library and its source SHA; validation checks platform metadata, RECORD hashes,
 client-only usage and installed native query construction without source fallbacks.
 Every built wheel contains the native library and has a platform tag. The built
-wheels are also installed into isolated Python 3.14 and 3.15 environments on all
-four platforms, without requiring a source checkout or a Rust toolchain.
+wheels are also installed into isolated Python 3.14 and 3.15 environments on each
+selected platform, without requiring a source checkout or a Rust toolchain.
 
 Free-threaded Python 3.14t and 3.15t run the complete Python suite with
 `PYTHON_GIL=0` and `METRICRAFT_REQUIRE_FREE_THREADED=1`. Session guards fail if the

@@ -48,6 +48,9 @@ impl Parser<'_> {
                 ));
             }
             let name = self.label(true)?;
+            if self.vm_binding(&name)?.is_some() {
+                return Err(self.error(Error::Unsupported, "WITH expansion in modifier lists"));
+            }
             if !seen.insert(name.clone()) {
                 return Err(self.error(
                     Error::Unsupported,
@@ -158,10 +161,20 @@ impl Parser<'_> {
                 }
                 let op = self.current().text().to_owned();
                 if !matches!(op.as_str(), "=" | "!=" | "=~" | "!~") {
+                    if self.vm_binding(&label)?.is_some() {
+                        return Err(self.error(Error::Unsupported, "WITH expansion in selectors"));
+                    }
                     return Err(self.error(Error::Syntax, "expected a label matcher"));
                 }
                 self.index += 1;
                 let Value::String(value) = &self.current().value else {
+                    if let Value::Word(name) = self.tokens[self.index].value {
+                        if self.vm_binding(name)?.is_some() {
+                            return Err(
+                                self.error(Error::Unsupported, "WITH expansion in matcher values")
+                            );
+                        }
+                    }
                     return Err(self.error(Error::Syntax, "expected a quoted matcher value"));
                 };
                 let value = value.clone();
@@ -196,8 +209,11 @@ impl Parser<'_> {
         })
     }
 
-    fn check_metric_name(&self, previous: &mut Cow<'_, str>, value: &str) -> Result<()> {
+    fn check_metric_name(&mut self, previous: &mut Cow<'_, str>, value: &str) -> Result<()> {
         if self.mode == Mode::MetricsQl {
+            if self.vm_binding(value)?.is_some() {
+                return Err(self.error(Error::Unsupported, "WITH expansion in metric names"));
+            }
             // Upstream treats an empty earlier name as unset, but rejects a
             // different name (including empty) after a nonempty exact name.
             if !previous.is_empty() && previous.as_ref() != value {

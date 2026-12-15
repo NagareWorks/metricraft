@@ -8,6 +8,7 @@ mod numbers;
 mod regex;
 mod selectors;
 mod time;
+mod with;
 
 use super::{BuildOptions, Expr, Mode};
 use lexer::{Token, Value};
@@ -124,6 +125,7 @@ impl Expr {
             index: 0,
             options,
             work: 0,
+            bindings: Vec::new(),
         };
         let expr = parser.expression(-1, 0)?;
         if !matches!(parser.current().value, Value::End) {
@@ -157,6 +159,8 @@ struct Parser<'a> {
     index: usize,
     options: ParseOptions,
     work: usize,
+    // A variable occurrence shares its typed reference, never an expanded value.
+    bindings: Vec<(&'a str, Expr)>,
 }
 
 impl Parser<'_> {

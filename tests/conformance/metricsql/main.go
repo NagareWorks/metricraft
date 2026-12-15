@@ -21,12 +21,15 @@ func main() {
 	failed := false
 	results := make([]map[string]interface{}, 0, len(expressions))
 	for i, expression := range expressions {
-		_, err := metricsql.Parse(expression)
+		expr, err := metricsql.Parse(expression)
 		message := ""
+		expanded := ""
 		if err != nil {
 			message = err.Error()
+		} else if *jsonOutput {
+			expanded = string(expr.AppendString(nil))
 		}
-		results = append(results, map[string]interface{}{"ok": err == nil, "error": message})
+		results = append(results, map[string]interface{}{"ok": err == nil, "error": message, "expanded": expanded})
 		if err != nil && !*jsonOutput {
 			fmt.Fprintf(os.Stderr, "case %d: %s: %v\n", i, expression, err)
 			failed = true

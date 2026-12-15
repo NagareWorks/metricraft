@@ -55,9 +55,32 @@ def test_parse_error_survives_copy_and_worker_process_propagation():
         assert str(restored) == str(failure.value)
 
 
+def test_edit_with_without_expanding_shared_references():
+    original = Q.parse("WITH (x = up, threshold = 2) x + x > threshold", "metricsql")
+    value, threshold, body = original.children()
+    left, right = body.at_path([0]).children()
+    assert left.shares_node(right)
+    assert not left.shares_node(value)
+    assert body.at_path([1]).value_type() == threshold.value_type() == "scalar"
+    edited = original.replace_at([1], Q.from_scalar(5), "metricsql")
+    assert edited.at_path([2]).shares_node(body)
+    assert edited.at_path([0]).shares_node(value)
+    assert original.build() == "WITH (x = up, threshold = 2) (((x + x) > threshold))"
+    assert edited.build() == "WITH (x = up, threshold = 5) (((x + x) > threshold))"
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    single = edited.replace_at([2, 0, 0], Q.from_metric("down"), "metricsql")
+    assert single.at_path([2, 0, 1]).shares_node(right)
+    assert single.build() == "WITH (x = up, threshold = 5) (((down + x) > threshold))"
+    assert edited.at_path([2, 0, 0]).shares_node(left)
+    with pytest.raises(ValueError):
+        edited.build("promql")
+    with pytest.raises(ValueError, match="unbound"):
+        left.build()
+
+
 def test_dialect_and_experimental_features_are_explicit():
     with pytest.raises(ParseError, match="MetricsQL WITH") as failure:
-        Q.parse("WITH (x = up) x", "metricsql")
+        Q.parse("WITH (f(x) = x) f(up)", "metricsql")
     assert failure.value.kind == "unsupported"
     source = 'sort_by_label(up, "job")'
     with pytest.raises(ParseError, match="experimental_functions"):

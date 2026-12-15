@@ -212,7 +212,12 @@ impl Parser<'_> {
             self.charge(args.len().saturating_mul(bytes))?;
         }
         let end = self.tokens[self.index.saturating_sub(1)].end.max(start);
-        let expr = Expr::apply(op, a, b, args)
+        let operands = if self.mode == Mode::MetricsQl {
+            self.vm_list_operands(start, op, args)?
+        } else {
+            std::borrow::Cow::Borrowed(args)
+        };
+        let expr = Expr::apply(op, a, b, &operands)
             .map_err(|message| ParseError::kind(ParseErrorKind::Validation, start, end, message))?;
         if expr
             .0

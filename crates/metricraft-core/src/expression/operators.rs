@@ -43,6 +43,11 @@ pub(super) fn is_name(op: &str) -> bool {
     )
 }
 
+fn tuple_comparison(op: &str, rhs: &Expr) -> bool {
+    matches!(op, "==" | "!=")
+        && matches!(&rhs.0.kind, Kind::Tuple(values) if values.iter().all(|v| v.0.ty == Type::Scalar))
+}
+
 pub(super) fn apply(op: &str, a: &str, args: &[Expr]) -> Result<Expr> {
     let arity = |n| {
         if args.len() == n {
@@ -114,8 +119,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr]) -> Result<Expr> {
         "+" | "-" | "*" | "/" | "%" | "^" | "atan2" | "default" | "if" | "ifnot" | "==" | "!="
         | ">" | "<" | ">=" | "<=" | "and" | "or" | "unless" | "</" | ">/" => {
             arity(2)?;
-            let tuple_match = matches!(op, "==" | "!=")
-                && matches!(&args[1].0.kind, Kind::Tuple(v) if v.iter().all(|x| x.0.ty==Type::Scalar));
+            let tuple_match = tuple_comparison(op, &args[1]);
             if args.iter().enumerate().any(|(i, e)| {
                 !(matches!(e.0.ty, Type::Scalar | Type::Instant | Type::Range)
                     || i == 1 && tuple_match)
@@ -182,9 +186,12 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr]) -> Result<Expr> {
                 binary.return_bool = true;
             } else {
                 if binary.lhs.0.ty != Type::Instant || binary.rhs.0.ty != Type::Instant {
+                    let valid_rhs =
+                        matches!(binary.rhs.0.ty, Type::Scalar | Type::Instant | Type::Range)
+                            || tuple_comparison(&binary.op, &binary.rhs);
                     if required == Some(Mode::PromQl)
                         || !matches!(binary.lhs.0.ty, Type::Scalar | Type::Instant | Type::Range)
-                        || !matches!(binary.rhs.0.ty, Type::Scalar | Type::Instant | Type::Range)
+                        || !valid_rhs
                     {
                         return Err("vector matching requires two instant vectors".into());
                     }

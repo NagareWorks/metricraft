@@ -95,7 +95,14 @@ impl Parser<'_> {
             return self.selector(start, "");
         }
         if self.eat("(") {
+            if self.mode == Mode::MetricsQl && self.eat(")") {
+                return self.apply(start, "call", "union", "", &[]);
+            }
             let value = self.expression(-1, depth + 1)?;
+            if self.mode == Mode::MetricsQl && self.eat(",") && !self.is(")") {
+                let args = self.argument_tail(depth, false, vec![value])?;
+                return self.vm_list(start, &args);
+            }
             self.expect(")")?;
             return Ok(value);
         }
@@ -210,7 +217,15 @@ impl Parser<'_> {
 
     fn arguments(&mut self, depth: usize, info: bool) -> Result<Vec<Expr>> {
         self.expect("(")?;
-        let mut args = Vec::new();
+        self.argument_tail(depth, info, Vec::new())
+    }
+
+    fn argument_tail(
+        &mut self,
+        depth: usize,
+        info: bool,
+        mut args: Vec<Expr>,
+    ) -> Result<Vec<Expr>> {
         if self.eat(")") {
             return Ok(args);
         }

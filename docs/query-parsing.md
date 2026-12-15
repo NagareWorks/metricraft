@@ -205,13 +205,40 @@ text = updated.build("metricsql")
 
 This first slice accepts ASCII metric/label names, selectors, ordinary strings,
 decimal/octal scalars, supported function calls (including implicit rollup windows
-and trailing commas), single-input aggregations, vector matching, and binary
+and trailing commas), single- and multi-input aggregations, vector matching, and binary
 operators including `default`, `if` and `ifnot`. Literal ranges/subqueries accept
 lowercase fractional and step-relative durations such as `[2.5m]`, `[5m:2i]`,
 `[:1m]` and `[:]`. Offsets and literal or `start()`/`end()` timestamps are supported.
 Literal durations stay metadata; they do not allocate numeric expression trees.
 MetricsQL function names are case-insensitive; normalization preserves the case
 of metric names, labels and string values.
+
+### Lists and aggregate inputs
+
+In `avg(a, b) by (job)`, the aggregate has two independent inputs. In
+`avg((a, b)) by (job)`, it has one input, the union of two series sets.
+The distinction matters when both sets contain the same label set.
+The parser renders the second form as `avg by (job) (union(a, b))`.
+Parameterized aggregations such as `topk(k, q)` keep their own signatures.
+
+Numeric lists on the right of `==` and `!=` use the same tuple nodes as
+`eq_any()` and `ne_all()`. A tuple of rollup names in `aggr_over_time` is
+also editable. Values are ordered children, so replacing one value shares
+the selector and the other values.
+
+```python
+from metricraft import QueryBuilder as Q
+
+rule = Q.parse("http_status_code == (500, 502)", mode="metricsql")
+edited = rule.replace_at([1, 1], Q.from_scalar(503), mode="metricsql")
+assert edited.build("metricsql") == "(http_status_code == (500, 503))"
+assert edited.at_path([0]).shares_node(rule.at_path([0]))
+```
+
+Single expressions such as `(a)` and `(a,)` are grouping. Empty parentheses
+produce `union()`. PromQL rejects comma-separated lists in grouping parentheses.
+
+### Other syntax and limits
 
 MetricsQL comments end at a newline, not a carriage return. Raw strings drop
 carriage returns as upstream does. Unary minus and binary precedence follow
@@ -220,7 +247,7 @@ The conformance job checks original and normalized queries against the pinned
 Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
-Follow-up slices will add `WITH`, selector `or`, tuples/multi-input aggregations,
+Follow-up slices will add `WITH`, selector `or`,
 computed strings and timestamps, `keep_metric_names`, aggregation limits,
 join prefixes/copy-all labels, fill modifiers, extended/escaped identifiers, non-decimal integer
 prefixes, scalar duration/size suffixes, placeholders and signed compound

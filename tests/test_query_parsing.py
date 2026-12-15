@@ -37,6 +37,41 @@ def test_parse_errors_report_utf8_byte_ranges_and_recover():
     assert error.kind == "syntax"  # Retaining an exception does not retain mutable TLS state.
 
 
+def test_metricsql_numeric_tuple_edits_share_the_selector_and_other_values():
+    original = Q.parse('up == (1, 2, 3)', 'metricsql')
+    assert original.build() == Q.from_metric('up').eq_any(1, 2, 3).build()
+    selector, values = original.children()
+    assert values.value_type() == 'tuple'
+    edited = original.replace_at([1, 1], Q.from_scalar(5), 'metricsql')
+    assert edited.at_path([0]).shares_node(selector)
+    assert edited.at_path([1, 2]).shares_node(values.at_path([2]))
+    assert original.build() == '(up == (1, 2, 3))'
+    assert edited.build() == '(up == (1, 5, 3))'
+    with pytest.raises(ValueError):
+        edited.build('promql')
+
+
+@pytest.mark.parametrize('modifier', ['== on (job)', '!= ignoring (instance)',
+                                      '== bool on (job) group_left (zone)'])
+def test_metricsql_tuple_edits_preserve_matching_modifiers(modifier):
+    rule = Q.parse(f'up {modifier} (1, 2)', 'metricsql')
+    edited = rule.replace_at([1, 0], Q.from_scalar(3), 'metricsql')
+    assert edited.build() == f'(up {modifier} (3, 2))'
+    assert edited.at_path([0]).shares_node(rule.at_path([0]))
+    assert edited.at_path([1, 1]).shares_node(rule.at_path([1, 1]))
+    with pytest.raises(ValueError):
+        edited.build('promql')
+
+
+def test_metricsql_rollup_name_tuple_edits_revalidate_the_function():
+    original = Q.parse('aggr_over_time(("min_over_time","max_over_time"), up[5m])', 'metricsql')
+    edited = original.replace_at([0, 0], Q.from_string('avg_over_time'), 'metricsql')
+    assert edited.build() == 'aggr_over_time(("avg_over_time", "max_over_time"), up[5m])'
+    assert edited.at_path([1]).shares_node(original.at_path([1]))
+    with pytest.raises(ValueError, match='not supported by aggr_over_time'):
+        original.replace_at([0, 1], Q.from_string('invalid'), 'metricsql')
+
+
 def test_nul_in_source_is_parsed_without_truncation():
     with pytest.raises(ParseError) as failure:
         Q.parse("up\0 + other")

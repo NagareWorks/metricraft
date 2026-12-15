@@ -245,6 +245,63 @@ fn aggregate_metric_names_and_exact_name_constraints_follow_vm() {
 }
 
 #[test]
+fn parenthesized_lists_keep_tuple_types_and_union_contexts() {
+    for (source, expected, kind) in [
+        ("(up,)", "up", "selector"),
+        ("()", "union()", "function"),
+        ("(1, 2,)", "(1, 2)", "tuple"),
+        (r#"("min", "max")"#, r#"("min", "max")"#, "tuple"),
+        ("(a,b)", "union(a, b)", "function"),
+        ("(a,(1,2))", "union(a, union(1, 2))", "function"),
+        ("sum((a,b))", "sum (union(a, b))", "aggregate"),
+        ("sum((1,2))", "sum (union(1, 2))", "aggregate"),
+        ("up == (1,2)", "(up == (1, 2))", "binary"),
+        ("up != (1,2) + 3", "(up != (union(1, 2) + 3))", "binary"),
+        ("(a,b)[5m]", "union(a, b)[5m]", "range"),
+    ] {
+        let expr = parse(source);
+        assert_eq!(expr.node_kind(), kind, "{source}");
+        assert_eq!(expr.build(Mode::MetricsQl).unwrap(), expected, "{source}");
+        assert_eq!(parse(expected).build(Mode::MetricsQl).unwrap(), expected);
+        assert!(Expr::parse(source, Mode::PromQl).is_err(), "{source}");
+    }
+    assert_eq!(parse("up == ((1,2))").children()[1].node_kind(), "tuple");
+    assert!(Expr::parse("(up)", Mode::PromQl).is_ok());
+}
+
+#[test]
+fn lists_enforce_separators_types_and_work_limits() {
+    for source in ["(,)", "(a,,b)", "(a,b,,)", "a == (,)", "(a, b,"] {
+        assert_eq!(
+            Expr::parse(source, Mode::MetricsQl).unwrap_err().kind,
+            ParseErrorKind::Syntax,
+            "{source}"
+        );
+    }
+    for source in [
+        r#"("x",1)"#,
+        r#"up == ("x","y")"#,
+        r#"aggr_over_time(("rate","bad"), up[5m])"#,
+    ] {
+        assert_eq!(
+            Expr::parse(source, Mode::MetricsQl).unwrap_err().kind,
+            ParseErrorKind::Validation,
+            "{source}"
+        );
+    }
+    let options = ParseOptions {
+        max_work: 8,
+        ..Default::default()
+    };
+    assert_eq!(
+        Expr::parse_with_options("(1,2,3)", Mode::MetricsQl, options)
+            .unwrap_err()
+            .kind,
+        ParseErrorKind::Limit
+    );
+}
+
+#[test]
 fn function_case_and_contextual_keywords_follow_the_selected_dialect() {
     for (source, expected) in [
         ("RATE(UP[5m])", "rate(UP[5m])"),

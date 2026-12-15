@@ -2,9 +2,43 @@
 //!
 //! Keep unsupported syntax explicit until it has upstream semantic witnesses;
 //! in particular, PromQL duration expressions must not be reused here.
+use super::super::{Kind, Type};
 use super::{Expr, ParseError, ParseErrorKind as Error, Parser, Result, Value};
+use std::borrow::Cow;
 
 impl Parser<'_> {
+    pub(super) fn vm_list(&mut self, start: usize, args: &[Expr]) -> Result<Expr> {
+        if args.iter().all(|arg| arg.0.ty == Type::Scalar)
+            || args.iter().all(|arg| arg.0.ty == Type::String)
+        {
+            self.apply(start, "tuple", "", "", args)
+        } else {
+            self.apply(start, "call", "union", "", args)
+        }
+    }
+
+    // Numeric lists are typed tuples for equality filters. In vector contexts
+    // VM evaluates the same syntax as union(), including nested lists.
+    pub(super) fn vm_list_operands<'a>(
+        &mut self,
+        start: usize,
+        op: &str,
+        args: &'a [Expr],
+    ) -> Result<Cow<'a, [Expr]>> {
+        let mut operands = Cow::Borrowed(args);
+        for (index, arg) in args.iter().enumerate() {
+            if index == 1 && matches!(op, "==" | "!=") {
+                continue;
+            }
+            if let Kind::Tuple(values) = &arg.0.kind {
+                if values[0].0.ty == Type::Scalar {
+                    operands.to_mut()[index] = self.apply(start, "call", "union", "", values)?;
+                }
+            }
+        }
+        Ok(operands)
+    }
+
     pub(super) fn vm_rollup_start(&self) -> bool {
         self.is("[") || self.is("offset") || self.is("@")
     }

@@ -16,6 +16,12 @@ POSITIVE = [
     '+p offset 0[5m]', '-p offset 0[5m]', '(-p)[5m]',
     '-p offset 1h offset 2h', '-p offset 1h @ 100 @ 200', '(p @ 100)[5m]',
     'a default b if c or d', 'a ifnot b and c', '1 > 2',
+    '()', '(a,)', '(1,2,)', '("min","max")', '(a,b)', '(a,(1,2))',
+    'sum((a,b))', 'sum((1,2))', '(a,b)[5m] offset 1h',
+    'up == ((1,2))', 'up != (1,2) + 3', 'up == (-1, 2*3, 4)',
+    'up == on(job) (1,2)', 'up != ignoring(instance) (1,2)',
+    'up == bool on(job) group_left(zone) (1,2)',
+    'aggr_over_time(("min_over_time","max_over_time"), up[5m])',
     'a + on(job) group_left(zone) b',
     'histogram_quantiles("phi", .5, .9, rate(bucket[5m]))',
     'label_set(up, "team", "core")', 'union(a,b)',
@@ -71,6 +77,7 @@ NEGATIVE = [
     'up @ 1 @ 2', 'up offset 1h[5m]', 'up[5m][1m]', 'up offset +1h',
     'a + fill(+1) b', '1e1_0', 'up[1+2]', 'up[step()]',
     'up{job="bad\\q"}', 'a + on(job) on(zone) b',
+    '(,)', '(a,,b)', '(a,b,,)', 'a == (,)', '(a, b,',
     '-a*b[5m][1m]', '+a*b[5m][1m]', '-a*b offset 1h offset 2h',
     'rate(up[.5m])', 'up offset .5m', 'up[1h.5m]', 'up[1h:.5m]',
     'up{__name__="down"}', '{__name__="up",__name__="down"}',
@@ -152,6 +159,11 @@ def check_results(client, start, report, compare):
         ('vector(2^-2^2)', [({}, .0625)]),
         ('vector(010 + 08 + 1_000)', [({}, 1016)]),
         ('vector(0_10 + 01_0)', [({}, 18)]),
+        ('sum by(job)(mc_temperature) == (10, 99)', [({'job': 'worker'}, 10)]),
+        ('sum by(job)(mc_temperature) != ignoring(instance) (10, 99)', [({'job': 'api'}, 30)]),
+        ('sum((mc_temperature{job="api"}, mc_temperature{job="worker"}))', [({}, 40)]),
+        ('sum(aggr_over_time(("min_over_time","max_over_time"), mc_temperature{instance="c"}[5m]))',
+         [({}, 20)]),
     ]
     cases += [('vector(' + text + ')', None) for text in ARITHMETIC]
     for source, expected in cases:

@@ -66,7 +66,14 @@ def measure(directory, env):
         matches = result["ok"] and result["expanded"] == results[index]["expanded"]
         rows[index]["status"] = "equivalent" if matches else "mismatch"
 
+    # The pinned v0.87.6 parser suite contains 108 distinct valid WITH
+    # inputs and 72 invalid ones. Detect extractor drift even on the first
+    # run, when there is no earlier artifact to compare.
+    valid_ids = {r["id"] for r in rows if r["valid"]}
+    invalid_ids = {r["id"] for r in rows if not r["valid"]}
+    complete = len(valid_ids) >= 108 and len(invalid_ids) >= 72
     counts = Counter(row["status"] for row in rows)
     return {"version": version, "source_sha256": digest, "cases": rows, "counts": dict(counts),
             "valid": sum(r["valid"] for r in rows), "invalid": sum(not r["valid"] for r in rows),
-            "passed": not (counts.keys() - {"equivalent", "gap", "rejected_invalid"})}
+            "corpus_complete": complete,
+            "passed": complete and not (counts.keys() - {"equivalent", "rejected_invalid"})}

@@ -156,6 +156,8 @@ def summary(report):
                   counts.get("equivalent", 0), coverage["valid"]),
               "- Invalid rejected: {} / {}".format(counts.get("rejected_invalid", 0), coverage["invalid"]),
               "- Outcomes: " + ", ".join("{} {}".format(n, key) for key, n in sorted(counts.items()))]
+    if not coverage["corpus_complete"]:
+        lines.append("- Upstream WITH corpus shrank. Check the pinned module and the Go test extractor.")
     lines += ["", "Full capability details, source provenance and parser output are in the workflow artifact."]
     return "\n".join(lines) + "\n"
 

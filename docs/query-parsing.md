@@ -496,6 +496,14 @@ Avoid grouped strings anywhere inside a `WITH` that substitutes label values.
 VM substitutes strings before it removes parentheses, and the parser
 conservatively rejects this combination even across aliases.
 
+### WITH compatibility checks
+
+The upstream compatibility workflow extracts literal `WITH` cases from
+the pinned MetricsQL parser tests. Each valid query must render stably
+and expand to the same expression in VictoriaMetrics. Every invalid query
+must fail to parse. The workflow also checks for a shrinking set of
+distinct inputs. The generated report links failures to upstream tests.
+
 ### Selector alternatives
 
 Inside a MetricsQL selector, commas join matchers in one branch and `or`

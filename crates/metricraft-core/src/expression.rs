@@ -298,7 +298,7 @@ impl Expr {
                 }
                 if matches!(
                     args[0].0.kind,
-                    Kind::Extra(Extra::Matcher(..) | Extra::Selectors(..))
+                    Kind::Extra(Extra::Matcher(..) | Extra::Selectors(..) | Extra::FilterRef(..))
                 ) {
                     return syntax::matcher(
                         a,

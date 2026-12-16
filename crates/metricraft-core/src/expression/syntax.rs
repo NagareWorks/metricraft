@@ -10,6 +10,7 @@ pub(super) enum MatcherMode {
 #[derive(Debug)]
 pub(super) enum Extra {
     Selectors(Vec<Expr>, usize, usize), // branches, expanded alternatives, empty alternatives
+    FilterRef(Expr, Expr, usize),
     Matcher(Expr, String, &'static str, Expr, usize, MatcherMode),
     Range(Expr, Expr),
     Subquery(Expr, Expr, Option<Expr>),
@@ -24,6 +25,7 @@ impl Extra {
         match self {
             Self::Selectors(..) => "selector_alternatives",
             Self::Matcher(..) => "computed_matcher",
+            Self::FilterRef(..) => "filter_reference",
             Self::Range(..) => "range_expression",
             Self::Subquery(..) => "subquery_expression",
             Self::At(..) => "at_expression",
@@ -35,7 +37,9 @@ impl Extra {
     pub fn children(&self) -> Vec<&Expr> {
         match self {
             Self::Selectors(args, ..) => args.iter().collect(),
-            Self::Matcher(source, _, _, value, ..) => vec![source, value],
+            Self::Matcher(source, _, _, value, ..) | Self::FilterRef(source, value, _) => {
+                vec![source, value]
+            }
             Self::Range(a, b) | Self::At(a, b) | Self::Offset(a, b) => vec![a, b],
             Self::Subquery(a, b, c) => {
                 let mut v = vec![a, b];
@@ -48,7 +52,9 @@ impl Extra {
     pub fn detach(self, out: &mut Vec<Expr>) {
         match self {
             Self::Selectors(args, ..) => out.extend(args),
-            Self::Matcher(source, _, _, value, ..) => out.extend([source, value]),
+            Self::Matcher(source, _, _, value, ..) | Self::FilterRef(source, value, _) => {
+                out.extend([source, value])
+            }
             Self::Range(a, b) | Self::At(a, b) | Self::Offset(a, b) => out.extend([a, b]),
             Self::Subquery(a, b, c) => {
                 out.extend([a, b]);
@@ -60,12 +66,7 @@ impl Extra {
     pub fn parts<'a>(&'a self, emit: &mut impl FnMut(super::render::Part<'a>)) {
         use super::render::Part::*;
         match self {
-            Self::Selectors(..) => {
-                emit(Text("{"));
-                self.matcher_parts(emit);
-                emit(Text("}"));
-            }
-            Self::Matcher(..) => {
+            Self::Selectors(..) | Self::Matcher(..) | Self::FilterRef(..) => {
                 emit(Text("{"));
                 self.matcher_parts(emit);
                 emit(Text("}"));
@@ -134,7 +135,7 @@ impl Extra {
                     emit(SelectorInside(arg));
                 }
             }
-            Self::Matcher(source, ..) => {
+            Self::Matcher(source, ..) | Self::FilterRef(source, ..) => {
                 emit(SelectorFilter(self));
                 emit(SelectorInside(source));
                 emit(EndSelectorFilter);
@@ -145,6 +146,10 @@ impl Extra {
 
     pub fn filter_parts<'a>(&'a self, emit: &mut impl FnMut(super::render::Part<'a>)) {
         use super::render::Part::*;
+        if let Self::FilterRef(_, reference, _) = self {
+            emit(Child(reference));
+            return;
+        }
         let Self::Matcher(_, label, op, value, ..) = self else {
             unreachable!()
         };
@@ -164,8 +169,52 @@ pub(super) fn selector_counts(expr: &Expr) -> Option<(usize, usize)> {
     match &expr.0.kind {
         Kind::Selector(s) => Some((1, usize::from(s.name.is_empty() && s.matchers.is_none()))),
         Kind::Extra(Extra::Selectors(_, count, empty)) => Some((*count, *empty)),
-        Kind::Extra(Extra::Matcher(_, _, _, _, count, _)) => Some((*count, 0)),
+        Kind::Extra(Extra::Matcher(_, _, _, _, count, _) | Extra::FilterRef(_, _, count)) => {
+            Some((*count, 0))
+        }
         _ => None,
+    }
+}
+
+// A filter slot can only contain a bare symbol. Its target is checked in
+// the destination scope during rendering, including after a subtree move.
+pub(super) fn filter_ref(source: &Expr, reference: &Expr) -> Result<Expr> {
+    use super::templates::{ReferenceKind, Template};
+    let (count, _) = selector_counts(source).ok_or("filter reference requires a selector")?;
+    if reference.0.ty != Type::Instant
+        || !matches!(
+            reference.0.kind,
+            Kind::Template(Template::Reference(_, _, ReferenceKind::Value))
+        )
+    {
+        return Err("expected a WITH filter reference".into());
+    }
+    Ok(Expr::new(
+        Kind::Extra(Extra::FilterRef(source.clone(), reference.clone(), count)),
+        Type::Instant,
+        Some(Mode::MetricsQl),
+    ))
+}
+
+// Only a single unnamed conjunction can be spliced into another selector.
+// Nested references are independently checked in their own lexical scopes.
+pub(super) fn is_filter_list(mut expr: &Expr) -> bool {
+    loop {
+        match &expr.0.kind {
+            Kind::Selector(s) if s.name.is_empty() => {
+                let mut current = s.matchers.as_deref();
+                while let Some(matcher) = current {
+                    if matcher.label.as_ref() == "__name__" {
+                        return false;
+                    }
+                    current = matcher.previous.as_deref();
+                }
+                return true;
+            }
+            Kind::Extra(Extra::Matcher(source, label, ..)) if label != "__name__" => expr = source,
+            Kind::Extra(Extra::FilterRef(source, ..)) => expr = source,
+            _ => return false,
+        }
     }
 }
 
@@ -181,22 +230,39 @@ pub(super) fn bound_matcher(label: &str, op: &str, args: &[Expr]) -> Result<Expr
     make_matcher(label, op, args, MatcherMode::Bound)
 }
 
-// Validate each emitted OR branch independently. Both the pending filters
-// and the persistent matcher chain run from the last filter to the first.
-// Checking here also covers edits to the source of a shared matcher.
+// VM propagates exact metric names across OR alternatives before it
+// expands shared filters. Accumulate both facts in either branch order.
+#[derive(Default)]
+pub(super) struct FilterCapture {
+    shared: bool,
+    captured: bool,
+}
+
+// Both the pending filters and the persistent matcher chain run from
+// the last filter to the first. Compare exact names within each branch.
 pub(super) fn check_bound_names<'a>(
     selector: &'a super::selector::Selector,
     filters: &[&'a Extra],
+    scopes: &[super::templates::Scope<'_>],
+    capture: &mut FilterCapture,
 ) -> Result<()> {
-    if !filters
-        .iter()
-        .any(|f| matches!(f, Extra::Matcher(.., MatcherMode::Bound)))
-    {
+    let bound = filters.iter().any(|f| {
+        matches!(
+            f,
+            Extra::Matcher(.., MatcherMode::Bound) | Extra::FilterRef(..)
+        )
+    });
+    if !bound && scopes.is_empty() {
         return Ok(());
     }
+    capture.shared |= filters.iter().any(|f| matches!(f, Extra::FilterRef(..)));
+    let mut computed = false;
     let mut next: Option<&str> = None;
     let mut prepend = |name: &'a str| -> Result<()> {
-        if let Some(later) = next {
+        if !name.is_empty() && super::templates::expands_metric(scopes, name) {
+            capture.captured = true;
+        }
+        if let Some(later) = next.filter(|_| bound) {
             super::selector::check_exact_name(name, later)?;
         }
         next = Some(name);
@@ -206,7 +272,11 @@ pub(super) fn check_bound_names<'a>(
         if let Extra::Matcher(_, label, op, value, ..) = filter {
             if label == "__name__" {
                 let Kind::String(name) = &value.0.kind else {
-                    return Err("metric name matcher requires a string literal".into());
+                    if bound {
+                        return Err("metric name matcher requires a string literal".into());
+                    }
+                    computed |= *op == "=";
+                    continue;
                 };
                 if *op == "=" {
                     prepend(name)?;
@@ -221,7 +291,12 @@ pub(super) fn check_bound_names<'a>(
         }
         current = matcher.previous.as_deref();
     }
-    prepend(&selector.name)
+    prepend(&selector.name)?;
+    capture.captured |= computed;
+    if capture.shared && capture.captured {
+        return Err("WITH binding would capture the filtered metric name".into());
+    }
+    Ok(())
 }
 
 fn make_matcher(label: &str, op: &str, args: &[Expr], mode: MatcherMode) -> Result<Expr> {

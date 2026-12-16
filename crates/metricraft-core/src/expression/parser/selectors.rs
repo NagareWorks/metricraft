@@ -1,5 +1,5 @@
 //! Selector values remain decoded data; no query fragments cross into the AST.
-use super::super::{syntax, Kind, Type};
+use super::super::{syntax, Extra, Kind, Type};
 use super::with::Binding;
 use super::{Expr, Mode, ParseError, ParseErrorKind as Error, Parser, Result, Value};
 use std::borrow::Cow;
@@ -134,11 +134,37 @@ impl Parser<'_> {
         let mut exact_name = Cow::Borrowed(metric);
         let mut has_name_filter = !metric.is_empty();
         loop {
+            let at = self.current().start;
             let quoted = matches!(self.current().value, Value::String(_));
             let label = self.label(false)?;
-            if quoted
-                && (self.is(",") || self.is("}") || (self.mode == Mode::MetricsQl && self.is("or")))
-            {
+            let standalone =
+                self.is(",") || self.is("}") || (self.mode == Mode::MetricsQl && self.is("or"));
+            let binding = if standalone && self.mode == Mode::MetricsQl {
+                self.vm_binding(&label)?
+            } else {
+                None
+            };
+            if let Some(slot) = binding {
+                // Both {filters} and {"filters"} resolve the local name before
+                // considering the quoted metric shorthand.
+                let Binding::Value {
+                    reference,
+                    filter_list: true,
+                    ..
+                } = &self.bindings[slot].1
+                else {
+                    return Err(ParseError::kind(
+                        Error::Unsupported,
+                        at,
+                        self.tokens[self.index - 1].end,
+                        "WITH filter requires a direct unnamed selector without alternatives or __name__",
+                    ));
+                };
+                let expr = syntax::filter_ref(&selector, reference)
+                    .map_err(|message| self.error(Error::Validation, message))?;
+                self.charge(label.len() + 1)?;
+                selector = self.checked_expr(start, self.tokens[self.index - 1].end, expr)?;
+            } else if quoted && standalone {
                 if self.mode == Mode::PromQl && !metric.is_empty() {
                     return Err(self.error(Error::Syntax, "duplicate metric name"));
                 }
@@ -150,12 +176,6 @@ impl Parser<'_> {
                         self.error(Error::Validation, "built-in template requires arguments")
                     );
                 }
-                // Unlike __name__="...", quoted shorthand invokes the binding.
-                if self.vm_binding(&label)?.is_some() {
-                    return Err(
-                        self.error(Error::Unsupported, "WITH expansion in quoted selectors")
-                    );
-                }
                 self.check_metric_name(&mut exact_name, &label)?;
                 has_name_filter = true;
                 selector = self.literal_matcher(start, selector, "__name__", "=", &label)?;
@@ -165,9 +185,6 @@ impl Parser<'_> {
                 }
                 let op = self.current().text().to_owned();
                 if !matches!(op.as_str(), "=" | "!=" | "=~" | "!~") {
-                    if self.vm_binding(&label)?.is_some() {
-                        return Err(self.error(Error::Unsupported, "WITH expansion in selectors"));
-                    }
                     return Err(self.error(Error::Syntax, "expected a label matcher"));
                 }
                 self.index += 1;
@@ -223,7 +240,7 @@ impl Parser<'_> {
     ) -> Result<Expr> {
         if matches!(
             selector.0.kind,
-            Kind::Extra(super::super::Extra::Matcher(..))
+            Kind::Extra(Extra::Matcher(..) | Extra::FilterRef(..))
         ) {
             let literal = self.apply(start, "string", value, "", &[])?;
             self.checked_matcher(start, label, op, selector, literal)
@@ -291,7 +308,9 @@ impl Parser<'_> {
             return Err(self.error(Error::Validation, "unbound WITH matcher value"));
         };
         let (reference, binding) = match &self.bindings[slot].1 {
-            Binding::Value { reference, value } => (reference.clone(), Some(value.clone())),
+            Binding::Value {
+                reference, value, ..
+            } => (reference.clone(), Some(value.clone())),
             Binding::Parameter(reference) => (reference.clone(), None),
             Binding::Function(_) => {
                 return Err(self.error(Error::Unsupported, "function in matcher value"))

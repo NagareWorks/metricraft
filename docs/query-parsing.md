@@ -270,6 +270,27 @@ String-valued `WITH` bodies render without parentheses so VM can substitute them
 
 Use simple names and a nonempty binding list. PromQL rejects `WITH`.
 
+### Reuse a WITH filter list
+
+Bind an unnamed selector once and reuse its label filters across metrics.
+Editing the binding keeps both selectors shared.
+
+```python
+from metricraft import QueryBuilder as Q
+
+query = Q.parse('WITH (common={job="api"}) up{common} + down{common}', "metricsql")
+edited = query.replace_at([0], Q.parse('{job="worker"}', "metricsql"))
+assert edited.at_path([1]).shares_node(query.at_path([1]))
+assert 'job="worker"' in edited.build()
+```
+
+Use a direct, unparenthesized selector with no `__name__` matcher or internal
+`or`. The receiving selector can use alternatives, as in
+`up{common,zone="eu" or common,zone="us"}`. A `filter_reference` node holds
+the source selector at child 0 and the shared symbol at child 1. Replacing a
+symbol checks the target in the new scope. Filter aliases, filter parameters
+and adding matchers to a bound metric such as `m{job="api"}` remain unsupported.
+
 ### Edit a WITH matcher
 
 Change one binding to update all filters that refer to it. The selector
@@ -304,7 +325,7 @@ validates the joined pattern after parsing and after each edit. For example,
 `WITH (s="ab") up{job=~"["+s+"]"}` matches either `a` or `b`. The total size of
 joined patterns after substitution is bounded by `max_output_bytes`.
 
-Regex aliases and parameters, dynamic metric names, whole filter lists,
+Regex aliases and parameters, dynamic metric names,
 grouping and vector matching label substitutions, durations and function
 names that conflict with aggregate syntax remain unsupported.
 When editing a selector with bound filters, keep `__name__` values literal.

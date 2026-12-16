@@ -54,6 +54,7 @@ pub(super) struct TypeChecks<'a> {
     grouped_string: bool,
     matcher_reference: bool,
     checked_patterns: HashSet<&'a str>,
+    checked_filters: HashSet<*const super::Node>,
     earlier_params: HashSet<&'a str>,
     modifier_labels: HashSet<&'a str>,
     bindings: HashSet<Cow<'a, str>>,
@@ -177,6 +178,22 @@ pub(super) enum Template {
 pub(super) enum Scope<'a> {
     Bindings(&'a [(String, Expr)]),
     Parameters(&'a Signature),
+}
+
+// VM looks up exact metric names again after expanding a filter list.
+pub(super) fn expands_metric(scopes: &[Scope<'_>], name: &str) -> bool {
+    for scope in scopes.iter().rev() {
+        match scope {
+            Scope::Parameters(params) if params.names.iter().any(|p| p == name) => return true,
+            Scope::Bindings(values) => {
+                if let Some((_, value)) = values.iter().rev().find(|(key, _)| key == name) {
+                    return !matches!(&value.0.kind, Kind::Template(Template::Definition(sig, _)) if !sig.names.is_empty());
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 // A selector or built-in introduced by an edit must not silently change

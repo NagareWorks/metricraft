@@ -5,6 +5,18 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'with (f1(x)=ceil(x), ceil(x)=f1(x)^2) f1(foobar)',
+    'with (f(a)=a) f',
+    'with (f\\q(a)=a) f\\q',
+    'with (f(x) = x, y = sum(m) by (f)) y',
+    'with (f(x) = x, y = sum(m) by (f) limit 20) y',
+    'with (rate(a) = b) c',
+    'WITH (f(x) = x) up',
+    'WITH (f(a)=a, g(b)=f(b)) up',
+    'WITH (f(a)=a, g(b)=f(2)) f(2)',
+    'WITH (f(x)=abs(x), g(a,b)=a+b) f',
+    'WITH (f(x)=sum(x) by(job)) 3',
+    'WITH(f(x)=x,g(a)=f(2)) up',
     'with (x="a", y="b"+x) "we"+y+"z"+count()',
     'with (f(x) = m{foo=x+"y", bar="y"+x, baz=x} + x) f("qwe")',
     'WITH (x="a") up + x',
@@ -500,6 +512,10 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH(f(x)=1+) up',
+    'WITH(f(a)=a+) f',
+    'WITH(f(x)=x x) up',
+    'WITH(f(x)=x + ) sum(m) by(f)',
     'WITH (s="a") "p"+up',
     'WITH (f(x)=x+"a") f(abs(up),1)',
     'WITH (w=1m) m[w:bad]',
@@ -725,7 +741,7 @@ UNSUPPORTED = [
     'WITH (m={}) m{job="api"}',
     'WITH (m=up,a=m) a{job="api"}',
     'WITH (f={job="api"},g=f) up{g}', 'WITH (f={__name__=~"u.*"}) up{f}',
-    'WITH (f(x) = x) f(up) + f(2)', 'WITH (f(x) = x) up',
+    'WITH (f(x) = x) f(up) + f(2)',
     'WITH (s = "api") {__name__=s}',
     'WITH (f(s)=up{job=~s+"x"}) f("a")', 'WITH (s="x",t=s) up{job!~"x"+t}',
     'WITH (f(s)=up{job=~s}) f("a.*")', 'WITH (s="api",t=s) up{job!~t}',

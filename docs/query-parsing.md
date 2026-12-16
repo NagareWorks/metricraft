@@ -257,9 +257,11 @@ builder expressions remain dynamic.
 A zero-argument function such as `f()=up` can be read as `f` or `f()`. The
 definition still has a body at child 0. An empty call on an ordinary value
 or parameter renders as the shared name. In `WITH () up`, child 0 is the body.
-Functions with parameters need a call to infer their argument types.
-Unused parameterized functions and calls with different argument types return
-`unsupported`.
+In `WITH (f(x)=x) f`, the last `f` names a metric. Its namesake function
+remains editable. The parser checks uncalled functions after actual calls,
+starting at the last declaration. It assumes instant vectors for parameters
+without a call site. Function bodies must be valid for their inferred types.
+Calls with different argument types return `unsupported`.
 VictoriaMetrics can resolve calls and modifier labels in later arguments
 against earlier parameters, including through aliases. Within one outer
 `WITH`, choose non-final parameter names distinct from modifier labels.

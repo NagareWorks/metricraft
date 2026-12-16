@@ -27,6 +27,16 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn unused_templates_are_checked_after_explicit_calls() {
+    let expr = parse("WITH (f(x)=x,g(a)=f(2)) f");
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert!(text.contains("g(a) = f(2)"));
+    assert_eq!(text.len(), expr.complexity().output_bytes);
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    assert!(Expr::parse("WITH (f(x)=x+) up", Mode::MetricsQl).is_err());
+}
+
+#[test]
 fn mixed_addition_stays_out_of_promql_and_builder_math() {
     let source = r#"up + ("a" + "b")"#;
     let query = parse(source);
@@ -45,6 +55,21 @@ fn builtins_remain_visible_during_template_definition() {
     ] {
         let text = parse(source).build(Mode::MetricsQl).unwrap();
         assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    }
+}
+
+#[test]
+fn parameter_budget_errors_point_into_the_body() {
+    for name in ["longparam", "持续时间"] {
+        for call in ["up", "f(up)"] {
+            let source = format!("WITH (f({name}) = {name}) {call}");
+            let mut options = ParseOptions::default();
+            options.build.limits.max_output_bytes = 8;
+            let error = Expr::parse_with_options(&source, Mode::MetricsQl, options).unwrap_err();
+            assert_eq!(error.kind, ParseErrorKind::Limit);
+            assert_eq!(source.get(error.start..error.end), Some(name));
+            assert_eq!(error.start, source.rfind(name).unwrap());
+        }
     }
 }
 
@@ -864,7 +889,6 @@ fn regex_budget_includes_each_use_of_a_binding() {
 fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
         "WITH (f(x) = x) f(up) + f(2)",
-        "WITH (f(x) = x) up",
         r#"WITH (x = {}) x{job="api"}"#,
         r#"WITH (s = "api") {__name__=s}"#,
         r#"WITH (f(s) = up{job=~s}) f("a.*")"#,

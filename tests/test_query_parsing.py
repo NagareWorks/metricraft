@@ -163,6 +163,16 @@ def test_timestamp_capture_is_rejected_during_parsing_and_editing(name):
     assert source.replace_at([0, 0], Q.parse("up @ 1")).at_path([1]).shares_node(source.at_path([1]))
 
 
+def test_unused_function_body_remains_editable_and_the_same_named_metric_is_literal():
+    query = Q.parse("WITH (f(x)=x+up) f", "metricsql")
+    edited = query.replace_at([0, 0, 1], Q.from_metric("down"))
+    assert edited.at_path([0, 0, 0]).shares_node(query.at_path([0, 0, 0]))
+    assert edited.at_path([1]).shares_node(query.at_path([1]))
+    assert edited.at_path([1]).build() == "f"
+    assert "down" in edited.build() and "down" not in query.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
 def test_mixed_addition_keeps_the_grouped_string_after_vector_edits():
     query = Q.parse('WITH (s="a") up + (s+"c")', "metricsql")
     edited = query.replace_at([1, 0], Q.from_metric("down"))

@@ -5,6 +5,23 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'with (x="a", y="b"+x) "we"+y+"z"+count()',
+    'with (f(x) = m{foo=x+"y", bar="y"+x, baz=x} + x) f("qwe")',
+    'WITH (x="a") up + x',
+    'WITH (x="a") x + up',
+    'WITH (x="a") "p" + (up)',
+    'WITH (x="a") up + ("p" + x)',
+    'WITH (x="a") ("p"+x) + count(up)',
+    'WITH (s="b", f(x)=up + x) f(s)',
+    'WITH (s="b", f(x)=x + up) f(s)',
+    'WITH (s="b") up + s + up',
+    'WITH (s="a",m=up) s + (m)',
+    'WITH (s="a") up + (s+"c")',
+    'WITH (on="a", t=on) up + (on)',
+    'WITH (ignoring="a", t=ignoring) up + (ignoring)',
+    'WITH (bool="a", t=bool) up + (bool)',
+    'WITH (On="a", t=On) up + (On)',
+    'WITH (BOOL="a", t=BOOL) up + (BOOL)',
     'with (f1(x)=ceil(x), ceil(x)=f1(x)^2) ceil(foobar)',
     'with (now(a)=now()+a) now(1)',
     'WITH (abs(x)=abs(x)+1) abs(up)',
@@ -483,6 +500,8 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (s="a") "p"+up',
+    'WITH (f(x)=x+"a") f(abs(up),1)',
     'WITH (w=1m) m[w:bad]',
     'WITH (w=up) m[5m:w]',
     'WITH (f(x)=m[5m:x]) f(1+2)',
@@ -694,6 +713,8 @@ NEGATIVE = [
 for name in ('ru', 'ttf', 'range_median', 'alias'):
     NEGATIVE.append('{"' + name + '" or "down"}')
     POSITIVE.append('{__name__="' + name + '" or "down"}')
+NEGATIVE += ['WITH ({0}="a", t={0}) up + {0}'.format(name)
+             for name in ('on', 'ignoring', 'bool', 'On', 'BOOL')]
 NEGATIVE += [name + ' or up' for word in AGGREGATE_METRICS for name in (word, word.upper())]
 NEGATIVE += ['up {} {} {}'.format(op, matching, name)
              for op in SET_OPERATORS for name in FILL_NAMES for matching in ('', 'on(job)')]

@@ -217,7 +217,7 @@ fn operand<'a>(value: &'a Expr, group: bool, position: Position, emit: &mut impl
     // from substituting the concatenation into a string parameter.
     if !matches!(position, Position::Left) {
         while let Kind::Binary(binary) = &first.0.kind {
-            if binary.lhs.0.ty != Type::String {
+            if binary.lhs.0.ty != Type::String || binary.rhs.0.ty != Type::String {
                 break;
             }
             first = &binary.lhs;
@@ -349,7 +349,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
             emit(Text(")"));
         }
         Kind::Binary(binary) => {
-            if binary.lhs.0.ty == Type::String {
+            if binary.lhs.0.ty == Type::String && binary.rhs.0.ty == Type::String {
                 // String concatenations flatten, so either side may acquire
                 // a following sibling when nested inside another concatenation.
                 operand(&binary.lhs, is_with(&binary.lhs), Position::Left, &mut emit);
@@ -438,7 +438,20 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
             } else {
                 Position::Right
             };
-            operand(&binary.rhs, false, position, &mut emit);
+            // A literal-led string consumes a following bare name as a
+            // fragment. Delimit the vector operand even after replacement.
+            // A bare string reference after vector + can also start a
+            // modifier. Keep literal-led string concatenation unchanged.
+            let protect_rhs = binary.lhs.0.ty == Type::String
+                || binary.rhs.0.ty == Type::String
+                    && match &binary.rhs.0.kind {
+                        Kind::Binary(_) => true,
+                        Kind::Template(Template::Reference(name, ..)) => ["bool", "on", "ignoring"]
+                            .iter()
+                            .any(|keyword| name.eq_ignore_ascii_case(keyword)),
+                        _ => false,
+                    };
+            operand(&binary.rhs, protect_rhs, position, &mut emit);
             emit(Text(")"));
         }
         Kind::KeepNames(child) => {

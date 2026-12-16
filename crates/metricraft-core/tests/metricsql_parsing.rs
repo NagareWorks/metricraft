@@ -27,6 +27,24 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn regex_aliases_preserve_offsets_and_work_limits() {
+    let invalid = r#"WITH (first="[", next=first) up{job=~next}"#;
+    let error = Expr::parse(invalid, Mode::MetricsQl).unwrap_err();
+    assert_eq!(&invalid[error.start..error.end], "next");
+    let source = format!(r#"WITH (a="{}", b=a) up{{job=~b+b+b}}"#, "a".repeat(64));
+    let options = ParseOptions {
+        max_work: 5000,
+        ..Default::default()
+    };
+    assert_eq!(
+        Expr::parse_with_options(&source, Mode::MetricsQl, options)
+            .unwrap_err()
+            .kind,
+        ParseErrorKind::Limit
+    );
+}
+
+#[test]
 fn forwarded_uses_share_the_alias_instead_of_copying_the_definition() {
     let query = parse(r#"WITH (a=up, b=a) b+b{job="api"}"#);
     assert!(query

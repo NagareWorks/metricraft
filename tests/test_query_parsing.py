@@ -163,6 +163,17 @@ def test_timestamp_capture_is_rejected_during_parsing_and_editing(name):
     assert source.replace_at([0, 0], Q.parse("up @ 1")).at_path([1]).shares_node(source.at_path([1]))
 
 
+def test_regex_alias_targets_are_checked_in_the_scope_of_the_declaration():
+    source = 'WITH (r="a.*", s=r) WITH (r="[") up{job=~s}'
+    query = Q.parse(source, "metricsql")
+    with pytest.raises(ValueError, match="regex"):
+        query.replace_at([0], Q.from_string("["))
+    updated = query.replace_at([0], Q.from_string("api|worker"))
+    assert updated.at_path([1]).shares_node(query.at_path([1]))
+    assert updated.at_path([2]).shares_node(query.at_path([2]))
+    assert Q.parse(updated.build(), "metricsql").build() == updated.build()
+
+
 def test_alias_resolution_uses_the_scope_at_each_declaration_after_edits():
     source = 'WITH (m=up, alias_m=m) WITH (m=abs(down)) alias_m{job="api"}'
     query = Q.parse(source, "metricsql")
@@ -185,8 +196,10 @@ def test_alias_edits_follow_the_parser_rules_at_each_use_site():
     with pytest.raises(ValueError, match="label parameter"):
         labels.replace_at([1], labels.at_path([2]))
     regex = Q.parse('WITH (s="api", t="dev", a=s) up{job=~t}', "metricsql")
-    with pytest.raises(ValueError, match="literal"):
-        regex.replace_at([1], regex.at_path([2]))
+    edited = regex.replace_at([1], regex.at_path([2]))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="regex"):
+        edited.replace_at([0], Q.from_string("["))
     nested = Q.parse('WITH (f(x)=WITH (a=x) a{job="api"}) f(up)', "metricsql")
     with pytest.raises(ValueError, match="selector"):
         nested.replace_at([1, 0], Q.parse("abs(up)"))

@@ -100,14 +100,16 @@ impl<'a> Parser<'a> {
         self.checked_expr(start, self.tokens[self.index - 1].end, expr)
     }
 
-    pub(super) fn vm_value(&mut self, at: usize, name: &str, value: &Expr) -> Result<Expr> {
+    pub(super) fn vm_value(
+        &mut self,
+        span: std::ops::Range<usize>,
+        name: &str,
+        ty: super::super::Type,
+    ) -> Result<Expr> {
         self.charge(name.len() + 1)?;
-        let reference = super::super::templates::ReferenceKind::ParsedValue.reference(
-            name,
-            Vec::new(),
-            value.0.ty,
-        );
-        self.checked_expr(at, self.tokens[self.index - 1].end, reference)
+        let reference =
+            super::super::templates::ReferenceKind::ParsedValue.reference(name, Vec::new(), ty);
+        self.checked_expr(span.start, span.end, reference)
     }
 
     fn vm_symbol(&self, parameter: bool) -> Result<&'a str> {
@@ -172,7 +174,8 @@ impl<'a> Parser<'a> {
                         syntax::selector_counts(syntax::metric_source(&value)),
                         Some((_, 0))
                     );
-                let reference = self.vm_value(at, name, &value)?;
+                let reference =
+                    self.vm_value(at..self.tokens[self.index - 1].end, name, value.0.ty)?;
                 Binding::Value {
                     reference,
                     value,
@@ -188,6 +191,7 @@ impl<'a> Parser<'a> {
         }
         self.expect(")")?;
         let body = self.expression(-1, depth + 1)?;
+        self.vm_check_unused(outer, depth)?;
         if self.grouped_strings != groups && self.matcher_references != matchers {
             return Err(self.error(Error::Unsupported, "grouped strings in WITH matchers"));
         }
@@ -198,10 +202,13 @@ impl<'a> Parser<'a> {
                     value,
                     function: true,
                     ..
-                } => std::sync::Arc::new(super::super::templates::Signature::inferred(&[], &[]))
-                    .define(value),
+                } => std::sync::Arc::new(super::super::templates::Signature::inferred(
+                    &[],
+                    Vec::new(),
+                ))
+                .define(value),
                 Binding::Value { value, .. } => value,
-                Binding::Function(f) => f.definition(self)?,
+                Binding::Function(f) => f.definition(),
                 Binding::Parameter(_) => unreachable!("parameters belong to a function scope"),
             };
             self.charge(name.len() + 3)?;

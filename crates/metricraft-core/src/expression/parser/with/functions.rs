@@ -13,18 +13,9 @@ pub(in super::super) struct Function<'a> {
 }
 
 impl Function<'_> {
-    pub(super) fn definition(self, parser: &Parser<'_>) -> Result<Expr> {
-        self.typed
-            .map(|(signature, body)| signature.define(body))
-            .ok_or_else(|| {
-                let token = &parser.tokens[self.body.start];
-                super::super::ParseError::kind(
-                    Error::Unsupported,
-                    token.start,
-                    token.end,
-                    "unused MetricsQL WITH function has no call for type inference",
-                )
-            })
+    pub(super) fn definition(self) -> Expr {
+        let (signature, body) = self.typed.expect("all WITH bodies have been parsed");
+        signature.define(body)
     }
 }
 
@@ -135,7 +126,7 @@ impl<'a> Parser<'a> {
             }
             body.0.ty
         } else {
-            self.vm_type_function(slot, &args, depth)?
+            self.vm_type_function(slot, args.iter().map(|arg| arg.0.ty).collect(), depth)?
         };
         self.charge(1 + name.len() + args.len())?;
         let call = ReferenceKind::InferredCall.reference(name, args, kind);
@@ -143,7 +134,23 @@ impl<'a> Parser<'a> {
             .map(Some)
     }
 
-    fn vm_type_function(&mut self, slot: usize, args: &[Expr], depth: usize) -> Result<Type> {
+    // Give real calls priority. Later declarations can call earlier ones,
+    // so only default the remaining parameters in reverse declaration order.
+    // Even an unused function must have an editable, fully parsed body.
+    pub(super) fn vm_check_unused(&mut self, outer: usize, depth: usize) -> Result<()> {
+        for slot in (outer..self.bindings.len()).rev() {
+            if let Binding::Function(f) = &self.bindings[slot].1 {
+                if f.typed.is_none() {
+                    let types = vec![Type::Instant; f.params.len()];
+                    self.vm_type_function(slot, types, depth)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn vm_type_function(&mut self, slot: usize, types: Vec<Type>, depth: usize) -> Result<Type> {
+        self.charge(self.bindings.len() - slot)?;
         // Like VM's expandWithExprExt, only earlier declarations are visible.
         // Move the suffix out temporarily, preserving any earlier signatures
         // learned while parsing this body. A parse error discards the parser.
@@ -153,10 +160,12 @@ impl<'a> Parser<'a> {
         };
         let resume = self.index;
         self.index = function.body.start;
-        let start = self.current().start;
-        self.charge(args.len() + 1)?;
-        for (&param, arg) in function.params.iter().zip(args) {
-            let reference = self.vm_value(start, param, arg)?;
+        // No body tokens have been consumed yet. Anchor parameter errors
+        // at the first body token, never at the preceding equals sign.
+        let span = self.current().start..self.current().end;
+        self.charge(types.len() + 1)?;
+        for (&param, &ty) in function.params.iter().zip(&types) {
+            let reference = self.vm_value(span.clone(), param, ty)?;
             self.bindings.push((param, Binding::Parameter(reference)));
         }
         let body = self.expression(-1, depth + 1)?;
@@ -164,7 +173,7 @@ impl<'a> Parser<'a> {
             return Err(self.error(Error::Syntax, "unexpected token in WITH function body"));
         }
         let kind = body.0.ty;
-        function.typed = Some((Arc::new(Signature::inferred(&function.params, args)), body));
+        function.typed = Some((Arc::new(Signature::inferred(&function.params, types)), body));
         self.bindings.truncate(slot);
         self.bindings.append(&mut caller);
         self.index = resume;

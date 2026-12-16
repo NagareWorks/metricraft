@@ -16,10 +16,10 @@ pub(super) struct Signature {
 }
 
 impl Signature {
-    pub(super) fn inferred(params: &[&str], args: &[Expr]) -> Self {
+    pub(super) fn inferred(params: &[&str], types: Vec<Type>) -> Self {
         Self {
             names: params.iter().map(|name| (*name).to_owned()).collect(),
-            types: Some(args.iter().map(|arg| arg.0.ty).collect()),
+            types: Some(types),
         }
     }
 

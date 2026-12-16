@@ -1,11 +1,15 @@
-# Query parsing: unreleased API
+# Parse and edit saved queries
 
-The Rust core can parse a supported subset of **Prometheus 3.16.0 PromQL** into
-the same immutable `Expr` graph used by the builder. This is development work
-for the next minor release. The development Python and C ABI bindings expose
-this parser; the published 0.3.0 package does not. Common MetricsQL queries are
-also supported against **VictoriaMetrics 1.156.0 / MetricsQL parser 0.87.6**.
-Existing builder and client APIs keep their behavior.
+Install the **0.4.0rc0** release candidate to try the parser. Stable 0.3.0
+does not include `QueryBuilder.parse()`.
+
+```sh
+uv add "metricraft==0.4.0rc0"
+```
+
+The Python and C bindings use the same immutable Rust graph as the builder.
+The parser supports a subset of **Prometheus 3.16.0 PromQL** and
+**VictoriaMetrics 1.156.0 / MetricsQL 0.87.6**.
 
 ## Python
 
@@ -172,10 +176,10 @@ query-time values such as `step()` remain the server's responsibility, except
 for invalid literal windows/steps and literal division or modulo by zero, which
 are rejected while parsing. Redundant parentheses and literal signs may normalize.
 
-This is not a claim of complete PromQL or MetricsQL support. Explicit
-`Unsupported` errors cover
-duplicate grouping labels, zero offsets or extended modifiers placed before a
-range, non-finite durations, and non-UTF-8 bytes in strings. Regex validation currently supports a
+The parser rejects duplicate grouping labels, non-finite durations and
+non-UTF-8 bytes in strings. Place time modifiers after a range. For example,
+`up[5m] offset 0s` parses while `up offset 0s[5m]` fails.
+Regex validation currently supports a
 conservative RE2 subset: empty quoted blocks, leading-zero repetition counts,
 Unicode properties beyond general categories, nested or ambiguous bracket classes,
 and patterns beyond the regex compiler's syntax or limits
@@ -304,7 +308,7 @@ Computed exact `__name__` matchers are rejected in typed scopes because
 the resulting metric name could refer to a parameter.
 String-valued `WITH` bodies render without parentheses so VM can substitute them.
 
-Use simple names and a nonempty binding list. PromQL rejects `WITH`.
+PromQL rejects `WITH`.
 
 ### Pass a series list
 
@@ -577,7 +581,8 @@ labels that require an eight-digit Unicode escape are unsupported in MetricsQL.
 
 The parser accepts selectors, ordinary strings,
 decimal/octal scalars, supported function calls (including implicit rollup windows
-and trailing commas), single-input aggregations with optional `limit N` (a decimal integer from 0 to 9223372036854775807), vector matching, and binary
+and trailing commas), aggregations with optional `limit N` (a decimal integer
+from 0 to 9223372036854775807), vector matching, and binary
 operators including `default`, `if` and `ifnot`. Literal ranges/subqueries accept
 lowercase fractional and step-relative durations such as `[2.5m]`, `[5m:2i]`,
 `[:1m]` and `[:]`. Offsets and literal or `start()`/`end()` timestamps are supported.
@@ -587,6 +592,10 @@ child of the time modifier is an editable expression. Put arithmetic inside
 the parentheses. In `up @ (end()) + 1` the addition applies to the series.
 Clock names resolve against exact WITH names first. In
 `WITH (start=123) up @ START()` the uppercase call remains a built-in.
+
+Aggregates such as `sum(up, down)` take multiple vector inputs. Each input
+is an editable child. Parameterized aggregates retain their own signatures.
+For example, `topk(3, up)` accepts one vector and `topk(3, up, down)` fails.
 
 Literal rollup durations stay metadata. A scalar such as `2.5i` in a WITH
 value, argument or arithmetic expression is a duration leaf. Its step
@@ -603,11 +612,10 @@ The conformance job checks original and normalized queries against the pinned
 Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
-Follow-up slices will add polymorphic templates, multi-input aggregations,
-signed timestamps followed by rollup modifiers, `keep_metric_names`,
-fill modifiers, non-decimal integer
-prefixes, size suffixes, placeholders and signed compound
-durations. Recognized deferred constructs raise `Unsupported`; other shapes can
+Remaining limits include signed timestamps followed by rollup modifiers,
+`keep_metric_names`, fill modifiers, hexadecimal integer prefixes, size suffixes,
+placeholders and signed compound durations. Recognized deferred constructs
+raise `Unsupported`. Other shapes can
 fail syntax or existing AST validation. In particular, zero windows/steps,
 duplicate grouping labels and some implicit type conversions remain subject to
 builder constraints. PromQL computed-duration syntax is not accepted in

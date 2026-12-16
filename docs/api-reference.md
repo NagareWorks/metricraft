@@ -4,9 +4,12 @@ Import the public entry points from `metricraft`. Use `QueryBuilder` for immutab
 construction and `DatabaseClient` for I/O. All configurations live in the same
 package.
 
+To [parse and edit a saved query](query-parsing.md) with `QueryBuilder.parse()`,
+install the release candidate with `uv add "metricraft==0.4.0rc0"`.
+
 ## Python type hints
 
-MetriCraft 0.3.0 includes inline type hints and a `py.typed` marker for type
+MetriCraft includes inline type hints and a `py.typed` marker for type
 checkers and editors.
 
 Fluent calls, Python operators and dialect-marked methods return `QueryBuilder`;

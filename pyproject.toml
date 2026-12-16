@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "metricraft"
-version = "0.3.0"
-description = "Immutable PromQL/MetricsQL builder and Prometheus/VictoriaMetrics HTTP client"
+version = "0.4.0rc0"
+description = "Immutable PromQL/MetricsQL parser, builder and Prometheus/VictoriaMetrics HTTP client"
 readme = "python/metricraft/README.md"
 license = {text = "Apache-2.0"}
 authors = [

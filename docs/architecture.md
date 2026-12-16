@@ -174,12 +174,12 @@ See [the workflow guide](../CONTRIBUTING.md#github-actions) for targets and trig
 
 ## Performance and next work
 
-The next release's [Rust query parser](query-parsing.md) reads supported PromQL and common MetricsQL
+The [Rust query parser](query-parsing.md) in 0.4.0rc0 reads supported PromQL and MetricsQL
 queries into this same graph for immutable editing, with Python and C ABI bindings.
 Computed PromQL durations use the same graph and opt-in feature checks.
 MetricsQL selector alternatives reuse the builder's ordered selector children.
-Templates and other advanced grammar remain follow-up work. See the parser guide
-for the exact supported subset.
+MetricsQL `WITH` expressions retain editable definitions and shared references.
+The parsing guide lists the supported forms and their limits.
 
 Public query validation raises `TypeError` or `ValueError`; native loading failures
 raise `RuntimeError`.

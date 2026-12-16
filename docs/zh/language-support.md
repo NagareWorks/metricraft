@@ -6,7 +6,7 @@
 
 这是查询构建器与 HTTP 客户端，不是查询求值器。后端计算、存储、陈旧数据处理和原生直方图数据处理由所选服务器负责。现成的查询字符串直接交给客户端。数字与时长输入会规范化，生成文本不包含注释或尾随逗号，也没有插入原始表达式的 API。
 
-For the unreleased parser, current version scope and Prometheus 3.16 changes, see the maintained [English language support](../language-support.md) and [query parsing](../query-parsing.md) pages.
+For the 0.4.0rc0 parser, current version scope and Prometheus 3.16 changes, see the maintained [English language support](../language-support.md) and [query parsing](../query-parsing.md) pages.
 
 ```mermaid
 flowchart TB

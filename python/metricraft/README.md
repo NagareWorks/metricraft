@@ -1,6 +1,6 @@
 # metricraft
 
-One SDK for immutable PromQL/MetricsQL construction and synchronous/asynchronous
+One SDK for parsing and building PromQL/MetricsQL and making sync or async
 Prometheus/VictoriaMetrics HTTP requests. Import `QueryBuilder`, `DatabaseClient`,
 `PrometheusConfig`, `VMSingleConfig` and `VMClusterConfig` from `metricraft`.
 
@@ -8,14 +8,34 @@ Requires Python 3.8+. We recommend [uv](https://docs.astral.sh/uv/) to manage
 your project's dependencies and environment:
 
 ```sh
-uv add metricraft
+uv add "metricraft==0.4.0rc0"
 ```
 
 Or use pip:
 
 ```sh
-python -m pip install metricraft
+python -m pip install "metricraft==0.4.0rc0"
 ```
+
+### Edit a saved alert in 0.4.0rc0
+
+Change the threshold while sharing the original query's left operand.
+
+```python
+from metricraft import QueryBuilder as Q
+
+alert = Q.parse("up > 10", mode="promql")
+updated = alert.replace_at([1], Q.from_scalar(20), mode="promql")
+assert updated.build("promql") == "(up > 20)"
+assert alert.build("promql") == "(up > 10)"
+assert updated.at_path([0]).shares_node(alert.at_path([0]))
+```
+
+Use `mode="metricsql"` for MetricsQL. See the
+[parsing guide](https://github.com/NagareWorks/metricraft/blob/v0.4.0rc0/docs/query-parsing.md)
+for supported syntax, limits and examples with `WITH` bindings.
+
+### Platform support
 
 Matching wheels support Windows x86_64, Linux x86_64 with glibc 2.28+, and
 macOS 11+ on Intel or Apple Silicon. They require no Rust toolchain or source
@@ -30,9 +50,8 @@ registration. Applications own query persistence and authorization.
 See the [documentation](https://nagareworks.github.io/metricraft/) for
 installation and examples, and the [repository](https://github.com/NagareWorks/metricraft)
 for contributing guidance.
-GitHub Actions assembles native platform wheels and validates the supported
-Prometheus 3.16.0 / VictoriaMetrics 1.156.0 catalogs and syntax on the development
-branch (published 0.3.0 targets 3.15.0 / 1.153.0). The sdist includes
+GitHub Actions tests this candidate against Prometheus 3.16.0 and
+VictoriaMetrics 1.156.0. The sdist includes
 the Python SDK, both Rust crates and the Cargo lockfile.
 
 Query timestamps preserve fractional seconds. Numeric times are epoch seconds;

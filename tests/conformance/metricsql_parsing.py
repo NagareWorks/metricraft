@@ -5,6 +5,20 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'with (foo\\-bar(baz) = baz + baz) foo\\-bar((x,y))',
+    'WITH (x=(a,b)) x',
+    'WITH (f(x)=x+x) f((a,b))',
+    'WITH (pair(a,b)=(a,b)) pair(up,down)',
+    'WITH (f(x)=sum(x)) f((a,b,))',
+    'WITH (x=()) x',
+    'WITH (x=up) (x,down)',
+    '(up,down) or other',
+    '(a,)',
+    '()',
+    'x == (1,2)',
+    '(a, b[5m], 1)',
+    'aggr_over_time(("min_over_time","max_over_time"),up[5m])',
+    '(a,b)[5m:]',
     'WITH (m=up) {__name__="m" or job="api"}',
     'WITH (m=up) {__name__="m" or __name__="m"}',
     'WITH (m=up{zone="us"}) {__name__="m" or job="api"}',
@@ -308,6 +322,11 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    '(,a)',
+    '(a,,b)',
+    '(a b)',
+    'WITH (x=(a,,)) x',
+    'WITH (f(x)=x{job="api"}) f((a,b))',
     'WITH (m=down) up{__name__="m"}',
     'WITH (a=up,b=down) a{__name__="b"}',
     'WITH (m=up) {__name__="m",__name__="x"}',

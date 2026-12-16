@@ -117,6 +117,7 @@ impl Expr {
                 apply("histogram_quantiles_auto", "", "")
             }
             Kind::Call(name, _) => apply("call", name, ""),
+            Kind::Tuple(_) if self.0.ty == super::Type::Instant => apply("series_tuple", "", ""),
             Kind::Tuple(_) => apply("tuple", "", ""),
             Kind::Aggregate(name, _, grouping, without) => {
                 let mut expr = apply(name, "", "")?;

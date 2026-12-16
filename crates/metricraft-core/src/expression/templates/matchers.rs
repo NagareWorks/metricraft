@@ -9,26 +9,38 @@ impl<'a> TypeChecks<'a> {
         reference: &'a Expr,
         filters: &'a Expr,
     ) -> Result<()> {
-        let target = binding(scopes, reference).ok_or("unbound WITH metric reference")?;
-        let (source_count, source_empty) = syntax::selector_counts(target)
-            .ok_or("WITH metric requires a direct selector binding")?;
         let (count, empty) = syntax::selector_counts(filters).unwrap();
-        if source_count > 1 && count > 1 {
-            return Err("WITH metric and additional filters cannot both contain or".into());
-        }
-        // VM expands m={} to zero groups, silently dropping m{job="api"}.
-        if source_empty > 0 || (count > 1 && empty > 0) {
-            return Err(
-                "WITH metric requires a nonempty selector binding and nonempty alternatives".into(),
-            );
+        if count > 1 && empty > 0 {
+            return Err("WITH metric requires nonempty alternatives".into());
         }
         if !syntax::valid_filters(filters, true) {
             return Err(
                 "WITH metric requires unnamed additional filters without exact __name__".into(),
             );
         }
+        match binding(scopes, reference).ok_or("unbound WITH metric reference")? {
+            Target::Value(target) => check_metric(target, count > 1)?,
+            Target::Parameter(decl, index) => {
+                // The body precedes every call. Merge all uses of this slot;
+                // any use with OR requires a single alternative at the call.
+                *self.metric_params.entry((decl, index)).or_default() |= count > 1;
+            }
+        }
         self.filtered_metric = true;
         self.validate()
+    }
+
+    pub(super) fn metric_arguments(&self, decl: &Expr, args: &[Expr]) -> Result<()> {
+        for (index, arg) in args.iter().enumerate() {
+            if let Some(&single) = self.metric_params.get(&(decl as *const Expr, index)) {
+                let mut target = arg;
+                while let Kind::Offset(base, _) | Kind::At(base, _) = &target.0.kind {
+                    target = base;
+                }
+                check_metric(target, single)?;
+            }
+        }
+        Ok(())
     }
 
     pub(in crate::expression) fn filter_reference(
@@ -36,7 +48,9 @@ impl<'a> TypeChecks<'a> {
         scopes: &[Scope<'a>],
         reference: &'a Expr,
     ) -> Result<()> {
-        let target = binding(scopes, reference).ok_or("unbound WITH filter reference")?;
+        let Some(Target::Value(target)) = binding(scopes, reference) else {
+            return Err("unbound WITH filter reference".into());
+        };
         // Resolve every use in its current scope, but scan each immutable
         // target's matcher chain at most once per outer WITH.
         if self
@@ -99,29 +113,52 @@ impl<'a> TypeChecks<'a> {
     }
 }
 
-fn binding<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Option<&'a Expr> {
+fn check_metric(target: &Expr, single: bool) -> Result<()> {
+    let (count, empty) =
+        syntax::selector_counts(target).ok_or("WITH metric requires a direct selector binding")?;
+    if single && count > 1 {
+        return Err("WITH metric and additional filters cannot both contain or".into());
+    }
+    // VM expands m={} to zero groups, silently dropping m{job="api"}.
+    if empty > 0 {
+        return Err("WITH metric requires a nonempty selector binding".into());
+    }
+    Ok(())
+}
+
+enum Target<'a> {
+    Value(&'a Expr),
+    Parameter(&'a Expr, usize),
+}
+
+fn binding<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Option<Target<'a>> {
     let Kind::Template(Template::Reference(name, ..)) = &value.0.kind else {
-        return Some(value);
+        return Some(Target::Value(value));
     };
     for scope in scopes.iter().rev() {
         match scope {
-            Scope::Parameters(params) if params.names.contains(name) => return None,
-            Scope::Bindings(values) => {
-                if let Some((_, expr)) = values.iter().rev().find(|(key, _)| key == name) {
-                    return Some(expr);
+            Scope::Parameters(params, decl) => {
+                if let Some(i) = params.names.iter().position(|p| p == name) {
+                    return Some(Target::Parameter(decl, i));
                 }
             }
-            _ => {}
+            Scope::Bindings(values) => {
+                if let Some((_, expr)) = values.iter().rev().find(|(key, _)| key == name) {
+                    return Some(Target::Value(expr));
+                }
+            }
         }
     }
     None
 }
 
 fn literal<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Result<&'a str> {
-    let Some(Kind::String(pattern)) = binding(scopes, value).map(|expr| &expr.0.kind) else {
-        return Err("regex matcher requires a literal WITH binding".into());
-    };
-    Ok(pattern)
+    if let Some(Target::Value(expr)) = binding(scopes, value) {
+        if let Kind::String(pattern) = &expr.0.kind {
+            return Ok(pattern);
+        }
+    }
+    Err("regex matcher requires a literal WITH binding".into())
 }
 
 fn validate(pattern: &str) -> Result<()> {

@@ -72,7 +72,7 @@ impl<'a> Parser<'a> {
             Binding::Value {
                 direct_selector: true,
                 ..
-            }
+            } | Binding::Parameter(_)
         ) {
             return Err(self.error(
                 Error::Unsupported,

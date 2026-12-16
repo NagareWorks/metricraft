@@ -93,7 +93,7 @@ impl<'a> Parser<'a> {
         }
         // Parse arguments in the caller's scope. A nested call can establish
         // the signature before the outer call, as in f(f(up)).
-        let args = self.arguments(depth, false)?;
+        let args = self.arguments(depth, super::super::expressions::Arguments::Template)?;
         let Binding::Function(function) = &self.bindings[slot].1 else {
             unreachable!()
         };

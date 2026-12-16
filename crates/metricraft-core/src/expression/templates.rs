@@ -2,7 +2,7 @@
 use super::render::Part;
 use super::{Expr, Kind, Mode, Result, Type};
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod matchers;
@@ -57,6 +57,9 @@ pub(super) struct TypeChecks<'a> {
     matcher_reference: bool,
     checked_patterns: HashSet<&'a str>,
     checked_filters: HashSet<*const super::Node>,
+    // Key by declaration slot, not signature: two edited definitions can
+    // share their signature but impose different constraints on arguments.
+    metric_params: HashMap<(*const Expr, usize), bool>,
     earlier_params: HashSet<&'a str>,
     modifier_labels: HashSet<&'a str>,
     bindings: HashSet<Cow<'a, str>>,
@@ -186,14 +189,14 @@ pub(super) enum Template {
 
 pub(super) enum Scope<'a> {
     Bindings(&'a [(String, Expr)]),
-    Parameters(&'a Signature),
+    Parameters(&'a Signature, &'a Expr),
 }
 
 // VM looks up exact metric names again after expanding a filter list.
 pub(super) fn expands_metric(scopes: &[Scope<'_>], name: &str) -> bool {
     for scope in scopes.iter().rev() {
         match scope {
-            Scope::Parameters(params) if params.names.iter().any(|p| p == name) => return true,
+            Scope::Parameters(params, _) if params.names.iter().any(|p| p == name) => return true,
             Scope::Bindings(values) => {
                 if let Some((_, value)) = values.iter().rev().find(|(key, _)| key == name) {
                     return !matches!(&value.0.kind, Kind::Template(Template::Definition(sig, _)) if !sig.names.is_empty());
@@ -226,7 +229,7 @@ impl<'a> TypeChecks<'a> {
         }
         for scope in scopes.iter().rev() {
             match scope {
-                Scope::Parameters(params) if params.names.iter().any(|p| p == name) => {
+                Scope::Parameters(params, _) if params.names.iter().any(|p| p == name) => {
                     if params.types.is_some() {
                         return Err(format!("WITH parameter would capture {name:?}"));
                     }
@@ -338,7 +341,7 @@ impl Template {
                             emit(Text(param));
                         }
                         emit(Text(") = "));
-                        emit(Parameters(params));
+                        emit(Parameters(params, value));
                         emit(Child(definition));
                         emit(EndScope);
                     } else {
@@ -374,7 +377,7 @@ impl Template {
                 let called = kind.is_call();
                 for scope in scopes.iter().rev() {
                     match scope {
-                        Scope::Parameters(params) if !called || params.types.is_some() => {
+                        Scope::Parameters(params, _) if !called || params.types.is_some() => {
                             if let Some(i) = params.names.iter().position(|n| n == name) {
                                 if called {
                                     return Err(format!("cannot call WITH parameter {name:?}"));
@@ -399,6 +402,7 @@ impl Template {
                                             "invalid template call {name:?}: signature mismatch"
                                         ));
                                     }
+                                    checks.metric_arguments(value, args)?;
                                     if p.types.is_none() && !args.is_empty() {
                                         checks.dynamic_call = Some(name);
                                     }

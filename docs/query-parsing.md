@@ -311,8 +311,24 @@ child 1. Bind a direct, nonempty selector. Either side can use `or`, but only
 one side at a time. Repeated labels add constraints. An empty binding such as
 `m={}` is rejected because VM can discard the additional filters. Keep an exact
 `__name__` in the binding and apply windows and offsets at the use site, as in
-`WITH (m=requests_total) rate(m{job="api"}[5m] offset 1m)`. Filtering an alias,
-a function parameter or a binding that already has a window is unsupported.
+`WITH (m=requests_total) rate(m{job="api"}[5m] offset 1m)`. Filtering an alias
+or a binding that already has a window is unsupported.
+
+### Filter a function parameter
+
+Pass a nonempty selector to a parameter used as a metric, optionally with
+`offset` or `@`. Each call is checked against all uses of that parameter.
+Parentheses around a selector argument prevent VM from adding filters.
+Changing one argument reuses the same definition and every sibling call.
+
+```python
+from metricraft import QueryBuilder as Q
+
+query = Q.parse('WITH (pick(m)=m{job="api"}) pick(up) + pick(down)', "metricsql")
+edited = query.replace_at([1, 1, 0], Q.from_metric("healthy"))
+assert edited.at_path([0]).shares_node(query.at_path([0]))
+assert "pick(healthy)" in edited.build()
+```
 
 ### Edit a WITH matcher
 

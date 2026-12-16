@@ -47,7 +47,7 @@ pub(super) enum Part<'a> {
     InfoSelector(&'a Expr),
     DurationChild(&'a Expr),
     Bindings(&'a [(String, Expr)]),
-    Parameters(&'a Signature),
+    Parameters(&'a Signature, &'a Expr),
     EndScope,
     Selector(&'a Selector),
     InfoLabels(&'a Selector),
@@ -401,9 +401,10 @@ pub(super) fn complexity(kind: &Kind) -> Complexity {
     };
     parts(kind, Mode::MetricsQl, |part| {
         let (bytes, nodes) = match part {
-            Part::Bindings(..) | Part::Parameters(_) | Part::EndScope | Part::EndSelectorFilter => {
-                (0, 0)
-            }
+            Part::Bindings(..)
+            | Part::Parameters(..)
+            | Part::EndScope
+            | Part::EndSelectorFilter => (0, 0),
             Part::SelectorFilter(super::Extra::FilterRef(source, reference, count)) => {
                 let (_, empty) = super::syntax::selector_counts(source).unwrap();
                 let bytes = reference.0.complexity.output_bytes.saturating_mul(*count);
@@ -550,9 +551,9 @@ pub(super) fn build_observed(
                 capture = saved;
             }
             Part::Bindings(bindings) => scopes.push(super::templates::Scope::Bindings(bindings)),
-            Part::Parameters(params) => {
+            Part::Parameters(params, definition) => {
                 checks.parameters(params)?;
-                scopes.push(super::templates::Scope::Parameters(params));
+                scopes.push(super::templates::Scope::Parameters(params, definition));
             }
             Part::EndScope => {
                 scopes.pop();

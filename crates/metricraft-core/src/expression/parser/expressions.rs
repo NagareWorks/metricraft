@@ -1,6 +1,12 @@
 //! Precedence, function calls, aggregations and vector matching.
-use super::super::{aggregation, Type};
+use super::super::{aggregation, syntax, Kind, Type};
 use super::{Expr, Mode, ParseErrorKind as Error, Parser, Result, Value};
+
+pub(super) enum Arguments {
+    Ordinary,
+    Info,
+    Template,
+}
 
 impl Parser<'_> {
     pub(super) fn expression(&mut self, minimum: i8, depth: usize) -> Result<Expr> {
@@ -153,7 +159,7 @@ impl Parser<'_> {
                 }
                 if aggregate && call {
                     let grouping = self.grouping()?;
-                    let args = self.arguments(depth, false)?;
+                    let args = self.arguments(depth, Arguments::Ordinary)?;
                     let expr = self.apply(start, &keyword, "", "", &args)?;
                     let after = self.grouping()?;
                     if grouping.is_some() && after.is_some() {
@@ -177,8 +183,14 @@ impl Parser<'_> {
                     return Err(self.error(Error::Syntax, "expected an aggregation modifier"));
                 }
                 if self.is("(") {
-                    let mut args =
-                        self.arguments(depth, self.mode == Mode::PromQl && name == "info")?;
+                    let mut args = self.arguments(
+                        depth,
+                        if self.mode == Mode::PromQl && name == "info" {
+                            Arguments::Info
+                        } else {
+                            Arguments::Ordinary
+                        },
+                    )?;
                     if self.mode == Mode::PromQl && name == "histogram_quantiles" && args.len() >= 2
                     {
                         let vector = args.remove(0);
@@ -224,7 +236,7 @@ impl Parser<'_> {
         self.apply(start, "number", &value.to_string(), "", &[])
     }
 
-    pub(super) fn arguments(&mut self, depth: usize, info: bool) -> Result<Vec<Expr>> {
+    pub(super) fn arguments(&mut self, depth: usize, context: Arguments) -> Result<Vec<Expr>> {
         self.expect("(")?;
         let mut args = Vec::new();
         if self.eat(")") {
@@ -232,10 +244,23 @@ impl Parser<'_> {
         }
         loop {
             let start = self.current().start;
-            let preserve_group = info && args.len() == 1 && self.is("(");
+            let first = self.index;
             let value = self.expression(-1, depth + 1)?;
-            // info's second argument must be a direct selector, not a grouped one.
-            // Keep that syntactic distinction until the builder validates the call.
+            // VM substitutes parameters before stripping parentheses. A grouped
+            // selector cannot receive filters, even after a leading unary plus.
+            let preserve_group = match context {
+                Arguments::Info => args.len() == 1 && self.tokens[first].text() == "(",
+                Arguments::Template
+                    if syntax::selector_counts(&value).is_some()
+                        || matches!(value.0.kind, Kind::At(..) | Kind::Offset(..)) =>
+                {
+                    self.tokens[first..self.index]
+                        .iter()
+                        .find(|t| t.text() != "+")
+                        .is_some_and(|t| t.text() == "(")
+                }
+                _ => false,
+            };
             args.push(if preserve_group {
                 self.apply(start, "parenthesize", "", "", &[value])?
             } else {

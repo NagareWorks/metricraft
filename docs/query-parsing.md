@@ -288,8 +288,12 @@ Use a direct, unparenthesized selector with no `__name__` matcher or internal
 `or`. The receiving selector can use alternatives, as in
 `up{common,zone="eu" or common,zone="us"}`. A `filter_reference` node holds
 the source selector at child 0 and the shared symbol at child 1. Replacing a
-symbol checks the target in the new scope. Filter aliases and filter parameters
-remain unsupported.
+symbol checks the target in the new scope. A function can receive an
+unnamed filter set as a parameter,
+including an empty set. A forwarded parameter must meet the requirements
+of every use in the called function. If an inner call adds a time modifier
+to the metric argument, pass the outer selector without time modifiers.
+Filter aliases remain unsupported.
 
 ### Filter a bound metric
 
@@ -328,6 +332,22 @@ query = Q.parse('WITH (pick(m)=m{job="api"}) pick(up) + pick(down)', "metricsql"
 edited = query.replace_at([1, 1, 0], Q.from_metric("healthy"))
 assert edited.at_path([0]).shares_node(query.at_path([0]))
 assert "pick(healthy)" in edited.build()
+```
+
+### Forward selectors and filters
+
+The first argument below supplies the metric. The second supplies a set of
+label matchers. Replacing the filter argument shares both function bodies.
+
+```python
+from metricraft import QueryBuilder as Q
+
+query = Q.parse(
+    'WITH (pick(m,s)=m{s}, wrap(x,y)=pick(x,y)) wrap(up,{job="api"})',
+    "metricsql",
+)
+edited = query.replace_at([2, 1], Q.parse('{job="worker"}', "metricsql"))
+assert all(edited.at_path([i]).shares_node(query.at_path([i])) for i in (0, 1))
 ```
 
 ### Edit a WITH matcher

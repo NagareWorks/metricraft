@@ -2,6 +2,16 @@
 use super::{Expr, Kind, ReferenceKind, Result, Scope, Template, TypeChecks};
 use crate::expression::{parser::regex, syntax};
 
+// The same parameter may be used as both a metric and a filter set.
+// Forward these constraints to the caller without expanding any body.
+#[derive(Default, Clone, Copy)]
+pub(super) struct Requirements {
+    metric: bool,
+    single: bool,
+    bare: bool,
+    filters: bool,
+}
+
 impl<'a> TypeChecks<'a> {
     pub(in crate::expression) fn bound_selector(
         &mut self,
@@ -18,26 +28,38 @@ impl<'a> TypeChecks<'a> {
                 "WITH metric requires unnamed additional filters without exact __name__".into(),
             );
         }
-        match binding(scopes, reference).ok_or("unbound WITH metric reference")? {
-            Target::Value(target) => check_metric(target, count > 1)?,
-            Target::Parameter(decl, index) => {
-                // The body precedes every call. Merge all uses of this slot;
-                // any use with OR requires a single alternative at the call.
-                *self.metric_params.entry((decl, index)).or_default() |= count > 1;
-            }
-        }
+        let required = Requirements {
+            metric: true,
+            single: count > 1,
+            ..Requirements::default()
+        };
+        self.require_selector(scopes, reference, required)?;
         self.filtered_metric = true;
         self.validate()
     }
 
-    pub(super) fn metric_arguments(&self, decl: &Expr, args: &[Expr]) -> Result<()> {
+    pub(super) fn selector_arguments(
+        &mut self,
+        scopes: &[Scope<'a>],
+        decl: &Expr,
+        args: &'a [Expr],
+    ) -> Result<()> {
         for (index, arg) in args.iter().enumerate() {
-            if let Some(&single) = self.metric_params.get(&(decl as *const Expr, index)) {
+            if let Some(mut required) = self
+                .selector_params
+                .get(&(decl as *const Expr, index))
+                .copied()
+            {
+                // VM can attach filters through one rollup. Once a forwarding
+                // call supplies that layer, all outer arguments must be bare.
                 let mut target = arg;
-                while let Kind::Offset(base, _) | Kind::At(base, _) = &target.0.kind {
-                    target = base;
+                if !required.filters && !required.bare {
+                    while let Kind::Offset(base, _) | Kind::At(base, _) = &target.0.kind {
+                        required.bare = true;
+                        target = base;
+                    }
                 }
-                check_metric(target, single)?;
+                self.require_selector(scopes, target, required)?;
             }
         }
         Ok(())
@@ -48,9 +70,38 @@ impl<'a> TypeChecks<'a> {
         scopes: &[Scope<'a>],
         reference: &'a Expr,
     ) -> Result<()> {
-        let Some(Target::Value(target)) = binding(scopes, reference) else {
-            return Err("unbound WITH filter reference".into());
+        let required = Requirements {
+            filters: true,
+            ..Requirements::default()
         };
+        self.require_selector(scopes, reference, required)
+    }
+
+    fn require_selector(
+        &mut self,
+        scopes: &[Scope<'a>],
+        value: &'a Expr,
+        required: Requirements,
+    ) -> Result<()> {
+        let target = match binding(scopes, value) {
+            Some(Target::Parameter(decl, index)) => {
+                let slot = self.selector_params.entry((decl, index)).or_default();
+                slot.metric |= required.metric;
+                slot.single |= required.single;
+                slot.filters |= required.filters;
+                slot.bare |= required.bare;
+                return Ok(());
+            }
+            Some(Target::Value(target)) => target,
+            None if required.filters => return Err("unbound WITH filter reference".into()),
+            None => return Err("unbound WITH metric reference".into()),
+        };
+        if required.metric {
+            check_metric(target, required.single)?;
+        }
+        if !required.filters {
+            return Ok(());
+        }
         // Resolve every use in its current scope, but scan each immutable
         // target's matcher chain at most once per outer WITH.
         if self

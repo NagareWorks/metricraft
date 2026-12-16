@@ -236,6 +236,18 @@ impl Parser<'_> {
         self.apply(start, "number", &value.to_string(), "", &[])
     }
 
+    // VM substitutes values before stripping parentheses, including
+    // when a leading unary plus precedes a grouped selector.
+    pub(super) fn grouped_template_value(&self, first: usize, value: &Expr) -> bool {
+        (syntax::selector_counts(value).is_some()
+            || matches!(value.0.kind, Kind::Template(_)) && value.0.ty == Type::Instant
+            || matches!(value.0.kind, Kind::At(..) | Kind::Offset(..)))
+            && self.tokens[first..self.index]
+                .iter()
+                .find(|t| t.text() != "+")
+                .is_some_and(|t| t.text() == "(")
+    }
+
     pub(super) fn arguments(&mut self, depth: usize, context: Arguments) -> Result<Vec<Expr>> {
         self.expect("(")?;
         let mut args = Vec::new();
@@ -246,19 +258,9 @@ impl Parser<'_> {
             let start = self.current().start;
             let first = self.index;
             let value = self.expression(-1, depth + 1)?;
-            // VM substitutes parameters before stripping parentheses. A grouped
-            // selector cannot receive filters, even after a leading unary plus.
             let preserve_group = match context {
                 Arguments::Info => args.len() == 1 && self.tokens[first].text() == "(",
-                Arguments::Template
-                    if syntax::selector_counts(&value).is_some()
-                        || matches!(value.0.kind, Kind::At(..) | Kind::Offset(..)) =>
-                {
-                    self.tokens[first..self.index]
-                        .iter()
-                        .find(|t| t.text() != "+")
-                        .is_some_and(|t| t.text() == "(")
-                }
+                Arguments::Template => self.grouped_template_value(first, &value),
                 _ => false,
             };
             args.push(if preserve_group {

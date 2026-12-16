@@ -5,6 +5,20 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'WITH (f(m)=m{job="api"}, g(x)=f(x @ 123 offset 1m)) g(up)',
+    'WITH (f(m)=m{job="api"}, g(x)=f(x offset 1m)) g(up)',
+    'with (f(a, b) = m{a, b}) f({a="x", b="y"}, {c="d"})',
+    'with (xx={a="x"}, f(a, b) = m{a, b}) f({xx, b="y"}, {c="d"})',
+    'with (f(m, x)=m{x}[5m] offset 10m) f(foo, {})',
+    'with (f(m, x)=m{x, bar="baz"}[5m] offset 10m) f(foo, {})',
+    'WITH ( commonFilters = {job="foo", instance="bar"}, sumRate(m, cf) = sum(rate(m{cf})) by (job, instance), hitRate(hits, misses) = sumRate(hits, commonFilters) / (sumRate(hits, commonFilters) + sumRate(misses, commonFilters)) ) hitRate(cacheHits, cacheMisses)',
+    'WITH (pick(filters)=up{filters}) pick({job="api"})',
+    'WITH (pick(m,s)=m{s}, wrap(x,y)=pick(x,y)) wrap(up,{zone="eu"})',
+    'WITH (f(m,z)=m{z}) f(up, {})',
+    'WITH (f(x)=up{x},g(x)=f(x)) g({job="api"})',
+    'WITH (x={job="api"},f(x)=up{x}) f(x)',
+    'WITH (m=up, f(m,z)=m{z}) f(m,{job="api"})',
+    'WITH (f(m,z)=m{z},g(q)=f(q,{job="api"})) g(up offset 5m)',
     'WITH (f(m)=m{job="api"}) f(up)',
     'with (f(x)=x{foo="bar"} offset 5m) f(m offset 10m)',
     'with (f(x)=x{foo="bar"}[5m] offset 10m) f(m{x="y"})',
@@ -157,6 +171,21 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (f(m)=m{job="api"}, g(x)=f(x offset 1m)) g(up offset 5m)',
+    'WITH (f(m)=m{job="api"}, g(x)=f(x @ 123)) g(up offset 5m)',
+    'WITH (f(m)=m{job="api"}, g(x)=f(x offset 1m), h(y)=g(y)) h(up @ 100)',
+    'WITH (f(m)=m{job="api"}, g(x)=f(x) + f(x offset 1m)) g(up @ 100)',
+    'WITH (f(m)=m{job="api"}, g(x)=f(x offset 1m),h(y)=g(y offset 4m)) h(up)',
+    'WITH (f(x)=up{x},z=+({job="a"})) f(z)',
+    'WITH (pick(x)=up{x}) pick(up)',
+    'WITH (pick(x)=up{x}) pick(({x="y"}))',
+    'WITH (pick(x)=up{x}) pick({job="a" or job="b"})',
+    'WITH (pick(x)=up{x}) pick({a="b"}) + pick(abs(up))',
+    'WITH (f(m,z)=m{z}, g(m,z)=f(m,z)) g(up,down)',
+    'WITH (f(x)=up{x},g(x)=f((x))) g({job="api"})',
+    'WITH (f(x)=up{x},z={job="api"}) f((z))',
+    'WITH (f(x)=up{x},z=({job="api"})) f(z)',
+    'WITH (f(m,z)=m{z}) f(up, {job="db"} offset 3m)',
     'WITH (f(m)=m{job="api"}) f(up) + f(abs(up))',
     'WITH (f(m)=m{job="api"}) f((up))',
     'WITH (f(m)=m{job="api"}) f(+(up))',
@@ -215,7 +244,6 @@ UNSUPPORTED = [
     'WITH (m=up,a=m) a{job="api"}',
     'WITH (m=up[5m]) m{job="api"}',
     'WITH (f={job="api"},g=f) up{g}', 'WITH (f={__name__=~"u.*"}) up{f}',
-    'WITH (pick(filters)=up{filters}) pick({job="api"})',
     'WITH (f(x) = x) f(up) + f(2)', 'WITH (f(x) = x) up',
     'WITH () up',
     'WITH (x = up) {__name__="x"}', 'WITH (s = "api") {__name__=s}',
@@ -290,6 +318,7 @@ def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        ('WITH (pick(m, tags)=m{tags}) sum(pick(mc_temperature,{job="api"}))', [({}, 30)]),
         ('WITH (pick(m)=m{job="api"}) sum(pick(mc_temperature))', [({}, 30)]),
         ('WITH (m=mc_temperature{job="api"}) sum(m{instance="b"})', [({}, 20)]),
         ('WITH (m=mc_requests_total) sum(rate(m{status="500",job="api"}[5m]))', [({}, 2)]),

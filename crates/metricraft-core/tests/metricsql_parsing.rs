@@ -376,6 +376,86 @@ fn direct_subqueries_keep_modifier_named_rhs_unambiguous() {
 }
 
 #[test]
+fn replacement_character_is_data_but_cannot_be_a_vm_label_or_symbol() {
+    for source in [
+        r#"{"a温度�na&e"="a\"<<<<<<<\""}"#,
+        r#"WITH (s="a") up{"a�b"=s}"#,
+        r#"WITH (f("a�b")=up) f(up)"#,
+        r#"sum by ("a�b") (up)"#,
+        r#"up{"a�b"="x" or job="api"}"#,
+    ] {
+        assert!(Expr::parse(source, Mode::MetricsQl).is_err(), "{source}");
+    }
+    let value = parse(r#"up{job="a�b"}"#).build(Mode::MetricsQl).unwrap();
+    assert_eq!(parse(&value).build(Mode::MetricsQl).unwrap(), value);
+    let prom = r#"up{"a\ufffdb"="x"}"#;
+    let expr = Expr::parse(prom, Mode::PromQl).unwrap();
+    assert_eq!(expr.build(Mode::PromQl).unwrap(), prom);
+    // Existing builder output is independent of the VM input grammar.
+    assert_eq!(expr.build(Mode::MetricsQl).unwrap(), prom);
+    let metric = Expr::apply("metric", "\u{fffd}", "", &[]).unwrap();
+    let built = Expr::apply("=", "\u{fffd}", "\u{fffd}", &[metric]).unwrap();
+    assert!(built.build(Mode::MetricsQl).is_ok());
+}
+
+#[test]
+fn grouping_label_escape_budgets_are_dialect_specific() {
+    let prom = r#"sum by ("Ⅰ") (up)"#;
+    let vm = r#"sum by ("\u2160") (up)"#;
+    let mut options = ParseOptions::default();
+    options.build.limits.max_output_bytes = prom.len();
+    let expr = Expr::parse_with_options(prom, Mode::PromQl, options).unwrap();
+    assert_eq!(expr.build(Mode::PromQl).unwrap(), prom);
+    assert_eq!(expr.complexity().output_bytes, prom.len());
+    assert_eq!(expr.build(Mode::MetricsQl).unwrap(), vm);
+    // U+10940 is a letter in the pinned Unicode 17 tables. Older Rust
+    // versions still escape it in PromQL, making the VM spelling shorter.
+    let sidetic = Expr::parse("sum by (\"\u{10940}\") (up)", Mode::PromQl).unwrap();
+    let text = sidetic.build(Mode::MetricsQl).unwrap();
+    let mut exact = BuildOptions::default();
+    exact.limits.max_output_bytes = text.len();
+    assert_eq!(text, "sum by (\"\u{10940}\") (up)");
+    assert_eq!(
+        sidetic.build_with_options(Mode::MetricsQl, exact).unwrap(),
+        text
+    );
+    assert_eq!(
+        sidetic.complexity_for(Mode::MetricsQl).output_bytes,
+        text.len()
+    );
+    let shared = Expr::apply("+", "", "", &[expr.clone(), expr]).unwrap();
+    for mode in [Mode::PromQl, Mode::MetricsQl] {
+        let text = shared.build(mode).unwrap();
+        assert_eq!(shared.complexity_for(mode).output_bytes, text.len());
+        let mut budget = BuildOptions::default();
+        budget.limits.max_output_bytes = text.len() - 1;
+        assert!(shared.build_with_options(mode, budget).is_err());
+    }
+}
+
+#[test]
+fn decoded_names_have_stable_escapes_and_exact_output_sizes() {
+    for source in [
+        r#"WITH (a\x2db(m\ name)=m\ name) a\-b(up)"#,
+        r#"WITH (f\,x={job="api"}) up{f\,x}"#,
+        r#"WITH (标签={job="api"}) 温度{标签}"#,
+        r#"WITH (on=up) down + (on[5m:])"#,
+        "foo.bar",
+        r#"up{"caf\xe9"="x"}"#,
+        r#"WITH (sum(x)=x) \sum(up)"#,
+        r#"WITH (a\u200bb=up) a\u200bb"#,
+        r#"WITH (s="a",x\-y="b") "p"+(s+x\-y)"#,
+        r#"sum by(foo\-bar)(up)"#,
+    ] {
+        let expr = parse(source);
+        let text = expr.build(Mode::MetricsQl).unwrap();
+        assert_eq!(expr.complexity().output_bytes, text.len());
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+        assert!(Expr::parse(source, Mode::PromQl).is_err());
+    }
+}
+
+#[test]
 fn zero_argument_functions_keep_typed_bodies_and_accept_bare_references() {
     for query in [
         "WITH () up",
@@ -589,9 +669,7 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
         "1m",
         "1MiB",
         "0x1E+2",
-        "温度",
-        "foo.bar",
-        r#"up{"job\u0041"="x"}"#,
+        "WITH (f(\"a\u{f0000}\")=up) f(up)",
         "up[$__interval]",
         "up @ +1700000000 offset 1h",
         "up @ -1 offset 1h",

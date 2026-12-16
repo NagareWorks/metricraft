@@ -15,21 +15,35 @@ impl Parser<'_> {
         let extended = self.mode == Mode::PromQl
             && self.options.build.syntax_features & super::names::FEATURE != 0;
         let value = match &self.current().value {
+            Value::Escaped(value) => value.clone(),
+            Value::Word(value) if self.mode == Mode::MetricsQl => (*value).to_owned(),
             Value::Word(value) if super::names::valid(value, grouping && !extended, extended) => {
                 (*value).to_owned()
             }
-            Value::String(value) => {
-                if self.mode == Mode::MetricsQl {
-                    let raw = &self.source[self.current().start + 1..self.current().end - 1];
-                    if raw.contains('\\') || !super::names::valid(raw, true, false) {
-                        return Err(self.error(
-                            Error::Unsupported,
-                            "MetricsQL extended/escaped quoted identifiers are not implemented yet",
-                        ));
-                    }
+            Value::String(_) | Value::QuotedIdent(_) if self.mode == Mode::MetricsQl => {
+                // A quoted label uses unescapeIdent even for backticks.
+                let token = self.current();
+                let at = token.start + 1;
+                let end = token.end - 1;
+                let raw = &self.source[at..end];
+                // VM uses U+FFFD as the invalid-escape sentinel in names.
+                // Reject unrepresentable source labels before normalization.
+                // Matcher values follow the independent string grammar.
+                if raw.contains(char::REPLACEMENT_CHARACTER) {
+                    return Err(self.error(Error::Unsupported, "U+FFFD in a MetricsQL identifier"));
                 }
-                value.clone()
+                if raw.is_empty()
+                    || grouping
+                        && !raw.chars().next().is_some_and(|c| {
+                            matches!(c, ':' | '\\') || super::names::start(c, true)
+                        })
+                {
+                    return Err(self.error(Error::Syntax, "invalid quoted MetricsQL label"));
+                }
+                let (_, decoded) = super::names::vm_word(&self.source[..end], at, true, true)?;
+                decoded.unwrap_or_else(|| raw.to_owned())
             }
+            Value::String(value) => value.clone(),
             _ => return Err(self.error(Error::Syntax, "expected a label name")),
         };
         self.index += 1;
@@ -135,7 +149,10 @@ impl Parser<'_> {
         let mut has_name_filter = !metric.is_empty();
         loop {
             let at = self.current().start;
-            let quoted = matches!(self.current().value, Value::String(_));
+            let quoted = matches!(
+                self.current().value,
+                Value::String(_) | Value::QuotedIdent(_)
+            );
             let label = self.label(false)?;
             let standalone =
                 self.is(",") || self.is("}") || (self.mode == Mode::MetricsQl && self.is("or"));
@@ -215,6 +232,9 @@ impl Parser<'_> {
                     self.index += 1;
                     selector = self.literal_matcher(start, selector, &label, &op, &value)?;
                 } else {
+                    if let Value::QuotedIdent(error) = &self.current().value {
+                        return Err(*error.clone());
+                    }
                     return Err(self.error(Error::Syntax, "expected a quoted matcher value"));
                 }
             }
@@ -280,7 +300,8 @@ impl Parser<'_> {
             // token starts a call, selector or non-string operand.
             match self.tokens[self.index + 1].value {
                 Value::String(_) => {}
-                Value::Word(_) if !matches!(self.tokens[self.index + 2].text(), "(" | "{") => {}
+                Value::Word(_) | Value::Escaped(_)
+                    if !matches!(self.tokens[self.index + 2].text(), "(" | "{") => {}
                 _ => break,
             }
             self.index += 1;

@@ -39,6 +39,7 @@ pub struct BuildOptions {
 
 pub(super) enum Part<'a> {
     Text(&'a str),
+    Symbol(&'a str),
     StringGroup,
     Quoted(&'a str),
     Label(&'a str, bool),
@@ -72,16 +73,20 @@ fn labels<'a>(values: &'a [String], emit: &mut impl FnMut(Part<'a>)) {
     }
 }
 
-fn escape_label_prefix(s: &str) -> bool {
-    s.chars()
-        .next()
-        .is_some_and(|c| !c.is_alphabetic() && c != '_' && c != ':')
+fn escape_label_prefix(s: &str, mode: Mode) -> bool {
+    s.chars().next().is_some_and(|c| {
+        c != ':'
+            && match mode {
+                Mode::PromQl => c != '_' && !c.is_alphabetic(),
+                Mode::MetricsQl => !super::parser::names::start(c, true),
+            }
+    })
 }
 
-fn label_size(s: &str) -> usize {
+fn label_size(s: &str, mode: Mode) -> usize {
     if identifier(s, false) {
         s.len()
-    } else if escape_label_prefix(s) {
+    } else if escape_label_prefix(s, mode) {
         let first = s.chars().next().unwrap();
         quote_len(&s[first.len_utf8()..]) + if (first as u32) <= 0xffff { 6 } else { 10 }
     } else {
@@ -89,10 +94,10 @@ fn label_size(s: &str) -> usize {
     }
 }
 
-fn write_label(s: &str, out: &mut String) {
+fn write_label(s: &str, out: &mut String, mode: Mode) {
     if identifier(s, false) {
         out.push_str(s);
-    } else if escape_label_prefix(s) {
+    } else if escape_label_prefix(s, mode) {
         // Both parsers understand Unicode escapes. MetricsQL's quoted grouping
         // parser still requires the first encoded character to look like an ident.
         let first = s.chars().next().unwrap();
@@ -122,6 +127,51 @@ fn arguments<'a>(values: &'a [Expr], emit: &mut impl FnMut(Part<'a>)) {
 // operators or rollups so a following sibling cannot enter the binding scope.
 fn is_with(value: &Expr) -> bool {
     matches!(value.0.kind, Kind::Template(Template::With(..)))
+}
+
+// VM consumes a literal and following bare names as raw string fragments.
+// Cache the two exposed ends so joining a shared subtree takes constant
+// time. Only an escaped name in reach of a literal needs a new group.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct StringEdges {
+    names_only: bool,
+    leading_escape: bool,
+    trailing_literal: bool,
+    group_rhs: bool,
+}
+
+impl StringEdges {
+    fn of(expr: &Expr) -> Self {
+        match &expr.0.kind {
+            Kind::String(_) => Self {
+                trailing_literal: true,
+                ..Self::default()
+            },
+            Kind::Binary(b) => b.strings,
+            Kind::Template(Template::Reference(name, _, kind)) if !kind.is_call() => {
+                let bare = super::parser::names::valid(name, true, true);
+                Self {
+                    names_only: bare,
+                    leading_escape: !bare,
+                    ..Self::default()
+                }
+            }
+            _ => Self::default(),
+        }
+    }
+
+    pub(super) fn join(lhs: &Expr, rhs: &Expr) -> Self {
+        let left = Self::of(lhs);
+        let right = Self::of(rhs);
+        let group_rhs = left.trailing_literal && right.leading_escape;
+        Self {
+            names_only: left.names_only && right.names_only,
+            leading_escape: left.leading_escape || left.names_only && right.leading_escape,
+            trailing_literal: !group_rhs
+                && (right.trailing_literal || right.names_only && left.trailing_literal),
+            group_rhs,
+        }
+    }
 }
 
 enum Position {
@@ -272,7 +322,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
                 emit(Text(" + "));
                 operand(
                     &binary.rhs,
-                    is_with(&binary.rhs),
+                    binary.strings.group_rhs || is_with(&binary.rhs),
                     Position::Right,
                     &mut emit,
                 );
@@ -413,6 +463,27 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
     }
 }
 
+// Names enter the AST decoded. Encode every punctuation character that
+// could split a binding or change the structure of a reference.
+fn symbol(name: &str, out: &mut impl Write) -> fmt::Result {
+    for (i, c) in name.chars().enumerate() {
+        let bare = if i == 0 {
+            super::parser::names::start(c, true)
+        } else {
+            super::parser::names::continuation(c, true)
+        };
+        if !super::parser::names::printable(c) {
+            write!(out, "\\u{:04x}", c as u32)?;
+            continue;
+        }
+        if c != ':' && !bare {
+            out.write_char('\\')?;
+        }
+        out.write_char(c)?;
+    }
+    Ok(())
+}
+
 struct Count(usize);
 impl Write for Count {
     fn write_str(&mut self, s: &str) -> fmt::Result {
@@ -421,12 +492,16 @@ impl Write for Count {
     }
 }
 
-pub(super) fn complexity(kind: &Kind) -> Complexity {
+pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
+    // The toolchain and pinned Unicode tables can disagree in either
+    // direction. Count both renderings in the same pass over immediate children.
+    let mut vm_output_bytes = 0usize;
     let mut cost = Complexity {
         output_bytes: 0,
         expanded_nodes: 1,
     };
     parts(kind, Mode::MetricsQl, |part| {
+        let mut vm_bytes = None;
         let (bytes, nodes) = match part {
             Part::Bindings(..)
             | Part::Parameters(..)
@@ -444,22 +519,36 @@ pub(super) fn complexity(kind: &Kind) -> Complexity {
                 } else {
                     quote_len(label)
                 };
-                let bytes = label_bytes
-                    .saturating_add(op.len())
-                    .saturating_add(value.0.complexity.output_bytes);
-                (
-                    bytes
+                let size = |value_bytes| {
+                    label_bytes
+                        .saturating_add(op.len())
+                        .saturating_add(value_bytes)
                         .saturating_mul(*count)
-                        .saturating_add(count.saturating_sub(empty)),
+                        .saturating_add(count.saturating_sub(empty))
+                };
+                vm_bytes = Some(size(value.0.vm_output_bytes));
+                (
+                    size(value.0.complexity.output_bytes),
                     value.0.complexity.expanded_nodes.saturating_mul(*count),
                 )
             }
             Part::SelectorFilter(_) => unreachable!(),
+            Part::Symbol(s) => {
+                let mut count = Count(0);
+                symbol(s, &mut count).unwrap();
+                (count.0, 0)
+            }
             Part::Text(s) => (s.len(), 0),
             Part::StringGroup => (1, 0),
             Part::Quoted(s) => (quote_len(s), 0),
             Part::Label(s, true) => (quote_len(s), 0),
-            Part::Label(s, false) => (label_size(s), 0),
+            Part::Label(s, false) => {
+                let base = label_size(s, Mode::PromQl);
+                if !s.is_ascii() {
+                    vm_bytes = Some(label_size(s, Mode::MetricsQl));
+                }
+                (base, 0)
+            }
             Part::Number(n) => {
                 let mut count = Count(0);
                 write!(count, "{n}").unwrap();
@@ -468,19 +557,25 @@ pub(super) fn complexity(kind: &Kind) -> Complexity {
             Part::Child(child)
             | Part::InfoSelector(child)
             | Part::DurationChild(child)
-            | Part::SelectorValue(child) => (
-                child.0.complexity.output_bytes,
-                child.0.complexity.expanded_nodes,
-            ),
+            | Part::SelectorValue(child) => {
+                vm_bytes = Some(child.0.vm_output_bytes);
+                (
+                    child.0.complexity.output_bytes,
+                    child.0.complexity.expanded_nodes,
+                )
+            }
             Part::SelectorInside(expr) => match &expr.0.kind {
                 Kind::Selector(s) => (
                     s.body_bytes(),
                     s.matchers.as_ref().map_or(0, |m| m.count).saturating_add(1),
                 ),
-                _ => (
-                    expr.0.complexity.output_bytes.saturating_sub(2),
-                    expr.0.complexity.expanded_nodes,
-                ),
+                _ => {
+                    vm_bytes = Some(expr.0.vm_output_bytes.saturating_sub(2));
+                    (
+                        expr.0.complexity.output_bytes.saturating_sub(2),
+                        expr.0.complexity.expanded_nodes,
+                    )
+                }
             },
             Part::SelectorBody(selector) => (
                 selector.body_bytes(),
@@ -499,10 +594,11 @@ pub(super) fn complexity(kind: &Kind) -> Complexity {
                 unreachable!("filter frames are emitted only by the renderer")
             }
         };
+        vm_output_bytes = vm_output_bytes.saturating_add(vm_bytes.unwrap_or(bytes));
         cost.output_bytes = cost.output_bytes.saturating_add(bytes);
         cost.expanded_nodes = cost.expanded_nodes.saturating_add(nodes);
     });
-    cost
+    (cost, vm_output_bytes)
 }
 
 pub(super) fn build(root: &Expr, mode: Mode, options: BuildOptions) -> Result<String> {
@@ -516,7 +612,7 @@ pub(super) fn build_observed(
     mut observe: impl FnMut(&Expr, usize) -> Result<()>,
 ) -> Result<String> {
     let limits = options.limits;
-    let cost = root.complexity();
+    let cost = root.complexity_for(mode);
     if cost.output_bytes > limits.max_output_bytes {
         return Err(format!(
             "query output exceeds max_output_bytes ({})",
@@ -585,6 +681,7 @@ pub(super) fn build_observed(
             Part::EndScope => {
                 scopes.pop();
             }
+            Part::Symbol(s) => symbol(s, &mut out).unwrap(),
             Part::Text(s) => out.push_str(s),
             Part::StringGroup => {
                 if !scopes.is_empty() {
@@ -604,10 +701,16 @@ pub(super) fn build_observed(
                             .into(),
                     );
                 }
+                if mode == Mode::MetricsQl
+                    && escape_label_prefix(s, mode)
+                    && s.chars().next().is_some_and(|c| c as u32 > 0xffff)
+                {
+                    return Err("MetricsQL cannot decode eight-digit grouping label escapes".into());
+                }
                 if quoted {
                     quote(s, &mut out);
                 } else {
-                    write_label(s, &mut out);
+                    write_label(s, &mut out, mode);
                 }
             }
             Part::Number(n) => write!(out, "{n}").unwrap(),

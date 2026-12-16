@@ -162,13 +162,14 @@ impl<'a> TypeChecks<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ReferenceKind {
     Value,
+    ParsedValue,
     Call,
     InferredCall,
 }
 
 impl ReferenceKind {
     pub(super) fn is_call(self) -> bool {
-        self != Self::Value
+        matches!(self, Self::Call | Self::InferredCall)
     }
 
     pub(super) fn reference(self, name: &str, args: Vec<Expr>, ty: Type) -> Expr {
@@ -265,7 +266,13 @@ impl<'a> TypeChecks<'a> {
 // read back as references. In particular, Inf and NaN lex as numbers.
 pub(super) fn parsed_symbol(name: &str) -> bool {
     let keyword = name.to_ascii_lowercase();
-    symbol(&keyword) && !matches!(keyword.as_str(), "inf" | "nan")
+    !name.is_empty()
+        && !name.chars().any(|c| {
+            c.is_control()
+                || c == char::REPLACEMENT_CHARACTER
+                || (c as u32 > 0xffff && !super::parser::names::printable(c))
+        })
+        && !matches!(keyword.as_str(), "inf" | "nan" | "with")
 }
 
 pub(super) fn symbol(name: &str) -> bool {
@@ -311,7 +318,16 @@ impl Template {
         use Part::*;
         match self {
             Self::Reference(name, args, kind) => {
-                emit(Text(name));
+                // An escaped aggregate name was parsed as a template call.
+                // Preserve that distinction from a native aggregation.
+                if *kind == ReferenceKind::InferredCall
+                    && super::aggregation::NAMES
+                        .iter()
+                        .any(|a| a.eq_ignore_ascii_case(name))
+                {
+                    emit(Text("\\"));
+                }
+                emit(Symbol(name));
                 if kind.is_call() {
                     emit(Text("("));
                     for (i, arg) in args.iter().enumerate() {
@@ -330,7 +346,7 @@ impl Template {
                     if i > 0 {
                         emit(Text(", "));
                     }
-                    emit(Text(name));
+                    emit(Symbol(name));
                     emit(Bindings(&bindings[..i]));
                     if let Kind::Template(Self::Definition(params, definition)) = &value.0.kind {
                         emit(Text("("));
@@ -338,7 +354,7 @@ impl Template {
                             if j > 0 {
                                 emit(Text(", "));
                             }
-                            emit(Text(param));
+                            emit(Symbol(param));
                         }
                         emit(Text(") = "));
                         emit(Parameters(params, value));

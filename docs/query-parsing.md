@@ -450,7 +450,16 @@ assert 'prefix p + "."' in edited.build()
 
 ### Supported MetricsQL syntax
 
-The parser accepts ASCII metric/label names, selectors, ordinary strings,
+Metric and label names can contain Unicode letters and dots after the first
+character. To use punctuation in a WITH name, escape it with a backslash.
+For example, `WITH (cache\-hits=up) cache\-hits` has one binding. Names are
+compared after decoding, so `m\x2dname` and `m\-name` refer to the same binding.
+Use a Python raw string to preserve the backslashes. Control characters,
+isolated surrogates and U+FFFD are rejected in escaped names. U+FFFD is
+also rejected when parsing quoted labels but remains valid in string values. Grouping
+labels that require an eight-digit Unicode escape are unsupported in MetricsQL.
+
+The parser accepts selectors, ordinary strings,
 decimal/octal scalars, supported function calls (including implicit rollup windows
 and trailing commas), single-input aggregations, vector matching, and binary
 operators including `default`, `if` and `ifnot`. Literal ranges/subqueries accept
@@ -469,7 +478,7 @@ independently calculated values. These checks are separate from unit tests.
 
 Follow-up slices will add polymorphic templates, tuples/multi-input aggregations,
 computed timestamps, `keep_metric_names`, aggregation limits,
-fill modifiers, extended/escaped identifiers, non-decimal integer
+fill modifiers, non-decimal integer
 prefixes, scalar duration/size suffixes, placeholders and signed compound
 durations. Recognized deferred constructs raise `Unsupported`; other shapes can
 fail syntax or existing AST validation. In particular, zero windows/steps,

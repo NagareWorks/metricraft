@@ -213,10 +213,15 @@ pub(super) fn metric_source(mut expr: &Expr) -> &Expr {
 // its target when rendering so a moved use resolves in its new scope.
 fn selector_reference(reference: &Expr) -> Option<&str> {
     use super::templates::{ReferenceKind, Template};
-    let Kind::Template(Template::Reference(name, _, ReferenceKind::Value)) = &reference.0.kind
-    else {
+    let Kind::Template(Template::Reference(name, _, kind)) = &reference.0.kind else {
         return None;
     };
+    // Only parsed values can use contextual keywords as metric names.
+    if kind.is_call()
+        || (*kind == ReferenceKind::Value && !super::templates::symbol(&name.to_ascii_lowercase()))
+    {
+        return None;
+    }
     matches!(reference.0.ty, Type::Instant | Type::Range).then_some(name)
 }
 

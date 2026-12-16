@@ -32,7 +32,7 @@ impl<'a> Parser<'a> {
     pub(super) fn vm_function(&mut self) -> Result<Binding<'a>> {
         let mut params = Vec::new();
         while !self.eat(")") {
-            let name = self.vm_symbol()?;
+            let name = self.vm_symbol(true)?;
             self.charge(params.len().saturating_mul(name.len() + 1))?;
             if params.contains(&name) {
                 return Err(self.error(Error::Validation, "duplicate WITH parameter"));
@@ -156,7 +156,7 @@ impl<'a> Parser<'a> {
         let start = self.current().start;
         self.charge(args.len() + 1)?;
         for (&param, arg) in function.params.iter().zip(args) {
-            let reference = self.apply(start, "reference", param, arg.value_type(), &[])?;
+            let reference = self.vm_value(start, param, arg)?;
             self.bindings.push((param, Binding::Parameter(reference)));
         }
         let body = self.expression(-1, depth + 1)?;

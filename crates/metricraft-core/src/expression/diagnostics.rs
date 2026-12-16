@@ -408,7 +408,7 @@ pub(super) fn positions(
                 spans,
                 "{{\"kind\":\"{}\",\"offset_bytes\":{offset},\"length_bytes\":{}}}",
                 name(&expr.0.kind),
-                expr.complexity().output_bytes
+                expr.complexity_for(mode).output_bytes
             )
         };
         serialize(&mut spans).map_err(|_| "diagnostics exceed max_output_bytes".into())

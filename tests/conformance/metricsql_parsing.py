@@ -5,6 +5,25 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'WITH (f(s)=up{job=~s+"x"}) f("a")',
+    'WITH (t=")", f(s)=up{job=~s+t}) f("(api")',
+    'WITH (f(s)=WITH(t=s) up{job=~t}) f("api")',
+    'WITH (f(s)=WITH(t=s,u=t) up{job=~u}) f("api")',
+    'WITH (f(s)=up{job=~s}) f("a.*")',
+    'WITH (f(s) = up{job=~s}) f("a.*")',
+    'WITH (f(s)=up{job=~"["+s+"]"}) f("ab")',
+    'WITH (f(s)=up{job!~s}) f("a")+f("b")',
+    'WITH (f(s,t)=up{job=~s+t}) f("[","a]")',
+    'WITH (f(s)=up{job=~s},g(y)=f(y)) g("api")',
+    'WITH (a="api",f(s)=up{job=~s},g(y)=f(y)) g(a)',
+    'WITH (f(s)=up{job=~s+"foo"},g(y)=f(y)+f("b")) g("api")',
+    'WITH (f(s)=up{job=~s},g(y)=f(y),h(z)=g(z)) h("api")',
+    'WITH (prefix="^",f(s)=up{job=~prefix+s+"$"}) f("api")',
+    'WITH (f(s)=up{job=~s}) f("a"+"x")',
+    'WITH (f(s)=up{job=~s},g(a)=f("p"+a)) g("api")',
+    'WITH (f(s)=up{job=~s}) f("")',
+    'WITH (f(s)=WITH(g(t)=up{job=~s+t}) g("a]")) f("[")',
+    'WITH (f(s)=up{job=~s},g(y)=f(y)+f(y)) g("api")',
     'WITH (s="x",t=s) up{job!~"x"+t}',
     'WITH (s="api",t=s) up{job!~t}',
     'WITH (r="api.*",s=r,t=s) up{job=~t}',
@@ -572,6 +591,16 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (f(s)=up{job=~s}) f("[")',
+    'WITH (t=")", f(s)=up{job=~s+t}) f("api")',
+    'WITH (f(s)=WITH(t=s) up{job=~t}) f("[")',
+    'WITH (f(s)=up{job=~s}) f("a")+f("[")',
+    'WITH (f(s)=up{job!~s},g(y)=f(y)) g("[")',
+    'WITH (f(s,t)=up{job=~s+t}) f("[","a")',
+    'WITH (a="[",f(s)=up{job=~s},g(y)=f(y)) g(a)',
+    'WITH (f(s)=up{job=~s},g(y)=f(y),h(z)=g(z)) h("[")',
+    'WITH (f(s)=WITH(g(t)=up{job=~s+t}) g("a")) f("[")',
+    'WITH (f(s)=up{job=~s},g(y)=f(y)+f(y)) g("[")',
     'WITH (s="[",t=s) up{job=~t}',
     'WITH (s="[",t=s) up{job=~t+"xy"}',
     'WITH(r="a",s="[",t=s) WITH(s="x") up{job=~t}',
@@ -823,8 +852,6 @@ UNSUPPORTED = [
     'WITH (m={}) m{job="api"}',
     'WITH (f={__name__=~"u.*"}) up{f}',
     'WITH (s = "api") {__name__=s}',
-    'WITH (f(s)=up{job=~s+"x"}) f("a")',
-    'WITH (f(s)=up{job=~s}) f("a.*")',
     'WITH (start = 123) up @ START()', 'WITH (END = 123) up @ END()',
     'a + fill_left(0) fill_right(-1) b',
     'up{__name__="u"+"p"}', 'abs(up) keep_metric_names',
@@ -904,6 +931,7 @@ def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        ('WITH (f(r)=mc_temperature{job=~r}) sum(f("api"))', [({}, 30)]),
         ('WITH (base=mc_temperature, m=base, f={job="api"}, g=f) sum(m{g})', [({}, 30)]),
         ('WITH (m=mc_temperature) sum({__name__="m",job="worker"})', [({}, 10)]),
         ('WITH (s()={job="api"}) sum(mc_temperature{s})', [({}, 30)]),

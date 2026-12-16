@@ -1,6 +1,7 @@
 //! Revalidate parsed matcher values on edits, including moves between scopes.
 use super::{Expr, Kind, Result, Scope, Template, TypeChecks};
 use crate::expression::{parser::regex, syntax};
+pub(super) mod patterns;
 
 // The same parameter may be used as both a metric and a filter set.
 // Forward these constraints to the caller without expanding any body.
@@ -198,11 +199,11 @@ impl<'a> TypeChecks<'a> {
         scopes: &[Scope<'a>],
         value: &'a Expr,
         is_regex: bool,
-        remaining: &mut usize,
+        budget: &mut regex::Budget,
     ) -> Result<()> {
         // Resolve only regex fragments. Equality needs no expanded string.
         let concatenated = matches!(value.0.kind, Kind::Binary(_));
-        let mut pattern = String::new();
+        let mut pieces = Vec::new();
         let mut pending = Vec::new();
         let mut term = value;
         loop {
@@ -225,21 +226,20 @@ impl<'a> TypeChecks<'a> {
                 _ => return Err("matcher value requires string literals or WITH references".into()),
             }
             if is_regex {
-                let piece = literal(scopes, term)?;
-                if !concatenated {
+                let piece = patterns::piece(scopes, term)?;
+                if let (false, patterns::Piece::Text(piece)) = (concatenated, piece) {
                     if self.checked_patterns.insert(piece) {
-                        validate(piece)?;
+                        budget.validate(piece)?;
                     }
                     return Ok(());
                 }
-                regex::append(&mut pattern, piece, remaining)
-                    .map_err(|(_, message)| message.to_owned())?;
+                pieces.push(piece);
             }
             let Some(next) = pending.pop() else { break };
             term = next;
         }
         if is_regex {
-            validate(&pattern)?;
+            self.patterns.check(scopes, pieces, budget, false)?;
         }
         Ok(())
     }
@@ -343,17 +343,4 @@ fn lookup_binding<'a>(
         }
     }
     None
-}
-
-fn literal<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Result<&'a str> {
-    if let Some(Target::Value(expr)) = binding(scopes, value) {
-        if let Kind::String(pattern) = &expr.0.kind {
-            return Ok(pattern);
-        }
-    }
-    Err("regex matcher requires a literal WITH binding".into())
-}
-
-fn validate(pattern: &str) -> Result<()> {
-    regex::validate(pattern).map_err(|(_, message)| message.to_owned())
 }

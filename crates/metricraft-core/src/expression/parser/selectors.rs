@@ -353,7 +353,7 @@ impl Parser<'_> {
     pub(super) fn vm_string_expression(&mut self, regex: bool) -> Result<Expr> {
         let at = self.current().start;
         let mut pattern = regex.then(String::new);
-        let mut value = self.matcher_term(pattern.as_mut())?;
+        let mut value = self.matcher_term(&mut pattern)?;
         while self.is("+") {
             // VM's parseStringExpr leaves unary + for the RHS if the next
             // token starts a call, selector or non-string operand.
@@ -364,7 +364,7 @@ impl Parser<'_> {
                 _ => break,
             }
             self.index += 1;
-            let rhs = self.matcher_term(pattern.as_mut())?;
+            let rhs = self.matcher_term(&mut pattern)?;
             value = self.apply(at, "+", "", "", &[value, rhs])?;
         }
         if let Some(pattern) = pattern {
@@ -376,7 +376,7 @@ impl Parser<'_> {
         Ok(value)
     }
 
-    fn matcher_term(&mut self, pattern: Option<&mut String>) -> Result<Expr> {
+    fn matcher_term(&mut self, pattern: &mut Option<String>) -> Result<Expr> {
         if let Value::String(value) = &self.current().value {
             let start = self.current().start;
             let value = value.clone();
@@ -388,35 +388,37 @@ impl Parser<'_> {
             self.index += 1;
             return self.apply(start, "string", &value, "", &[]);
         }
-        self.matcher_reference(pattern.is_some(), pattern)
+        self.matcher_reference(pattern.is_some(), Some(pattern))
     }
 
     // A literal can be forwarded through earlier declarations. Walk each
     // lexical prefix once so shadowing at the use site cannot retarget it.
-    fn vm_pattern_source(&mut self, mut slot: usize) -> Result<Option<Expr>> {
+    fn vm_pattern_source(&mut self, mut slot: usize) -> Result<usize> {
         use super::super::templates::{ReferenceKind, Template};
-        loop {
-            let Binding::Value { value, .. } = &self.bindings[slot].1 else {
-                return Ok(None);
-            };
+        while let Binding::Value { value, .. } = &self.bindings[slot].1 {
             let Kind::Template(Template::Reference(name, args, kind)) = &value.0.kind else {
-                return Ok(Some(value.clone()));
+                break;
             };
             if !args.is_empty() || *kind == ReferenceKind::DeferredCall {
-                return Ok(None);
+                break;
             }
             let Some(earlier) = self.bindings[..slot]
                 .iter()
                 .rposition(|(key, _)| *key == name)
             else {
-                return Ok(None);
+                break;
             };
             self.charge((slot - earlier).saturating_mul(name.len() + 1))?;
             slot = earlier;
         }
+        Ok(slot)
     }
 
-    fn matcher_reference(&mut self, regex: bool, pattern: Option<&mut String>) -> Result<Expr> {
+    fn matcher_reference(
+        &mut self,
+        regex: bool,
+        pattern: Option<&mut Option<String>>,
+    ) -> Result<Expr> {
         let Value::Word(name) = self.tokens[self.index].value else {
             return Err(self.error(Error::Syntax, "expected a quoted string or WITH name"));
         };
@@ -436,7 +438,21 @@ impl Parser<'_> {
             ));
         }
         if regex {
-            let binding = self.vm_pattern_source(slot)?;
+            let target = self.vm_pattern_source(slot)?;
+            if matches!(self.bindings[target].1, Binding::Parameter(_)) {
+                // Validate the complete regex at each call. A partial pattern
+                // need not parse without the parameter's text.
+                if let Some(pattern) = pattern {
+                    *pattern = None;
+                }
+                self.matcher_references += 1;
+                self.index += 1;
+                return Ok(reference);
+            }
+            let binding = match &self.bindings[target].1 {
+                Binding::Value { value, .. } => Some(value.clone()),
+                _ => None,
+            };
             let Some(Kind::String(piece)) = binding.as_ref().map(|expr| &expr.0.kind) else {
                 return Err(self.error(
                     Error::Unsupported,
@@ -444,7 +460,7 @@ impl Parser<'_> {
                 ));
             };
             self.charge(piece.len().saturating_mul(32))?;
-            match pattern {
+            match pattern.and_then(Option::as_mut) {
                 Some(buffer) => super::regex::append(buffer, piece, &mut self.pattern_bytes),
                 None => super::regex::validate(piece),
             }

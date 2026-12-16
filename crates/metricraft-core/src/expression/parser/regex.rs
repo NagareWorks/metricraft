@@ -252,3 +252,45 @@ fn class(item: &ast::ClassSetItem) -> Result {
     }
     Ok(())
 }
+
+// Deferred substitutions run in the final validation pass. A parsed query
+// spends its remaining parser work here. Edited graphs only have build limits.
+pub(in crate::expression) struct Budget {
+    bytes: usize,
+    work: usize,
+    pub(in crate::expression) kind: ParseErrorKind,
+}
+
+impl Budget {
+    pub(in crate::expression) fn new(bytes: usize, work: usize) -> Self {
+        Self {
+            bytes,
+            work,
+            kind: Validation,
+        }
+    }
+
+    pub(in crate::expression) fn charge(
+        &mut self,
+        bytes: usize,
+        work: usize,
+        message: &str,
+    ) -> super::super::Result<()> {
+        self.bytes = self.bytes.checked_sub(bytes).ok_or_else(|| {
+            self.kind = ParseErrorKind::Limit;
+            message.to_owned()
+        })?;
+        self.work = self.work.checked_sub(work).ok_or_else(|| {
+            self.kind = ParseErrorKind::Limit;
+            "parse work limit exceeded".to_owned()
+        })?;
+        Ok(())
+    }
+
+    pub(in crate::expression) fn validate(&mut self, pattern: &str) -> super::super::Result<()> {
+        validate(pattern).map_err(|(kind, message)| {
+            self.kind = kind;
+            message.to_owned()
+        })
+    }
+}

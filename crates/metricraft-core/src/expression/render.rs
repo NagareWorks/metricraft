@@ -687,7 +687,18 @@ pub(super) fn build_observed(
     root: &Expr,
     mode: Mode,
     options: BuildOptions,
+    observe: impl FnMut(&Expr, usize) -> Result<()>,
+) -> Result<String> {
+    let mut budget = super::parser::regex::Budget::new(options.limits.max_output_bytes, usize::MAX);
+    emit(root, mode, options, observe, &mut budget)
+}
+
+pub(super) fn emit(
+    root: &Expr,
+    mode: Mode,
+    options: BuildOptions,
     mut observe: impl FnMut(&Expr, usize) -> Result<()>,
+    budget: &mut super::parser::regex::Budget,
 ) -> Result<String> {
     let limits = options.limits;
     let cost = checked_complexity(root, mode, limits)?;
@@ -697,7 +708,6 @@ pub(super) fn build_observed(
     let mut pending = vec![Part::Child(root)];
     let mut scopes = Vec::new();
     let mut checks = TypeChecks::default();
-    let mut pattern_bytes = limits.max_output_bytes;
     let mut selector_filters = Vec::new();
     let mut capture = super::syntax::FilterCapture::default();
     while let Some(part) = pending.pop() {
@@ -708,12 +718,7 @@ pub(super) fn build_observed(
                         checks.metric_name(&scopes, value)?;
                     }
                     if *origin == super::syntax::MatcherMode::Bound {
-                        checks.matcher_value(
-                            &scopes,
-                            value,
-                            matches!(*op, "=~" | "!~"),
-                            &mut pattern_bytes,
-                        )?;
+                        checks.matcher_value(&scopes, value, matches!(*op, "=~" | "!~"), budget)?;
                     }
                 }
                 if let super::Extra::FilterRef(_, reference, _) = filter {
@@ -928,10 +933,12 @@ pub(super) fn build_observed(
                     }
                     Kind::Binary(binary) => {
                         if let Some(prefix) = binary.prefix_expr() {
-                            checks.matcher_value(&scopes, prefix, false, &mut pattern_bytes)?;
+                            checks.matcher_value(&scopes, prefix, false, budget)?;
                         }
                     }
-                    Kind::Template(template) => template.check(expr.0.ty, &scopes, &mut checks)?,
+                    Kind::Template(template) => {
+                        template.check(expr.0.ty, &scopes, &mut checks, budget)?
+                    }
                     Kind::Call(name, _) | Kind::Aggregate(name, ..) => {
                         checks.check_capture(&scopes, name, true)?
                     }

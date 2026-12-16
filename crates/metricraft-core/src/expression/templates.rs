@@ -6,13 +6,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod matchers;
+mod numeric;
 
 /// Builder templates leave types open. Parsed templates keep the signature
-/// inferred at the first call, including after a body or call-site edit.
+/// of each observed call. Only the first signature types the shared body.
 #[derive(Debug)]
 pub(super) struct Signature {
     names: Vec<String>,
     types: Option<Vec<Type>>,
+    variants: Option<Box<numeric::Calls>>,
 }
 
 impl Signature {
@@ -20,10 +22,11 @@ impl Signature {
         Self {
             names: params.iter().map(|name| (*name).to_owned()).collect(),
             types: Some(types),
+            variants: None,
         }
     }
 
-    pub(super) fn accepts(&self, args: &[Expr]) -> bool {
+    pub(super) fn primary(&self, args: &[Expr]) -> bool {
         self.names.len() == args.len()
             && self
                 .types
@@ -435,17 +438,25 @@ impl Template {
                                 bindings.iter().rev().find(|(key, _)| key == name)
                             {
                                 if let Kind::Template(Self::Definition(p, _)) = &value.0.kind {
+                                    let expected = if p.primary(args) {
+                                        Some(value.0.ty)
+                                    } else {
+                                        p.variant_result(args)
+                                    };
                                     if !called && (p.types.is_none() || !p.names.is_empty())
-                                        || !p.accepts(args)
+                                        || expected.is_none()
                                         || *kind == ReferenceKind::InferredCall && p.types.is_none()
-                                        || p.types.is_some() && ty != value.0.ty
+                                        || p.types.is_some() && expected != Some(ty)
                                     {
                                         return Err(format!(
                                             "invalid template call {name:?}: signature mismatch"
                                         ));
                                     }
                                     checks.check_arguments(scopes, value, args)?;
-                                    if p.types.is_none() && !args.is_empty() {
+                                    if p.types.is_some() {
+                                        return checks.validate();
+                                    }
+                                    if !args.is_empty() {
                                         checks.dynamic_call = Some(name);
                                     }
                                 } else if called {
@@ -530,6 +541,7 @@ pub(super) fn apply(op: &str, name: &str, kind: &str, args: &[Expr]) -> Result<E
             let signature = Signature {
                 names: params,
                 types: None,
+                variants: None,
             };
             Ok(Arc::new(signature).define(body.clone()))
         }

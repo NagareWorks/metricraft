@@ -24,7 +24,7 @@ pub enum Mode {
     PromQl,
     MetricsQl,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Type {
     Scalar,
     String,

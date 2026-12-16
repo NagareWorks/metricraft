@@ -108,6 +108,12 @@ impl Expr {
             result = self.clone();
         } else {
             for (parent, index) in parents.into_iter().rev() {
+                if let Kind::Template(Template::Definition(signature, _)) = &parent.0.kind {
+                    // Reject oversized bodies using cached costs before
+                    // inspecting dependencies, even for edits deep inside one.
+                    super::render::checked_complexity(&result, mode, options.limits)?;
+                    signature.check_edit(&result)?;
+                }
                 result = parent.rebuild_child(index, result)?;
             }
         }

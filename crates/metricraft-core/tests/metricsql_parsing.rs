@@ -27,6 +27,39 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn limit_ends_before_adjacent_word_operators() {
+    for suffix in [
+        "or down",
+        "AND down",
+        "unless down",
+        "atan2 down",
+        "offset 1m",
+    ] {
+        let tight = format!("sum(up) limit 3{suffix}");
+        let spaced = format!("sum(up) limit 3 {suffix}");
+        assert_eq!(
+            parse(&tight).build(Mode::MetricsQl).unwrap(),
+            parse(&spaced).build(Mode::MetricsQl).unwrap()
+        );
+        assert!(Expr::parse(&tight, Mode::PromQl).is_err());
+    }
+}
+
+#[test]
+fn aggregate_limits_retain_integer_precision_and_output_budgets() {
+    let text = "sum by (job) (up) limit 9223372036854775807";
+    let query = parse(text);
+    assert_eq!(query.node_kind(), "aggregate_limit");
+    assert_eq!(query.complexity().output_bytes, text.len());
+    assert_eq!(query.build(Mode::MetricsQl).unwrap(), text);
+    let mut options = BuildOptions::default();
+    options.limits.max_output_bytes = text.len() - 1;
+    assert!(query.build_with_options(Mode::MetricsQl, options).is_err());
+    assert!(Expr::parse("sum(up) limit 2", Mode::PromQl).is_err());
+    assert!(query.build(Mode::PromQl).is_err());
+}
+
+#[test]
 fn common_vm_queries_roundtrip_without_a_second_ast() {
     for source in [
         "rate(up)",

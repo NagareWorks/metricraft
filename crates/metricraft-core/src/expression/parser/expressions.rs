@@ -235,12 +235,27 @@ impl Parser<'_> {
                     if grouping.is_some() && after.is_some() {
                         return Err(self.error(Error::Syntax, "duplicate aggregation grouping"));
                     }
-                    return if let Some((op, mut args)) = grouping.or(after) {
+                    let expr = if let Some((op, mut args)) = grouping.or(after) {
                         args.insert(0, expr);
-                        self.apply(start, &op, "", "", &args)
+                        self.apply(start, &op, "", "", &args)?
                     } else {
-                        Ok(expr)
+                        expr
                     };
+                    if self.mode != Mode::MetricsQl || !self.eat("limit") {
+                        return Ok(expr);
+                    }
+                    // VM uses strconv.Atoi on one decimal token, including
+                    // leading zeroes. Never round a limit through f64.
+                    let token = self.current();
+                    let limit = token.text().parse::<i64>().map_err(|_| {
+                        self.error(Error::Syntax, "expected a decimal integer after limit")
+                    })?;
+                    let end = token.end;
+                    self.charge(token.text().len() + 1)?;
+                    self.index += 1;
+                    let limited = syntax::aggregate_limit(&expr, limit)
+                        .map_err(|message| self.error(Error::Validation, message))?;
+                    return self.checked_expr(start, end, limited);
                 }
                 if self.mode == Mode::MetricsQl
                     && aggregate

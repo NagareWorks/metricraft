@@ -124,7 +124,7 @@ impl Expr {
                 if let Some(labels) = grouping {
                     let mut args = vec![expr];
                     for label in labels {
-                        args.push(Self::apply("string", label, "", &[])?);
+                        args.push(label.expr()?);
                     }
                     expr = Self::apply(if *without { "without" } else { "by" }, "", "", &args)?;
                 }
@@ -144,7 +144,7 @@ impl Expr {
                     let mut args = vec![expr];
                     if !all {
                         for label in labels {
-                            args.push(Self::apply("string", label, "", &[])?);
+                            args.push(label.expr()?);
                         }
                     }
                     let op = if all {

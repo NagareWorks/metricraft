@@ -111,8 +111,14 @@ impl Parser<'_> {
             return self.selector(start, "");
         }
         if self.is("(") {
+            let template_group = self.template_group == Some(self.index);
             let value = if self.mode == Mode::MetricsQl {
-                let mut items = self.arguments(depth, Arguments::Ordinary)?;
+                let context = if template_group {
+                    Arguments::Template
+                } else {
+                    Arguments::Ordinary
+                };
+                let mut items = self.arguments(depth, context)?;
                 if items.len() != 1 {
                     let op = if !items.is_empty() && items.iter().all(|v| v.0.ty == Type::String) {
                         "tuple"
@@ -128,6 +134,23 @@ impl Parser<'_> {
                 self.expect(")")?;
                 inner
             };
+            // VM permits a single parenthesized name in a modifier but
+            // rejects nested groups and grouped items within a name list.
+            if template_group
+                && (self.is(")") || self.is(",") || self.is("["))
+                && (syntax::direct_target(&value)
+                    || matches!(
+                        value.0.kind,
+                        Kind::Tuple(_)
+                            | Kind::Parenthesized(_)
+                            | Kind::Range(..)
+                            | Kind::Subquery { .. }
+                            | Kind::Offset(..)
+                            | Kind::At(..)
+                    ))
+            {
+                return self.apply(start, "parenthesize", "", "", &[value]);
+            }
             // Track syntax without hiding literals from label validation.
             if self.mode == Mode::MetricsQl && value.0.ty == Type::String {
                 self.grouped_strings += 1;
@@ -299,6 +322,20 @@ impl Parser<'_> {
                 .is_some_and(|t| t.text() == "(")
     }
 
+    // Preserve a group only when it occupies a complete argument, binding
+    // or list item, or directly precedes its range. A grouped range source
+    // cannot serve as the base of a filtered metric in VM.
+    pub(super) fn template_argument(&mut self, depth: usize) -> Result<Expr> {
+        let mut first = self.index;
+        while self.tokens[first].text() == "+" {
+            first += 1;
+        }
+        let outer = self.template_group.replace(first);
+        let value = self.expression(-1, depth)?;
+        self.template_group = outer;
+        Ok(value)
+    }
+
     pub(super) fn arguments(&mut self, depth: usize, context: Arguments) -> Result<Vec<Expr>> {
         self.expect("(")?;
         let mut args = Vec::new();
@@ -308,12 +345,14 @@ impl Parser<'_> {
         loop {
             let start = self.current().start;
             let first = self.index;
-            let value = self.expression(-1, depth + 1)?;
-            let preserve_group = match context {
-                Arguments::Info => args.len() == 1 && self.tokens[first].text() == "(",
-                Arguments::Template => self.grouped_template_value(first, &value),
-                _ => false,
+            let value = if matches!(context, Arguments::Template) {
+                self.template_argument(depth + 1)?
+            } else {
+                self.expression(-1, depth + 1)?
             };
+            let preserve_group = matches!(context, Arguments::Info)
+                && args.len() == 1
+                && self.tokens[first].text() == "(";
             args.push(if preserve_group {
                 self.apply(start, "parenthesize", "", "", &[value])?
             } else {

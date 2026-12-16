@@ -444,6 +444,40 @@ fn bound_alternatives_include_repeated_names_in_render_limits() {
 }
 
 #[test]
+fn repeated_calls_reuse_one_immutable_modifier_list() {
+    let keys = vec!["job"; 256].join(",");
+    let calls = vec!["f(keys)"; 256].join(",");
+    let query = parse(&format!(
+        "WITH (keys=({keys}), f(x)=sum by(x)(up)) ({calls})"
+    ));
+    let body = query.at_path(&[2]).unwrap();
+    assert!(body
+        .at_path(&[0, 0])
+        .unwrap()
+        .shares_node(&body.at_path(&[255, 0]).unwrap()));
+    let text = query.build(Mode::MetricsQl).unwrap();
+    assert_eq!(text.len(), query.complexity().output_bytes);
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+}
+
+#[test]
+fn modifier_parameters_preserve_the_lexical_label_and_expansion_cost() {
+    for source in [
+        "WITH (f(x)=sum by(x)(up)) f((job,zone,job))",
+        "WITH (f(x,y)=a + on(x,y) group_left(y,bar) b) f((foo,xx),())",
+        "WITH (f(x)=sum without(x)(up)) f((job))",
+    ] {
+        let root = parse(source);
+        let text = root.build(Mode::MetricsQl).unwrap();
+        assert_eq!(text.len(), root.complexity().output_bytes);
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+        let mut options = BuildOptions::default();
+        options.limits.max_expanded_nodes = root.complexity().expanded_nodes - 1;
+        assert!(root.build_with_options(Mode::MetricsQl, options).is_err());
+    }
+}
+
+#[test]
 fn metricsql_series_lists_remain_distinct_from_grouping() {
     for source in ["()", "(a,b)", "(a,b,)", "(up,down) or other"] {
         let query = parse(source);

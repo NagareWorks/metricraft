@@ -7,6 +7,7 @@ use crate::expression::{parser::regex, syntax};
 #[derive(Default, Clone, Copy)]
 pub(super) struct Requirements {
     metric: bool,
+    labels: bool,
     single: bool,
     bare: bool,
     filters: bool,
@@ -50,7 +51,7 @@ impl<'a> TypeChecks<'a> {
                 // VM can attach filters through one rollup. Once a forwarding
                 // call supplies that layer, all outer arguments must be bare.
                 let mut target = arg;
-                if !required.filters && !required.bare {
+                if !required.filters && !required.bare && !required.labels {
                     target = syntax::metric_source(arg);
                     required.bare = !target.shares_node(arg);
                 }
@@ -58,6 +59,28 @@ impl<'a> TypeChecks<'a> {
             }
         }
         Ok(())
+    }
+
+    pub(in crate::expression) fn label_parameter(
+        &mut self,
+        scopes: &[Scope<'a>],
+        reference: &'a Expr,
+    ) -> Result<()> {
+        match binding(scopes, reference) {
+            Some(Target::Parameter(..)) => {}
+            Some(Target::Value(expr)) if matches!(&expr.0.kind, Kind::Tuple(items) if items.is_empty()) => {
+                return Ok(())
+            }
+            _ => return Err("expected a WITH label parameter or an empty list".into()),
+        }
+        self.require_selector(
+            scopes,
+            reference,
+            Requirements {
+                labels: true,
+                ..Requirements::default()
+            },
+        )
     }
 
     pub(in crate::expression) fn filter_reference(
@@ -82,6 +105,7 @@ impl<'a> TypeChecks<'a> {
             Some(Target::Parameter(decl, index)) => {
                 let slot = self.selector_params.entry((decl, index)).or_default();
                 slot.metric |= required.metric;
+                slot.labels |= required.labels;
                 slot.single |= required.single;
                 slot.filters |= required.filters;
                 slot.bare |= required.bare;
@@ -91,6 +115,14 @@ impl<'a> TypeChecks<'a> {
             None if required.filters => return Err("unbound WITH filter reference".into()),
             None => return Err("unbound WITH metric reference".into()),
         };
+        if required.labels
+            && self
+                .checked_labels
+                .insert(std::sync::Arc::as_ptr(&target.0))
+            && !modifier_names(target)
+        {
+            return Err("WITH modifier requires names without filters".into());
+        }
         if required.metric {
             // A bare reference may itself resolve to a rolled-up binding.
             let metric = if required.bare {
@@ -166,6 +198,35 @@ impl<'a> TypeChecks<'a> {
             validate(&pattern)?;
         }
         Ok(())
+    }
+}
+
+// VM expands an argument to one plain metric name or a flat list of
+// names, preserving order. Duplicates are removed by the backend.
+fn modifier_names(expr: &Expr) -> bool {
+    fn name(value: &Expr) -> bool {
+        let Kind::Selector(s) = &value.0.kind else {
+            return false;
+        };
+        let mut name = s.name.as_ref();
+        let mut current = s.matchers.as_deref();
+        while let Some(m) = current {
+            if m.label.as_ref() != "__name__"
+                || m.op != "="
+                || m.value.is_empty()
+                || !name.is_empty() && m.value.as_ref() != name
+            {
+                return false;
+            }
+            name = &m.value;
+            current = m.previous.as_deref();
+        }
+        !name.is_empty()
+    }
+    match &expr.0.kind {
+        Kind::Tuple(args) => args.iter().all(name),
+        Kind::Parenthesized(value) => name(value),
+        _ => name(expr),
     }
 }
 

@@ -283,6 +283,14 @@ the items in source order. A single item in parentheses stays grouped.
 An empty list `()` has no children. The function names in `aggr_over_time`
 still require a string or a nonempty list of strings.
 
+### Supply grouping and matching labels
+
+A WITH function can take a label name or a flat list of names. For example,
+`WITH (total(keys)=sum by(keys)(up)) total((job,zone))` groups by job and
+zone. Pass `()` to supply no labels. The same rule applies to `without`,
+`on`, `ignoring`, `group_left` and `group_right`. Use plain names without
+filters. Edit the call argument to change the labels while sharing the body.
+
 ### Reuse a WITH filter list
 
 Bind an unnamed selector once and reuse its label filters across metrics.

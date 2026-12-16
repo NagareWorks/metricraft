@@ -57,6 +57,7 @@ pub(super) struct TypeChecks<'a> {
     matcher_reference: bool,
     checked_patterns: HashSet<&'a str>,
     checked_filters: HashSet<*const super::Node>,
+    checked_labels: HashSet<*const super::Node>,
     // Key by declaration slot, not signature: two edited definitions can
     // share their signature but impose different constraints on arguments.
     selector_params: HashMap<(*const Expr, usize), matchers::Requirements>,

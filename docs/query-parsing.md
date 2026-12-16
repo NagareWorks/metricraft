@@ -287,10 +287,11 @@ In `WITH (now(a)=now()+a) now(1)`, the definition calls the built-in
 `now()`. The outer expression calls the local function. Passing one call's
 result as another argument can expose an earlier built-in to a later binding.
 
-Keep alias names and non-final parameters distinct from built-in calls
-(including `@ start()` and `@ end()`) regardless of case. A call such as
-`ABS(up)` can otherwise become a local `abs` call when an argument is expanded
-again. Parsing and editing reject these ambiguous names as validation errors.
+Keep aliases and non-final parameter names distinct from normalized built-ins
+regardless of case. For example, `ABS(up)` can become a local `abs` call
+when VM expands an argument again. Parsing and editing reject this ambiguity.
+The clocks `start()` and `end()` retain their spelling, including after `@`.
+For these calls only an exact name match can capture the built-in.
 An edit that would turn a metric or built-in call into a parameter reference fails.
 Computed exact `__name__` matchers are rejected in typed scopes because
 the resulting metric name could refer to a parameter.
@@ -552,13 +553,20 @@ and trailing commas), single-input aggregations with optional `limit N` (a decim
 operators including `default`, `if` and `ifnot`. Literal ranges/subqueries accept
 lowercase fractional and step-relative durations such as `[2.5m]`, `[5m:2i]`,
 `[:1m]` and `[:]`. Offsets and literal or `start()`/`end()` timestamps are supported.
+MetricsQL also accepts a scalar WITH reference, a template call or a grouped
+scalar expression after `@`. In `WITH (lag=60) up @ (end()-lag)`, the second
+child of the time modifier is an editable expression. Put arithmetic inside
+the parentheses. In `up @ (end()) + 1` the addition applies to the series.
+Clock names resolve against exact WITH names first. In
+`WITH (start=123) up @ START()` the uppercase call remains a built-in.
+
 Literal rollup durations stay metadata. A scalar such as `2.5i` in a WITH
 value, argument or arithmetic expression is a duration leaf. Its step
 multiplier stays intact until the backend evaluates the query.
 A number used as a window keeps its spelling. In `WITH (w=010) up[w]`,
 VM reads the window as 10 seconds even though `010` as a scalar is octal 8.
-MetricsQL function names are case-insensitive; normalization preserves the case
-of metric names, labels and string values.
+MetricsQL resolves template names before built-ins. Rendering preserves the
+case of clock calls, metric names, labels and string values.
 
 MetricsQL comments end at a newline, not a carriage return. Raw strings drop
 carriage returns as upstream does. Unary minus and binary precedence follow
@@ -568,7 +576,7 @@ Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
 Follow-up slices will add polymorphic templates, multi-input aggregations,
-computed timestamps, `keep_metric_names`,
+signed timestamps followed by rollup modifiers, `keep_metric_names`,
 fill modifiers, non-decimal integer
 prefixes, size suffixes, placeholders and signed compound
 durations. Recognized deferred constructs raise `Unsupported`; other shapes can

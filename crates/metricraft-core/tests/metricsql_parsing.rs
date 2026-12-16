@@ -1090,16 +1090,31 @@ fn regex_budget_includes_each_use_of_a_binding() {
 }
 
 #[test]
+fn timestamp_operands_obey_depth_and_scalar_limits() {
+    let options = ParseOptions {
+        max_depth: 3,
+        ..Default::default()
+    };
+    let error =
+        Expr::parse_with_options("WITH (t=1) up @ (((t)))", Mode::MetricsQl, options).unwrap_err();
+    assert_eq!(error.kind, ParseErrorKind::Limit);
+    for text in ["WITH (t=up) up @ t", r#"WITH (t="now") up @ t"#] {
+        assert_eq!(
+            Expr::parse(text, Mode::MetricsQl).unwrap_err().kind,
+            ParseErrorKind::Validation
+        );
+    }
+    assert!(Expr::parse("up @ (end()-1)", Mode::PromQl).is_err());
+}
+
+#[test]
 fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
         r#"WITH (x = {}) x{job="api"}"#,
         "WITH (x = job) sum by(x) (up)",
         "WITH (abs = up) ABS(other)",
-        "WITH (start = 123) up @ START()",
-        "WITH (END = 123) up @ END()",
         "abs(up) keep_metric_names",
         "up offset 1h-5m",
-        "up @ (end()-1)",
         "1MiB",
         "1ki",
         "1mi",

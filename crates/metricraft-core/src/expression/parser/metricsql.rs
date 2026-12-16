@@ -53,6 +53,7 @@ impl Parser<'_> {
         start: usize,
         mut expr: Expr,
         grouped: bool,
+        depth: usize,
     ) -> Result<Expr> {
         if self.eat("[") {
             let window = self.vm_interval(":")?;
@@ -87,7 +88,7 @@ impl Parser<'_> {
         // One rollup tail: [window:step], optional @, offset, optional @.
         // Repetition or reordered brackets remain trailing syntax errors.
         if self.eat("@") {
-            expr = self.vm_at(start, expr)?;
+            expr = self.vm_at(start, expr, depth)?;
         }
         if self.eat("offset") {
             if matches!(self.current().value, Value::Word(_)) {
@@ -105,7 +106,7 @@ impl Parser<'_> {
             }
         }
         if self.eat("@") {
-            expr = self.vm_at(start, expr)?;
+            expr = self.vm_at(start, expr, depth)?;
         }
         Ok(expr)
     }
@@ -196,35 +197,36 @@ impl Parser<'_> {
         Ok(text)
     }
 
-    fn vm_at(&mut self, start: usize, expr: Expr) -> Result<Expr> {
-        let value = if self.is("start") || self.is("end") {
-            let value = self.current().text().to_ascii_lowercase();
-            if let Value::Word(name) = self.tokens[self.index].value {
-                self.vm_check_call(name, &value)?;
+    fn vm_at(&mut self, start: usize, expr: Expr, depth: usize) -> Result<Expr> {
+        // VM parses one operand without a rollup suffix. A following offset
+        // belongs to the target, and arithmetic needs explicit parentheses.
+        if let Value::Word(name) = self.tokens[self.index].value {
+            if (self.is("start") || self.is("end"))
+                && self.tokens[self.index + 1].text() == "("
+                && self.vm_binding(name)?.is_none()
+            {
+                self.index += 2;
+                self.expect(")")?;
+                return self.apply(start, "at", name, "", &[expr]);
             }
-            self.index += 1;
-            self.expect("(")?;
-            self.expect(")")?;
-            value
-        } else {
-            if self.is("(") || matches!(self.current().value, Value::Word(_)) {
-                return Err(self.error(
-                    Error::Unsupported,
-                    "MetricsQL computed @ timestamps are not implemented yet",
-                ));
+        }
+        if self.is("(") || matches!(self.current().value, Value::Word(_) | Value::Escaped(_)) {
+            if depth + 1 >= self.options.max_depth {
+                return Err(self.error(Error::Limit, "parse depth limit exceeded"));
             }
-            let signed = self.is("+") || self.is("-");
-            let value = self.signed_number()?;
-            if signed && self.vm_rollup_start() {
-                // In VM a sign consumes a full single expression, including
-                // its rollup tail. That tail belongs inside the @ expression.
-                return Err(self.error(
-                    Error::Unsupported,
-                    "rollups inside signed MetricsQL @ timestamps are not implemented yet",
-                ));
-            }
-            value.to_string()
-        };
-        self.apply(start, "at", &value, "", &[expr])
+            let timestamp = self.atom(-1, depth + 1)?;
+            return self.apply(start, "at_expr", "", "", &[expr, timestamp]);
+        }
+        let signed = self.is("+") || self.is("-");
+        let value = self.signed_number()?;
+        if signed && self.vm_rollup_start() {
+            // In VM a sign consumes a full single expression, including
+            // its rollup tail. That tail belongs inside the @ expression.
+            return Err(self.error(
+                Error::Unsupported,
+                "rollups inside signed MetricsQL @ timestamps are not implemented yet",
+            ));
+        }
+        self.apply(start, "at", &value.to_string(), "", &[expr])
     }
 }

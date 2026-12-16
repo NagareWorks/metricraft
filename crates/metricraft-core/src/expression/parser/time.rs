@@ -16,7 +16,7 @@ impl Parser<'_> {
             if grouped && (self.is("offset") || self.is("@")) {
                 expr = self.apply(start, "parenthesize", "", "", &[expr])?;
             }
-            return self.vm_postfix(start, expr, grouped);
+            return self.vm_postfix(start, expr, grouped, depth);
         }
         loop {
             if grouped

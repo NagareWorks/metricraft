@@ -11,7 +11,7 @@ impl Parser<'_> {
 
     pub(super) fn vm_number(&self, start: usize, text: &str) -> Result<f64> {
         // Decimal/octal numbers share the upstream base-0-then-float behavior.
-        // Duration scalars and size multipliers need MetricsQL's own lowering.
+        // Scalar durations have their own parser. Size multipliers are separate.
         if text
             .bytes()
             .any(|c| c.is_ascii_alphabetic() && c != b'e' && c != b'E')
@@ -22,7 +22,7 @@ impl Parser<'_> {
                 Error::Unsupported,
                 start,
                 start + text.len(),
-                "MetricsQL duration scalars and numeric suffixes are not implemented yet",
+                "unsupported MetricsQL numeric suffix",
             ));
         }
         if text
@@ -100,6 +100,20 @@ impl Parser<'_> {
         Ok(expr)
     }
 
+    // Step multiples depend on the evaluation interval. Never substitute a
+    // fixed number of seconds or a PromQL duration expression for them.
+    pub(super) fn vm_duration_scalar(&mut self, start: usize) -> Result<Expr> {
+        let text = self.vm_duration(true)?;
+        let end = self.tokens[self.index - 1].end;
+        self.charge(1 + text.len())?;
+        let literal = Expr::new(
+            super::super::Kind::Extra(super::super::Extra::Duration(text)),
+            super::super::Type::Scalar,
+            Some(super::Mode::MetricsQl),
+        );
+        self.checked_expr(start, end, literal)
+    }
+
     fn vm_duration(&mut self, zero: bool) -> Result<String> {
         let Value::Number(text) = &self.current().value else {
             return Err(self.error(
@@ -133,15 +147,6 @@ impl Parser<'_> {
         super::super::literals::duration(&text, zero)
             .map_err(|message| self.error(Error::Validation, message))?;
         self.index += 1;
-        // Adjacent signed duration parts are a single MetricsQL literal, not
-        // sample arithmetic (e.g. `offset 1h-5m`). Do not reinterpret them.
-        if self.is("-") && self.tokens[self.index - 1].end == self.current().start
-            && self.tokens.get(self.index + 1).is_some_and(|t| {
-                matches!(t.value, Value::Number(s) if s.bytes().any(|c| matches!(c, b'm' | b's' | b'h' | b'd' | b'w' | b'y' | b'i')))
-            })
-        {
-            return Err(self.error(Error::Unsupported, "signed compound MetricsQL durations are not implemented yet"));
-        }
         Ok(text)
     }
 

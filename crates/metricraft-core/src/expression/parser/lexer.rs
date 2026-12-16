@@ -82,7 +82,14 @@ pub(super) fn lex(
                     .get(pos + 1)
                     .is_some_and(u8::is_ascii_digit)
         {
-            if mode == Mode::MetricsQl
+            let duration_end = if mode == Mode::MetricsQl {
+                vm_duration_end(source.as_bytes(), start)?
+            } else {
+                start
+            };
+            if duration_end > start {
+                pos = duration_end;
+            } else if mode == Mode::MetricsQl
                 && source[pos..]
                     .get(..2)
                     .is_some_and(|s| matches!(s, "0x" | "0X" | "0b" | "0B" | "0o" | "0O"))
@@ -180,6 +187,58 @@ pub(super) fn lex(
         end: pos,
     });
     Ok(tokens)
+}
+
+// VM reads a duration before it tries an ordinary number. End at the
+// last whole component, so 1sif and 1sdefault leave the operator intact.
+// A contiguous minus can start a component even in front of an identifier.
+fn vm_duration_end(bytes: &[u8], start: usize) -> Result<usize, ParseError> {
+    let mut end = start;
+    loop {
+        let signed = end != start && bytes.get(end) == Some(&b'-');
+        let mut i = end + usize::from(signed);
+        let digits = i;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == digits && !signed {
+            break;
+        }
+        if bytes.get(i) == Some(&b'.') {
+            i += 1;
+            while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+            }
+        }
+        let size = match &bytes[i..] {
+            [b'm' | b'M', b's' | b'S', ..] => 2,
+            // Mi and MB are size multipliers. A standalone M is a million.
+            [b'm', b'i' | b'I' | b'b' | b'B', ..] => break,
+            [b'm', ..] => 1,
+            [unit, ..]
+                if matches!(
+                    unit.to_ascii_lowercase(),
+                    b's' | b'h' | b'd' | b'w' | b'y' | b'i'
+                ) =>
+            {
+                1
+            }
+            _ => break,
+        };
+        if signed {
+            if i == digits {
+                return Err(ParseError::new(end, i + size, "missing duration magnitude"));
+            }
+            return Err(ParseError::kind(
+                ParseErrorKind::Unsupported,
+                end,
+                i + size,
+                "signed compound MetricsQL durations are not implemented yet",
+            ));
+        }
+        end = i + size;
+    }
+    Ok(end)
 }
 
 fn quoted_end(source: &str, start: usize, quote: char) -> Option<usize> {

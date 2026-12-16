@@ -27,6 +27,22 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn vm_duration_scalar_is_a_unit_preserving_leaf() {
+    let duration = parse("1m30.5s2i");
+    assert_eq!(duration.node_kind(), "duration");
+    assert!(duration.children().is_empty());
+    assert_eq!(duration.build(Mode::MetricsQl).unwrap(), "1m30.5s2i");
+    assert!(duration.build(Mode::PromQl).is_err());
+    assert_eq!(
+        Expr::parse("1m", Mode::PromQl)
+            .unwrap()
+            .build(Mode::PromQl)
+            .unwrap(),
+        "60"
+    );
+}
+
+#[test]
 fn vm_empty_aggregates_are_syntax_only_and_do_not_change_the_builder() {
     let query = parse("sum() by(job)");
     assert!(query.children().is_empty());
@@ -784,8 +800,12 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
         "abs(up) keep_metric_names",
         "up offset 1h-5m",
         "up @ (end()-1)",
-        "1m",
         "1MiB",
+        "1ki",
+        "1mi",
+        "1gi",
+        "1ti",
+        "1s-2m",
         "0x1E+2",
         "WITH (f(\"a\u{f0000}\")=up) f(up)",
         "up[$__interval]",

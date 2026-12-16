@@ -13,6 +13,7 @@ pub(super) enum Extra {
     FilterRef(Expr, Expr, usize),
     BoundSelector(Expr, Expr), // binding reference, additional selectors
     Matcher(Expr, String, &'static str, Expr, usize, MatcherMode),
+    Duration(String),
     Range(Expr, Expr),
     Subquery(Expr, Expr, Option<Expr>),
     At(Expr, Expr),
@@ -28,6 +29,7 @@ impl Extra {
             Self::Matcher(..) => "computed_matcher",
             Self::FilterRef(..) => "filter_reference",
             Self::BoundSelector(..) => "bound_selector",
+            Self::Duration(..) => "duration",
             Self::Range(..) => "range_expression",
             Self::Subquery(..) => "subquery_expression",
             Self::At(..) => "at_expression",
@@ -50,6 +52,7 @@ impl Extra {
                 v.extend(c.as_ref());
                 v
             }
+            Self::Duration(_) => Vec::new(),
             Self::Suffix(a, _) | Self::Limit(a, _) => vec![a],
         }
     }
@@ -66,6 +69,7 @@ impl Extra {
                 out.extend([a, b]);
                 out.extend(c);
             }
+            Self::Duration(_) => {}
             Self::Suffix(a, _) | Self::Limit(a, _) => out.push(a),
         }
     }
@@ -88,6 +92,7 @@ impl Extra {
                     _ => emit(Child(filters)),
                 }
             }
+            Self::Duration(text) => emit(Text(text)),
             Self::Range(a, b) => {
                 emit(Child(a));
                 emit(Text("["));

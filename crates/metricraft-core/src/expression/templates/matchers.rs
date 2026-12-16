@@ -32,7 +32,10 @@ impl<'a> TypeChecks<'a> {
             single: count > 1 && empty < count,
             ..Requirements::default()
         };
-        self.require_argument(scopes, reference, required)?;
+        // Empty braces keep an editable child but add no metric constraint.
+        if count != empty {
+            self.require_argument(scopes, reference, required)?;
+        }
         self.filtered_metric = true;
         self.validate()
     }
@@ -52,8 +55,10 @@ impl<'a> TypeChecks<'a> {
                     | Kind::String(_)
                     | Kind::Selector(_)
                     | Kind::Extra(syntax::Extra::Duration(_) | syntax::Extra::TemplateNumber(..))
-            ) && !matches!(binding(scopes, arg), Some(Target::Parameter(..)))
-            {
+            ) && !matches!(
+                lookup_binding(scopes, arg, false),
+                Some(Target::Parameter(..))
+            ) {
                 self.reexpanded = true;
                 self.validate()?;
             }
@@ -95,7 +100,7 @@ impl<'a> TypeChecks<'a> {
         scopes: &[Scope<'a>],
         reference: &'a Expr,
     ) -> Result<()> {
-        match binding(scopes, reference) {
+        match lookup_binding(scopes, reference, false) {
             Some(Target::Parameter(..)) => {}
             Some(Target::Value(expr)) if matches!(&expr.0.kind, Kind::Tuple(items) if items.is_empty()) => {
                 return Ok(())
@@ -288,9 +293,21 @@ enum Target<'a> {
 }
 
 fn binding<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Option<Target<'a>> {
-    let Kind::Template(Template::Reference(name, ..)) = &value.0.kind else {
+    lookup_binding(scopes, value, true)
+}
+
+// Keep edit validation aligned with the syntax allowed at each use site.
+fn lookup_binding<'a>(
+    scopes: &[Scope<'a>],
+    value: &'a Expr,
+    follow_aliases: bool,
+) -> Option<Target<'a>> {
+    let Kind::Template(Template::Reference(first, ..)) = &value.0.kind else {
         return Some(Target::Value(value));
     };
+    let mut name = first;
+    // Each alias sees only the prefix before its own declaration.
+    // Continue backwards without restarting at the caller or cloning an AST.
     for scope in scopes.iter().rev() {
         match scope {
             Scope::Parameters(params, decl) => {
@@ -299,13 +316,28 @@ fn binding<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Option<Target<'a>> {
                 }
             }
             Scope::Bindings(values, _) => {
-                if let Some((_, expr)) = values.iter().rev().find(|(key, _)| key == name) {
-                    if let Kind::Template(Template::Definition(params, body)) = &expr.0.kind {
-                        if params.types.is_some() && params.names.is_empty() {
-                            return Some(Target::Value(body));
-                        }
+                for (key, expr) in values.iter().rev() {
+                    if key != name {
+                        continue;
                     }
-                    return Some(Target::Value(expr));
+                    let target = match &expr.0.kind {
+                        Kind::Template(Template::Definition(params, body))
+                            if params.types.is_some() && params.names.is_empty() =>
+                        {
+                            body
+                        }
+                        _ => expr,
+                    };
+                    match &target.0.kind {
+                        Kind::Template(Template::Reference(alias, args, kind))
+                            if follow_aliases
+                                && args.is_empty()
+                                && *kind != super::ReferenceKind::DeferredCall =>
+                        {
+                            name = alias
+                        }
+                        _ => return Some(Target::Value(target)),
+                    }
                 }
             }
         }
@@ -314,7 +346,7 @@ fn binding<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Option<Target<'a>> {
 }
 
 fn literal<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Result<&'a str> {
-    if let Some(Target::Value(expr)) = binding(scopes, value) {
+    if let Some(Target::Value(expr)) = lookup_binding(scopes, value, false) {
         if let Kind::String(pattern) = &expr.0.kind {
             return Ok(pattern);
         }

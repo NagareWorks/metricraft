@@ -163,6 +163,41 @@ def test_timestamp_capture_is_rejected_during_parsing_and_editing(name):
     assert source.replace_at([0, 0], Q.parse("up @ 1")).at_path([1]).shares_node(source.at_path([1]))
 
 
+def test_alias_resolution_uses_the_scope_at_each_declaration_after_edits():
+    source = 'WITH (m=up, alias_m=m) WITH (m=abs(down)) alias_m{job="api"}'
+    query = Q.parse(source, "metricsql")
+    edited = query.replace_at([0], Q.from_metric("other"))
+    assert edited.at_path([1]).shares_node(query.at_path([1]))
+    assert edited.at_path([2]).shares_node(query.at_path([2]))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="selector"):
+        query.replace_at([0], Q.parse("abs(up)", "metricsql"))
+    filters = Q.parse('WITH (f={job="api"}, g=f) up{g}', "metricsql")
+    with pytest.raises(ValueError, match="filter"):
+        filters.replace_at([0], Q.from_metric("other"))
+    duration = Q.parse("WITH (w=5m, y=w) up[y]", "metricsql")
+    with pytest.raises(ValueError, match="duration"):
+        duration.replace_at([0], Q.from_scalar(-1))
+
+
+def test_alias_edits_follow_the_parser_rules_at_each_use_site():
+    labels = Q.parse("WITH (a=(), b=(), c=a) sum by(b)(up)", "metricsql")
+    with pytest.raises(ValueError, match="label parameter"):
+        labels.replace_at([1], labels.at_path([2]))
+    regex = Q.parse('WITH (s="api", t="dev", a=s) up{job=~t}', "metricsql")
+    with pytest.raises(ValueError, match="literal"):
+        regex.replace_at([1], regex.at_path([2]))
+    nested = Q.parse('WITH (f(x)=WITH (a=x) a{job="api"}) f(up)', "metricsql")
+    with pytest.raises(ValueError, match="selector"):
+        nested.replace_at([1, 0], Q.parse("abs(up)"))
+    empty = Q.parse("WITH (f(x)=WITH (a=x) a{}) f(abs(up))", "metricsql")
+    with pytest.raises(ValueError, match="selector"):
+        empty.replace_at([0, 0, 1, 1], nested.at_path([0, 0, 1, 1]))
+    moved = nested.replace_at([1, 0], Q.from_metric("other"))
+    assert moved.at_path([0]).shares_node(nested.at_path([0]))
+    assert Q.parse(moved.build(), "metricsql").build() == moved.build()
+
+
 def test_unknown_calls_stay_structured_and_cannot_be_moved_into_the_result():
     query = Q.parse("WITH (x=custom(up), y=x) up", "metricsql")
     edited = query.replace_at([0, 0], Q.from_metric("down"))

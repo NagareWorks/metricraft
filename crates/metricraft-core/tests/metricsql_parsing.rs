@@ -27,6 +27,22 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn forwarded_uses_share_the_alias_instead_of_copying_the_definition() {
+    let query = parse(r#"WITH (a=up, b=a) b+b{job="api"}"#);
+    assert!(query
+        .at_path(&[2, 0])
+        .unwrap()
+        .shares_node(&query.at_path(&[2, 1, 0]).unwrap()));
+    assert!(!query
+        .at_path(&[1])
+        .unwrap()
+        .shares_node(&query.at_path(&[0]).unwrap()));
+    let text = query.build(Mode::MetricsQl).unwrap();
+    assert_eq!(text.len(), query.complexity().output_bytes);
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+}
+
+#[test]
 fn unknown_calls_must_remain_in_unused_declarations() {
     let query = parse("WITH (a=custom(up), b=a) down");
     assert!(query.at_path(&[0]).unwrap().build(Mode::MetricsQl).is_err());

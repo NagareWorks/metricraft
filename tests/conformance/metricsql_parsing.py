@@ -5,6 +5,14 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'WITH (f(m)=m{job="api"}) f(up)',
+    'with (f(x)=x{foo="bar"} offset 5m) f(m offset 10m)',
+    'with (f(x)=x{foo="bar"}[5m] offset 10m) f(m{x="y"})',
+    'with (f(x)=x{foo="bar"}[5m] offset 10m) f({x="y", foo="bar", foo="bar"})',
+    'WITH (f(m)=m{job="api"}) f(up @ 123) + f(down offset 2m)',
+    'WITH (f(m)=m{job="api"}) f(up{x="a" or x="b"})',
+    'WITH (f(m)=m{job="api"}, g(m)=abs(m)) f(up) + g(abs(up))',
+    'WITH (f(m)=m{job="api"} + m{role="db" or role="web"}) f(up)',
     'WITH (m=up, ABS=down) m{x="x"} + abs(a)',
     'WITH (m=up) m{x="x"} + (WITH(ABS=down) abs(a))',
     'WITH (m=up) m{zone="a" or __name__=~"u.+"}',
@@ -149,6 +157,12 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (f(m)=m{job="api"}) f(up) + f(abs(up))',
+    'WITH (f(m)=m{job="api"}) f((up))',
+    'WITH (f(m)=m{job="api"}) f(+(up))',
+    'WITH (f(m)=m{job="api"}) f((up) offset 1m)',
+    'WITH (f(m)=m{job="api"}) f(1)',
+    'WITH (f(m)=m{x="a" or x="b"} + m{z="c"}) f(up{a="x" or a="y"})',
     'WITH (m=up{a="b" or a="c"}) m{x="y" or x="z"}',
     'WITH (m={}) m{x="y" or x="z"}',
     'WITH (m=rate(up[5m])) m{job="api"}',
@@ -199,7 +213,6 @@ NEGATIVE += ['up {} on(job) group_left(zone) {}'.format(op, name)
 UNSUPPORTED = [
     'WITH (m={}) m{job="api"}',
     'WITH (m=up,a=m) a{job="api"}',
-    'WITH (f(m)=m{job="api"}) f(up)',
     'WITH (m=up[5m]) m{job="api"}',
     'WITH (f={job="api"},g=f) up{g}', 'WITH (f={__name__=~"u.*"}) up{f}',
     'WITH (pick(filters)=up{filters}) pick({job="api"})',
@@ -277,6 +290,7 @@ def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        ('WITH (pick(m)=m{job="api"}) sum(pick(mc_temperature))', [({}, 30)]),
         ('WITH (m=mc_temperature{job="api"}) sum(m{instance="b"})', [({}, 20)]),
         ('WITH (m=mc_requests_total) sum(rate(m{status="500",job="api"}[5m]))', [({}, 2)]),
         ('WITH (f={job="api"}) sum(mc_temperature{f,instance="b"})', [({}, 20)]),

@@ -179,6 +179,31 @@ def test_string_with_argument_preserves_substitution_after_edit():
     assert Q.parse(updated.build(), "metricsql").build() == updated.build()
 
 
+def test_filtered_parameters_recheck_every_call_after_an_edit():
+    query = Q.parse('WITH (pick(m)=m{job="api"}) pick(up) + pick(down)', "metricsql")
+    edited = query.replace_at([1, 1, 0], Q.parse('other{zone="eu"}', "metricsql"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert edited.at_path([1, 0]).shares_node(query.at_path([1, 0]))
+    assert 'pick(down)' in query.build() and 'pick(other{zone="eu"})' in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+    for invalid in ('abs(up)', '{}'):
+        with pytest.raises(ValueError, match="WITH metric"):
+            query.replace_at([1, 1, 0], Q.parse(invalid, "metricsql"))
+    branched = query.replace_at([1, 0, 0], Q.parse('up{x="a" or x="b"}', "metricsql"))
+    with pytest.raises(ValueError, match="both contain or"):
+        branched.replace_at([0, 0, 1], Q.parse('{y="c" or y="d"}', "metricsql"))
+
+
+def test_parameter_requirements_follow_the_edited_definition():
+    identity = Q.parse("WITH (pick(m)=m) pick(abs(up))", "metricsql")
+    filtered = Q.parse('WITH (pick(m)=m{job="api"}) pick(up)', "metricsql")
+    with pytest.raises(ValueError, match="WITH metric"):
+        identity.replace_at([0, 0], filtered.at_path([0, 0]))
+    relaxed = filtered.replace_at([0, 0], identity.at_path([0, 0]))
+    assert relaxed.replace_at([1, 0], Q.parse("abs(up)", "metricsql")).build() == identity.build()
+
+
 def test_bound_metric_edits_keep_the_binding_and_local_filters_independent():
     query = Q.parse('WITH (m=up) m{job="api"} + m{job="db"}', "metricsql")
     body = query.at_path([1])

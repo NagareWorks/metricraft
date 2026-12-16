@@ -345,6 +345,25 @@ fn with_function_errors_keep_their_kind_and_respect_budgets() {
 }
 
 #[test]
+fn selector_parameters_constrain_every_call_without_expanding_the_function() {
+    let expr = parse(r#"WITH (pick(m)=m{job="api"}) pick(up) + pick(down offset 1m)"#);
+    let body = expr.at_path(&[0, 0]).unwrap();
+    assert_eq!(body.node_kind(), "bound_selector");
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(text.matches("job=").count(), 1);
+    assert_eq!(expr.complexity().output_bytes, text.len());
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    for arg in ["abs(up)", "(up)", "{}", "sum(up)"] {
+        let source = format!(r#"WITH (pick(m)=m{{job="api"}}) pick(up) + pick({arg})"#);
+        assert_eq!(
+            Expr::parse(&source, Mode::MetricsQl).unwrap_err().kind,
+            ParseErrorKind::Validation
+        );
+    }
+    assert!(expr.build(Mode::PromQl).is_err());
+}
+
+#[test]
 fn bound_selectors_keep_the_reference_and_filter_graph_separate() {
     let expr = parse(r#"WITH (m=up) m + m{job="api" or job="db"}"#);
     let uses = expr.at_path(&[1]).unwrap().children();
@@ -492,7 +511,6 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
         "WITH (f(x) = x) f(up) + f(2)",
         "WITH (f(x) = x) up",
         r#"WITH (x = {}) x{job="api"}"#,
-        r#"WITH (f(m) = m{job="api"}) f(up)"#,
         "WITH (x = up) {__name__=\"x\"}",
         r#"WITH (s = "api") {__name__=s}"#,
         r#"WITH (f(s) = up{job=~s}) f("a.*")"#,

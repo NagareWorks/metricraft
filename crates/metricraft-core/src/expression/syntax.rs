@@ -5,6 +5,7 @@ use super::{Expr, Kind, Mode, Result, Type};
 pub(super) enum MatcherMode {
     Expression,
     Bound,
+    AlternativeName,
 }
 
 #[derive(Debug)]
@@ -331,6 +332,14 @@ pub(super) fn bound_matcher(label: &str, op: &str, args: &[Expr]) -> Result<Expr
     make_matcher(label, op, args, MatcherMode::Bound)
 }
 
+// Mixed exact names remain literal even when they spell a WITH binding.
+pub(super) fn alternative_name(args: &[Expr]) -> Result<Expr> {
+    if !matches!(args.get(1).map(|v| &v.0.kind), Some(Kind::String(_))) {
+        return Err("literal metric alternative requires a string".into());
+    }
+    make_matcher("__name__", "=", args, MatcherMode::AlternativeName)
+}
+
 // VM propagates exact metric names across OR alternatives before it
 // expands shared filters. Accumulate both facts in either branch order.
 #[derive(Default)]
@@ -339,6 +348,8 @@ pub(super) struct FilterCapture<'a> {
     shared: bool,
     opaque: bool,
     target: Option<&'a Expr>,
+    literal: Option<&'a str>,
+    dynamic: bool,
     mixed: bool,
     bound: bool,
     filtered: bool,
@@ -368,6 +379,9 @@ impl<'a> FilterCapture<'a> {
         }
         if self.remaining == 0 && self.bound && !self.mixed {
             if let Some(value) = self.target {
+                if self.literal.is_some() && !self.dynamic {
+                    return Err("edit would capture a literal metric alternative".into());
+                }
                 if self.shared {
                     return Err("WITH binding would capture the filtered metric name".into());
                 }
@@ -391,7 +405,8 @@ pub(super) fn check_bound_names<'a>(
     let bound = filters.iter().any(|f| {
         matches!(
             f,
-            Extra::Matcher(.., MatcherMode::Bound) | Extra::FilterRef(..)
+            Extra::Matcher(.., MatcherMode::Bound | MatcherMode::AlternativeName)
+                | Extra::FilterRef(..)
         )
     });
     if !bound && scopes.is_empty() {
@@ -402,10 +417,14 @@ pub(super) fn check_bound_names<'a>(
     capture.filtered |= capture.shared;
     let mut name_filter = false;
     let mut exact = false;
+    let mut distinct_literal = false;
+    let mut empty_name = false;
     use std::borrow::Cow;
     let mut next: Option<Cow<'a, str>> = None;
     let mut prepend = |name: Cow<'a, str>| -> Result<()> {
-        if !name.is_empty() {
+        if name.is_empty() {
+            empty_name = true;
+        } else {
             exact = true;
             match super::templates::metric_binding(scopes, &name) {
                 Some(target) => {
@@ -422,13 +441,14 @@ pub(super) fn check_bound_names<'a>(
         Ok(())
     };
     for filter in filters {
-        if let Extra::Matcher(_, label, op, value, ..) = filter {
+        if let Extra::Matcher(_, label, op, value, _, origin) = filter {
             name_filter |= label == "__name__";
             capture.filtered |= label != "__name__" || *op != "=";
             if label == "__name__" {
                 let Kind::String(name) = &value.0.kind else {
                     if *op == "=" {
                         if bound {
+                            capture.dynamic = true;
                             let actual = super::templates::computed_name(scopes, value, budget)?;
                             prepend(Cow::Owned(actual))?;
                         } else {
@@ -438,6 +458,11 @@ pub(super) fn check_bound_names<'a>(
                     continue;
                 };
                 if *op == "=" {
+                    if *origin == MatcherMode::AlternativeName {
+                        // Parameters in one declaration share their owner.
+                        let previous = capture.literal.get_or_insert(name);
+                        distinct_literal |= *previous != name;
+                    }
                     prepend(Cow::Borrowed(name))?;
                 }
             }
@@ -452,9 +477,14 @@ pub(super) fn check_bound_names<'a>(
         }
         current = matcher.previous.as_deref();
     }
-    prepend(Cow::Borrowed(&selector.name))?;
+    if !selector.name.is_empty() {
+        prepend(Cow::Borrowed(&selector.name))?;
+    }
+    // An explicit empty exact matcher survives deduplication alongside
+    // a nonempty name. An omitted leading metric contributes no matcher.
+    capture.filtered |= empty_name;
     // A regex or negative name prevents propagation to this branch.
-    capture.mixed |= name_filter && !exact;
+    capture.mixed |= distinct_literal || name_filter && !exact;
     capture.finish_branch(scopes, checks)
 }
 

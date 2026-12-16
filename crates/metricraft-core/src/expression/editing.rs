@@ -243,6 +243,9 @@ impl Expr {
                 Extra::Matcher(_, label, op, _, _, super::syntax::MatcherMode::Bound) => {
                     super::syntax::bound_matcher(label, op, &children)
                 }
+                Extra::Matcher(.., super::syntax::MatcherMode::AlternativeName) => {
+                    super::syntax::alternative_name(&children)
+                }
                 Extra::Matcher(_, label, op, ..) => apply("match_expr", label, op),
                 Extra::BoundRange(..) => {
                     super::syntax::bound_time(&children[0], &children[1], false)

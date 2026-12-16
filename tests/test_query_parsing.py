@@ -173,6 +173,25 @@ def test_shadowed_aggregate_retains_modifier_metadata_across_argument_edits():
     assert "by" in ordinary.build() and "limit 5" in ordinary.build()
 
 
+def test_mixed_metric_alternatives_keep_literal_names_across_edits():
+    query = Q.parse('WITH (m=up) {__name__="m" or __name__="n"}', "metricsql")
+    edited = query.replace_at([0], Q.from_metric("other"))
+    assert edited.at_path([1]).shares_node(query.at_path([1]))
+    assert '__name__="m"' in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="capture"):
+        query.replace_at([1, 1], query.at_path([1, 0]))
+    ordered = Q.parse('WITH (m=up,s="m") {__name__="m",__name__=s or __name__="n"}', "metricsql")
+    with pytest.raises(ValueError, match="conflicting exact metric names"):
+        ordered.replace_at([1], Q.from_string(""))
+    duplicate = Q.parse('WITH (m=up{job="a" or job="b"},s="m") {__name__=s,__name__="m" or __name__="m"}', "metricsql")
+    with pytest.raises(ValueError, match="cannot both contain or"):
+        duplicate.replace_at([1], Q.from_string(""))
+    renamed = query.replace_at([1, 0, 1], Q.from_string("api"))
+    assert renamed.at_path([1, 1]).shares_node(query.at_path([1, 1]))
+    assert Q.parse(renamed.build(), "metricsql").build() == renamed.build()
+
+
 def test_computed_name_filters_recheck_conflicts_and_do_not_retarget_siblings():
     literal = Q.parse('WITH (s="up") {job="api",__name__=s}', "metricsql")
     with pytest.raises(ValueError, match="selector"):

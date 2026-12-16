@@ -56,7 +56,12 @@ enum Kind {
     Unary(String, Expr),
     Parenthesized(Expr),
     KeepNames(Expr),
-    Subquery(Expr, String, String),
+    Subquery {
+        child: Expr,
+        window: String,
+        step: String,
+        direct: bool,
+    },
     Offset(Expr, String),
     At(Expr, String),
 }
@@ -318,7 +323,9 @@ impl Expr {
             "range" => {
                 arity(1)?;
                 let mut mode = literals::mode(a, false)?;
-                if !matches!(args[0].0.ty, Type::Instant | Type::Scalar) {
+                if !matches!(args[0].0.ty, Type::Instant | Type::Scalar)
+                    && !matches!(args[0].0.kind, Kind::Extra(Extra::BoundSelector(..)))
+                {
                     return Err(
                         "range requires a metric selector; use subquery() for expressions".into(),
                     );
@@ -351,9 +358,15 @@ impl Expr {
                 ))
             }
             _ if operators::is_name(op) => operators::apply(op, a, args),
-            "subquery" => {
+            "subquery" | "selector_subquery" => {
                 arity(1)?;
-                if !matches!(args[0].0.ty, Type::Instant | Type::Scalar) {
+                let direct = op == "selector_subquery";
+                if direct && !syntax::direct_target(&args[0]) {
+                    return Err("expected a direct MetricsQL subquery selector".into());
+                }
+                if !matches!(args[0].0.ty, Type::Instant | Type::Scalar)
+                    && !matches!(args[0].0.kind, Kind::Extra(Extra::BoundSelector(..)))
+                {
                     return Err("subquery requires an instant vector and positive durations".into());
                 }
                 let mode = (if a.is_empty() || args[0].0.ty == Type::Scalar {
@@ -370,9 +383,14 @@ impl Expr {
                     literals::mode(b, false)?
                 });
                 Ok(Self::new(
-                    Kind::Subquery(args[0].clone(), a.into(), b.into()),
+                    Kind::Subquery {
+                        child: args[0].clone(),
+                        window: a.into(),
+                        step: b.into(),
+                        direct,
+                    },
                     Type::Range,
-                    mode,
+                    if direct { Some(Mode::MetricsQl) } else { mode },
                 ))
             }
             "offset" | "at" => {
@@ -438,7 +456,7 @@ impl Expr {
         match &self.0.kind {
             Kind::Extra(Extra::Range(..) | Extra::Subquery(..) | Extra::Selectors(..)) => true,
             Kind::Extra(Extra::Offset(base, _) | Extra::Suffix(base, _)) => base.time_target(),
-            Kind::Selector(_) | Kind::Range(..) | Kind::Subquery(..) => true,
+            Kind::Selector(_) | Kind::Range(..) | Kind::Subquery { .. } => true,
             Kind::Offset(base, _) | Kind::At(base, _) => base.time_target(),
             _ => false,
         }
@@ -512,7 +530,7 @@ impl Kind {
             | Kind::Parenthesized(child)
             | Kind::Unary(_, child)
             | Kind::KeepNames(child)
-            | Kind::Subquery(child, ..)
+            | Kind::Subquery { child, .. }
             | Kind::Offset(child, _)
             | Kind::At(child, _) => pending.push(child),
             Kind::Call(_, children) | Kind::Aggregate(_, children, ..) | Kind::Tuple(children) => {

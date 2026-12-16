@@ -364,6 +364,38 @@ fn selector_parameters_constrain_every_call_without_expanding_the_function() {
 }
 
 #[test]
+fn direct_subqueries_keep_modifier_named_rhs_unambiguous() {
+    for query in [
+        "WITH (fill=up) down or (fill[5m:])",
+        r#"WITH (prefix=up) down + on() group_left() (prefix{job="db"}[5m:1m])"#,
+        "WITH (fill_right=up) down or (fill_right[5m:] offset 1m)",
+    ] {
+        let text = parse(query).build(Mode::MetricsQl).unwrap();
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    }
+}
+
+#[test]
+fn filtering_a_rollup_keeps_its_range_type_and_symbol() {
+    let query = parse(r#"WITH (m=up[10m] offset 30s) m{job="api"}"#);
+    let body = query.at_path(&[1]).unwrap();
+    assert_eq!(body.node_kind(), "bound_selector");
+    assert_eq!(body.value_type(), "range");
+    let edited = query
+        .replace_at(
+            &[0],
+            &parse("down[5m]"),
+            Mode::MetricsQl,
+            BuildOptions::default(),
+        )
+        .unwrap();
+    assert!(edited.at_path(&[1]).unwrap().shares_node(&body));
+    let text = edited.build(Mode::MetricsQl).unwrap();
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    assert!(edited.build(Mode::PromQl).is_err());
+}
+
+#[test]
 fn bound_selectors_keep_the_reference_and_filter_graph_separate() {
     let expr = parse(r#"WITH (m=up) m + m{job="api" or job="db"}"#);
     let uses = expr.at_path(&[1]).unwrap().children();

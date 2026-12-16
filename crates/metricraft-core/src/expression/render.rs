@@ -137,6 +137,11 @@ fn operand<'a>(value: &'a Expr, group: bool, position: Position, emit: &mut impl
     while let Kind::Offset(child, _)
     | Kind::At(child, _)
     | Kind::Range(child, _)
+    | Kind::Subquery {
+        child,
+        direct: true,
+        ..
+    }
     | Kind::KeepNames(child) = &first.0.kind
     {
         first = child;
@@ -350,10 +355,20 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
             emit(Child(child));
             emit(Text(")"));
         }
-        Kind::Subquery(child, window, step) => {
-            emit(Text("("));
+        Kind::Subquery {
+            child,
+            window,
+            step,
+            direct,
+        } => {
+            if !direct {
+                emit(Text("("));
+            }
             emit(Child(child));
-            emit(Text(")["));
+            if !direct {
+                emit(Text(")"));
+            }
+            emit(Text("["));
             emit(Text(window));
             emit(Text(":"));
             emit(Text(step));

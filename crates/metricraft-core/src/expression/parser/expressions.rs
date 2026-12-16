@@ -23,7 +23,10 @@ impl Parser<'_> {
                 return Err(self.error(Error::Dialect, "WITH requires MetricsQL"));
             }
             // The body consumes a full expression, including its own rollup tail.
-            return self.vm_with(start, depth).map(|expr| (expr, false));
+            let outer = std::mem::replace(&mut self.in_with, true);
+            let result = self.vm_with(start, depth);
+            self.in_with = outer;
+            return result.map(|expr| (expr, false));
         }
         let grouped = self.is("(");
         let atom = self.atom(minimum, depth)?;
@@ -240,8 +243,12 @@ impl Parser<'_> {
     // when a leading unary plus precedes a grouped selector.
     pub(super) fn grouped_template_value(&self, first: usize, value: &Expr) -> bool {
         (syntax::selector_counts(value).is_some()
-            || matches!(value.0.kind, Kind::Template(_)) && value.0.ty == Type::Instant
-            || matches!(value.0.kind, Kind::At(..) | Kind::Offset(..)))
+            || matches!(value.0.kind, Kind::Template(_))
+                && matches!(value.0.ty, Type::Instant | Type::Range)
+            || matches!(
+                value.0.kind,
+                Kind::At(..) | Kind::Offset(..) | Kind::Range(..) | Kind::Subquery { .. }
+            ))
             && self.tokens[first..self.index]
                 .iter()
                 .find(|t| t.text() != "+")

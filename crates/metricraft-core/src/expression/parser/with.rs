@@ -129,8 +129,11 @@ impl<'a> Parser<'a> {
                     value = self.apply(at, "parenthesize", "", "", &[value])?;
                 }
                 let filter_list = bare && syntax::is_filter_list(&value);
-                let direct_selector =
-                    direct && matches!(syntax::selector_counts(&value), Some((_, 0)));
+                let direct_selector = direct
+                    && matches!(
+                        syntax::selector_counts(syntax::metric_source(&value)),
+                        Some((_, 0))
+                    );
                 let reference = self.apply(at, "reference", name, value.value_type(), &[])?;
                 Binding::Value {
                     reference,

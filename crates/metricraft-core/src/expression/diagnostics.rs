@@ -19,7 +19,7 @@ pub(super) fn name(kind: &Kind) -> &'static str {
         Kind::Unary(..) => "unary",
         Kind::Parenthesized(_) => "parentheses",
         Kind::KeepNames(_) => "keep_metric_names",
-        Kind::Subquery(..) => "subquery",
+        Kind::Subquery { .. } => "subquery",
         Kind::Offset(..) => "offset",
         Kind::At(..) => "at",
     }
@@ -80,7 +80,7 @@ fn children<'a>(expr: &'a Expr, mut visit: impl FnMut(&'a Expr) -> Result<()>) -
         | Kind::Unary(_, c)
         | Kind::KeepNames(c)
         | Kind::Parenthesized(c)
-        | Kind::Subquery(c, ..)
+        | Kind::Subquery { child: c, .. }
         | Kind::Offset(c, _)
         | Kind::At(c, _) => visit(c)?,
         Kind::Call(_, args) | Kind::Aggregate(_, args, ..) | Kind::Tuple(args) => {
@@ -202,7 +202,7 @@ pub(super) fn inspect(
                 functions.insert(n.as_str());
                 function_count += 1;
             }
-            Kind::Range(_, w) | Kind::Subquery(_, w, _) => {
+            Kind::Range(_, w) | Kind::Subquery { window: w, .. } => {
                 ranges.insert(w.as_str());
             }
             Kind::Binary(b) => {
@@ -347,7 +347,9 @@ pub(super) fn inspect(
                             }
                         }
                     }
-                    Kind::Subquery(_, w, s) => {
+                    Kind::Subquery {
+                        window: w, step: s, ..
+                    } => {
                         out.write_str(",\"window\":")?;
                         out.quoted(w)?;
                         out.write_str(",\"step\":")?;

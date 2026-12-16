@@ -314,14 +314,18 @@ A `bound_selector` holds the reference at child 0 and the additional filters at
 child 1. Bind a direct, nonempty selector. Either side can use `or`, but only
 one side at a time. Repeated labels add constraints. An empty binding such as
 `m={}` is rejected because VM can discard the additional filters. Keep an exact
-`__name__` in the binding and apply windows and offsets at the use site, as in
-`WITH (m=requests_total) rate(m{job="api"}[5m] offset 1m)`. Filtering an alias
-or a binding that already has a window is unsupported.
+`__name__` in the binding. Filtering an alias is unsupported.
+
+A selector can carry a window, a subquery step, `offset` or `@`. VM adds the
+filters inside that window. The query
+`WITH (m=requests_total[5m]) rate(m{job="api"})` computes the five-minute rate
+for the API job. Keep the selector ungrouped. VM cannot
+attach those filters to `(requests_total)[5m]`.
 
 ### Filter a function parameter
 
 Pass a nonempty selector to a parameter used as a metric, optionally with
-`offset` or `@`. Each call is checked against all uses of that parameter.
+a window, `offset` or `@`. Each call is checked against all uses of that parameter.
 Parentheses around a selector argument prevent VM from adding filters.
 Changing one argument reuses the same definition and every sibling call.
 

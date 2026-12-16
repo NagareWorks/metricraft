@@ -186,6 +186,29 @@ pub(super) fn selector_counts(expr: &Expr) -> Option<(usize, usize)> {
     }
 }
 
+pub(super) fn direct_target(expr: &Expr) -> bool {
+    selector_counts(expr).is_some()
+        || selector_reference(expr).is_some()
+        || matches!(expr.0.kind, Kind::Extra(Extra::BoundSelector(..)))
+}
+
+// VM adds matchers below a single rollup. An explicit group inside a
+// rollup is significant, so never strip parentheses or descend through calls.
+pub(super) fn metric_source(mut expr: &Expr) -> &Expr {
+    while let Kind::Offset(child, _) | Kind::At(child, _) = &expr.0.kind {
+        expr = child;
+    }
+    match &expr.0.kind {
+        Kind::Range(child, _)
+        | Kind::Subquery {
+            child,
+            direct: true,
+            ..
+        } => child,
+        _ => expr,
+    }
+}
+
 // A symbol is always a shared handle, never an expanded selector. Check
 // its target when rendering so a moved use resolves in its new scope.
 fn selector_reference(reference: &Expr) -> Option<&str> {
@@ -194,7 +217,7 @@ fn selector_reference(reference: &Expr) -> Option<&str> {
     else {
         return None;
     };
-    (reference.0.ty == Type::Instant).then_some(name)
+    matches!(reference.0.ty, Type::Instant | Type::Range).then_some(name)
 }
 
 pub(super) fn bound_selector(reference: &Expr, filters: &Expr) -> Result<Expr> {
@@ -206,14 +229,14 @@ pub(super) fn bound_selector(reference: &Expr, filters: &Expr) -> Result<Expr> {
     }
     Ok(Expr::new(
         Kind::Extra(Extra::BoundSelector(reference.clone(), filters.clone())),
-        Type::Instant,
+        reference.0.ty,
         Some(Mode::MetricsQl),
     ))
 }
 
 pub(super) fn filter_ref(source: &Expr, reference: &Expr) -> Result<Expr> {
     let (count, _) = selector_counts(source).ok_or("filter reference requires a selector")?;
-    if selector_reference(reference).is_none() {
+    if reference.0.ty != Type::Instant || selector_reference(reference).is_none() {
         return Err("expected a WITH filter reference".into());
     }
     Ok(Expr::new(

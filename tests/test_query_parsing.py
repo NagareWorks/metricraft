@@ -179,6 +179,26 @@ def test_string_with_argument_preserves_substitution_after_edit():
     assert Q.parse(updated.build(), "metricsql").build() == updated.build()
 
 
+def test_with_direct_subquery_rebuild_preserves_target_and_step():
+    query = Q.parse('WITH (m=up[5m:15s]) m{job="api"}', "metricsql")
+    edited = query.replace_at([0, 0], Q.from_metric("down"))
+    assert edited.at_path([1]).shares_node(query.at_path([1]))
+    assert "down[5m:15s]" in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    assert Q.parse("up[5m:15s]", "metricsql").build() == "(up)[5m:15s]"
+
+
+def test_with_window_argument_keeps_the_definition_shared_on_edit():
+    source = 'WITH (pick(m)=m{job="api"}[5m]) pick(up[10m] offset 3s)'
+    query = Q.parse(source, "metricsql")
+    edited = query.replace_at([1, 0], Q.parse("down[30m]", "metricsql"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert "pick(down[30m])" in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="WITH metric"):
+        query.replace_at([1, 0], Q.parse("abs(up)[30m]", "metricsql"))
+
+
 def test_forwarded_filter_parameter_checks_the_outer_call_on_edit():
     query = Q.parse(
         'WITH (pick(m,s)=m{s}, wrap(x,y)=pick(x,y)) wrap(up,{job="api"})',

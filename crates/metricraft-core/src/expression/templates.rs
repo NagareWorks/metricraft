@@ -50,6 +50,7 @@ impl Signature {
 #[derive(Default)]
 pub(super) struct TypeChecks<'a> {
     inferred: bool,
+    deferred: HashSet<*const Expr>,
     dynamic_reference: Option<&'a str>,
     dynamic_call: Option<&'a str>,
     captured: Option<&'a str>,
@@ -131,7 +132,7 @@ impl<'a> TypeChecks<'a> {
         Ok(())
     }
 
-    pub(super) fn metric_name(&mut self, scopes: &[Scope<'_>], value: &'a Expr) -> Result<()> {
+    pub(super) fn metric_name(&mut self, scopes: &[Scope<'a>], value: &'a Expr) -> Result<()> {
         if let Kind::String(name) = &value.0.kind {
             return self.check_capture(scopes, name, false);
         }
@@ -147,6 +148,25 @@ impl<'a> TypeChecks<'a> {
     pub(super) fn grouped_string(&mut self) -> Result<()> {
         self.grouped_string = true;
         self.validate()
+    }
+
+    // Declarations render before their users. Propagate unresolved calls to
+    // each referring declaration without expanding a function or alias.
+    fn use_binding(&mut self, scopes: &[Scope<'a>], value: &'a Expr) -> Result<()> {
+        if self.deferred.contains(&(value as *const Expr)) {
+            self.defer(scopes)?;
+        }
+        Ok(())
+    }
+
+    fn defer(&mut self, scopes: &[Scope<'a>]) -> Result<()> {
+        for scope in scopes.iter().rev() {
+            if let Scope::Bindings(_, Some(owner)) = scope {
+                self.deferred.insert(*owner as *const Expr);
+                return Ok(());
+            }
+        }
+        Err("unknown MetricsQL function in a reachable expression".into())
     }
 
     fn validate(&self) -> Result<()> {
@@ -189,11 +209,12 @@ pub(super) enum ReferenceKind {
     ParsedValue,
     Call,
     InferredCall,
+    DeferredCall,
 }
 
 impl ReferenceKind {
     pub(super) fn is_call(self) -> bool {
-        matches!(self, Self::Call | Self::InferredCall)
+        matches!(self, Self::Call | Self::InferredCall | Self::DeferredCall)
     }
 
     pub(super) fn reference(self, name: &str, args: Vec<Expr>, ty: Type) -> Expr {
@@ -213,7 +234,7 @@ pub(super) enum Template {
 }
 
 pub(super) enum Scope<'a> {
-    Bindings(&'a [(String, Expr)]),
+    Bindings(&'a [(String, Expr)], Option<&'a Expr>),
     Parameters(&'a Signature, &'a Expr),
 }
 
@@ -222,7 +243,7 @@ pub(super) fn expands_metric(scopes: &[Scope<'_>], name: &str) -> bool {
     for scope in scopes.iter().rev() {
         match scope {
             Scope::Parameters(params, _) if params.names.iter().any(|p| p == name) => return true,
-            Scope::Bindings(values) => {
+            Scope::Bindings(values, _) => {
                 if let Some((_, value)) = values.iter().rev().find(|(key, _)| key == name) {
                     return !matches!(&value.0.kind, Kind::Template(Template::Definition(sig, _)) if !sig.names.is_empty());
                 }
@@ -238,7 +259,7 @@ pub(super) fn expands_metric(scopes: &[Scope<'_>], name: &str) -> bool {
 impl<'a> TypeChecks<'a> {
     pub(super) fn check_capture(
         &mut self,
-        scopes: &[Scope<'_>],
+        scopes: &[Scope<'a>],
         name: &'a str,
         call: bool,
     ) -> Result<()> {
@@ -269,13 +290,14 @@ impl<'a> TypeChecks<'a> {
                     }
                     return Ok(());
                 }
-                Scope::Bindings(values) => {
+                Scope::Bindings(values, _) => {
                     if let Some((_, value)) = values.iter().rev().find(|(key, _)| key == name) {
                         if !call
                             && matches!(&value.0.kind, Kind::Template(Template::Definition(sig, _)) if !sig.names.is_empty())
                         {
                             return Ok(());
                         }
+                        self.use_binding(scopes, value)?;
                         if call {
                             self.captured = Some(name);
                         } else {
@@ -376,7 +398,7 @@ impl Template {
                         emit(Text(", "));
                     }
                     emit(Symbol(name));
-                    emit(Bindings(&bindings[..i]));
+                    emit(Bindings(&bindings[..i], Some(value)));
                     if let Kind::Template(Self::Definition(params, definition)) = &value.0.kind {
                         emit(Text("("));
                         for (j, param) in params.names.iter().enumerate() {
@@ -399,7 +421,7 @@ impl Template {
                 // A grouped string body cannot be used as a string argument.
                 let group = body.0.ty != Type::String;
                 emit(Text(if group { ") (" } else { ") " }));
-                emit(Bindings(bindings));
+                emit(Bindings(bindings, None));
                 emit(Child(body));
                 emit(EndScope);
                 if group {
@@ -419,6 +441,15 @@ impl Template {
                 return Err("template definitions can only appear as WITH bindings".into())
             }
             Self::Reference(name, args, kind) => {
+                if *kind == ReferenceKind::DeferredCall {
+                    if scopes.iter().any(|s| match s {
+                        Scope::Parameters(p, _) => p.names.contains(name),
+                        Scope::Bindings(b, _) => b.iter().any(|(key, _)| key == name),
+                    }) {
+                        return Err("WITH binding would capture an unknown call".into());
+                    }
+                    return checks.defer(scopes);
+                }
                 let called = kind.is_call();
                 for scope in scopes.iter().rev() {
                     match scope {
@@ -433,10 +464,11 @@ impl Template {
                                 return Ok(());
                             }
                         }
-                        Scope::Bindings(bindings) => {
+                        Scope::Bindings(bindings, _) => {
                             if let Some((_, value)) =
                                 bindings.iter().rev().find(|(key, _)| key == name)
                             {
+                                checks.use_binding(scopes, value)?;
                                 if let Kind::Template(Self::Definition(p, _)) = &value.0.kind {
                                     let expected = if p.primary(args) {
                                         Some(value.0.ty)
@@ -483,6 +515,7 @@ impl Template {
                     *checks = TypeChecks::default();
                 }
                 for (name, value) in bindings {
+                    checks.deferred.remove(&(value as *const Expr));
                     let function = matches!(&value.0.kind, Kind::Template(Self::Definition(sig, _))
                         if sig.types.is_some() && !sig.names.is_empty());
                     checks.binding(name, function);

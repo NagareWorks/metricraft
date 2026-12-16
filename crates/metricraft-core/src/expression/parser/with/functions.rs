@@ -175,7 +175,9 @@ impl<'a> Parser<'a> {
             let reference = self.vm_value(span.clone(), param, ty)?;
             self.bindings.push((param, Binding::Parameter(reference)));
         }
+        let enclosing = std::mem::replace(&mut self.in_declaration, true);
         let body = self.expression(-1, depth + 1)?;
+        self.in_declaration = enclosing;
         if self.index != function.body.end {
             return Err(self.error(Error::Syntax, "unexpected token in WITH function body"));
         }

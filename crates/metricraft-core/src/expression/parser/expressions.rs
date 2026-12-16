@@ -335,6 +335,14 @@ impl Parser<'_> {
                     } else {
                         &name
                     };
+                    if self.in_declaration && !super::super::functions::known(function) {
+                        // VM checks unknown functions after substitution. Keep a
+                        // structured call, and require its declaration to be unused.
+                        self.charge(1 + name.len() + args.len())?;
+                        let deferred = super::super::templates::ReferenceKind::DeferredCall
+                            .reference(&name, args, Type::Instant);
+                        return self.checked_expr(start, self.tokens[self.index - 1].end, deferred);
+                    }
                     return self.apply(start, "call", function, "", &args);
                 }
                 if let Some(reference) = self.vm_reference(start, &name)? {

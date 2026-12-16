@@ -5,6 +5,15 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'with (foo = bar, bar=baz + f()) test',
+    'WITH (x=unrecognized()) up',
+    'WITH (x=unrecognized(), y=x) up',
+    'WITH (x=unrecognized(a,b)) up',
+    'WITH (x=unrecognized(down)+up) up',
+    'WITH (f(x)=unrecognized(x)) up',
+    'WITH (x=unrecognized(), y=WITH(z=x) up) y',
+    'WITH (x=unrecognized(), y=WITH(z=1) x) up',
+    'WITH (x=unrecognized(), y=abs(x)) up',
     'with (x(a, b) = a + b) x(foo, x(1, 2))',
     'with (f(a,f,x)=clamp(x,f,a)) f(f(x,y,z),1,2)',
     'WITH ( x2(x) = x^2, f(x, y) = x2(x) + x*y + x2(y) ) f(a, 3)',
@@ -532,6 +541,14 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'unrecognized()',
+    'WITH (x=unrecognized()) x',
+    'WITH (x=unrecognized(), y=x) y',
+    'WITH (x=unrecognized(), y=abs(x)) y',
+    'WITH (f(x)=unrecognized(x)) f(up)',
+    'WITH (x=unrecognized(), y=WITH(z=1) x) y',
+    'WITH (x=unrecognized(), y=WITH(z=x) z) y',
+    'WITH (x=unrecognized(,)) up',
     'WITH(f(x)=1+) up',
     'WITH(f(a)=a+) f',
     'WITH(f(x)=x x) up',

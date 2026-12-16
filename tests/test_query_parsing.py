@@ -163,6 +163,39 @@ def test_timestamp_capture_is_rejected_during_parsing_and_editing(name):
     assert source.replace_at([0, 0], Q.parse("up @ 1")).at_path([1]).shares_node(source.at_path([1]))
 
 
+def test_unknown_calls_stay_structured_and_cannot_be_moved_into_the_result():
+    query = Q.parse("WITH (x=custom(up), y=x) up", "metricsql")
+    edited = query.replace_at([0, 0], Q.from_metric("down"))
+    assert "custom(down)" in edited.build()
+    assert edited.at_path([1]).shares_node(query.at_path([1]))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="unknown MetricsQL function"):
+        edited.replace_at([2], edited.at_path([1]))
+    with pytest.raises(ValueError, match="unknown MetricsQL function"):
+        edited.at_path([0]).build("metricsql")
+    restored = edited.replace_at([0], Q.from_metric("other"))
+    assert "other" in restored.replace_at([2], restored.at_path([1])).build()
+
+
+def test_metric_edits_do_not_make_unknown_calls_reachable():
+    query = Q.parse("WITH (x=custom(up), y=x) down", "metricsql")
+    for item in (Q.from_metric("x"), Q.from_metric("y"), Q.parse('{__name__="x"}', "metricsql")):
+        with pytest.raises(ValueError, match="unknown MetricsQL function"):
+            query.replace_at([2], item)
+    active = Q.parse("WITH (x=custom(up), y=up) y", "metricsql")
+    with pytest.raises(ValueError, match="unknown MetricsQL function"):
+        active.replace_at([1], Q.from_metric("x"))
+    inactive = Q.parse("WITH (x=custom(up), y=up) down", "metricsql")
+    edited = inactive.replace_at([1], Q.from_metric("x"))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    nested = Q.parse("WITH (x=down) up", "metricsql").replace_at([1], Q.from_metric("x"))
+    text = query.replace_at([2], nested).build()
+    assert Q.parse(text, "metricsql").build() == text
+    shadowed = Q.parse("WITH (abs=custom(up)) down", "metricsql")
+    with pytest.raises(ValueError, match="unknown MetricsQL function"):
+        shadowed.replace_at([1], Q.parse("abs(up)"))
+
+
 def test_numeric_call_sites_share_one_body_and_recheck_their_results():
     query = Q.parse("WITH (f(x)=x) f(up)+f(2)", "metricsql")
     assert [c.value_type() for c in query.at_path([1]).children()] == ["instant", "scalar"]

@@ -5,6 +5,13 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'WITH (s="x",t=s) up{job!~"x"+t}',
+    'WITH (s="api",t=s) up{job!~t}',
+    'WITH (r="api.*",s=r,t=s) up{job=~t}',
+    'WITH (r="api.*",s=r) WITH (r="[") up{job=~s}',
+    'WITH (r="api.*",s=r) WITH (s=s) up{job=~s}',
+    'WITH (a()="dev",b=a(),c=b) up{job!~c}',
+    'WITH (s="[",t=s) up{job=~t+"xy]"}',
     'WITH (m=up,a=m) a{job="api"}',
     'WITH (f={job="api"},g=f) up{g}',
     'WITH (m=up, n=m, o=n) o{job="api"}',
@@ -565,6 +572,9 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (s="[",t=s) up{job=~t}',
+    'WITH (s="[",t=s) up{job=~t+"xy"}',
+    'WITH(r="a",s="[",t=s) WITH(s="x") up{job=~t}',
     'WITH (m=up,n=(m)) n{job="api"}',
     'WITH (f={job="dev"},g=(f)) up{g}',
     'WITH (m=abs(up), n=m) n{job="api"}',
@@ -813,8 +823,8 @@ UNSUPPORTED = [
     'WITH (m={}) m{job="api"}',
     'WITH (f={__name__=~"u.*"}) up{f}',
     'WITH (s = "api") {__name__=s}',
-    'WITH (f(s)=up{job=~s+"x"}) f("a")', 'WITH (s="x",t=s) up{job!~"x"+t}',
-    'WITH (f(s)=up{job=~s}) f("a.*")', 'WITH (s="api",t=s) up{job!~t}',
+    'WITH (f(s)=up{job=~s+"x"}) f("a")',
+    'WITH (f(s)=up{job=~s}) f("a.*")',
     'WITH (start = 123) up @ START()', 'WITH (END = 123) up @ END()',
     'a + fill_left(0) fill_right(-1) b',
     'up{__name__="u"+"p"}', 'abs(up) keep_metric_names',

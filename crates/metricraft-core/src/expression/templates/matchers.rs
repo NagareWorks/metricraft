@@ -346,7 +346,7 @@ fn lookup_binding<'a>(
 }
 
 fn literal<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Result<&'a str> {
-    if let Some(Target::Value(expr)) = lookup_binding(scopes, value, false) {
+    if let Some(Target::Value(expr)) = binding(scopes, value) {
         if let Kind::String(pattern) = &expr.0.kind {
             return Ok(pattern);
         }

@@ -391,6 +391,31 @@ impl Parser<'_> {
         self.matcher_reference(pattern.is_some(), pattern)
     }
 
+    // A literal can be forwarded through earlier declarations. Walk each
+    // lexical prefix once so shadowing at the use site cannot retarget it.
+    fn vm_pattern_source(&mut self, mut slot: usize) -> Result<Option<Expr>> {
+        use super::super::templates::{ReferenceKind, Template};
+        loop {
+            let Binding::Value { value, .. } = &self.bindings[slot].1 else {
+                return Ok(None);
+            };
+            let Kind::Template(Template::Reference(name, args, kind)) = &value.0.kind else {
+                return Ok(Some(value.clone()));
+            };
+            if !args.is_empty() || *kind == ReferenceKind::DeferredCall {
+                return Ok(None);
+            }
+            let Some(earlier) = self.bindings[..slot]
+                .iter()
+                .rposition(|(key, _)| *key == name)
+            else {
+                return Ok(None);
+            };
+            self.charge((slot - earlier).saturating_mul(name.len() + 1))?;
+            slot = earlier;
+        }
+    }
+
     fn matcher_reference(&mut self, regex: bool, pattern: Option<&mut String>) -> Result<Expr> {
         let Value::Word(name) = self.tokens[self.index].value else {
             return Err(self.error(Error::Syntax, "expected a quoted string or WITH name"));
@@ -398,11 +423,8 @@ impl Parser<'_> {
         let Some(slot) = self.vm_binding(name)? else {
             return Err(self.error(Error::Validation, "unbound WITH string reference"));
         };
-        let (reference, binding) = match &self.bindings[slot].1 {
-            Binding::Value {
-                reference, value, ..
-            } => (reference.clone(), Some(value.clone())),
-            Binding::Parameter(reference) => (reference.clone(), None),
+        let reference = match &self.bindings[slot].1 {
+            Binding::Value { reference, .. } | Binding::Parameter(reference) => reference.clone(),
             Binding::Function(_) => {
                 return Err(self.error(Error::Unsupported, "function in a string expression"))
             }
@@ -414,6 +436,7 @@ impl Parser<'_> {
             ));
         }
         if regex {
+            let binding = self.vm_pattern_source(slot)?;
             let Some(Kind::String(piece)) = binding.as_ref().map(|expr| &expr.0.kind) else {
                 return Err(self.error(
                     Error::Unsupported,

@@ -426,6 +426,24 @@ name and skips branches with any `__name__` matcher. Use explicit `__name__=`
 for `ru`, `ttf`, `range_median` and `alias` because MetricsQL treats those
 quoted shorthands as built-in template references.
 
+### Prefix labels copied by a join
+
+In MetricsQL, `group_left(*)` and `group_right(*)` copy all eligible labels.
+Use `prefix` with a quoted string, a string binding or a concatenation.
+A parsed join has the left and right operands at positions 0 and 1.
+When present, its prefix is child 2. Editing one fragment shares both inputs.
+
+```python
+from metricraft import QueryBuilder as Q
+
+query = Q.parse(
+    'WITH (p="src") up + on(job) group_left(zone) prefix p+"_" info_metric',
+    "metricsql",
+)
+edited = query.replace_at([1, 2, 1], Q.from_string("."))
+assert 'prefix p + "."' in edited.build()
+```
+
 ### Supported MetricsQL syntax
 
 The parser accepts ASCII metric/label names, selectors, ordinary strings,
@@ -447,7 +465,7 @@ independently calculated values. These checks are separate from unit tests.
 
 Follow-up slices will add polymorphic templates, tuples/multi-input aggregations,
 computed timestamps, `keep_metric_names`, aggregation limits,
-join prefixes/copy-all labels, fill modifiers, extended/escaped identifiers, non-decimal integer
+fill modifiers, extended/escaped identifiers, non-decimal integer
 prefixes, scalar duration/size suffixes, placeholders and signed compound
 durations. Recognized deferred constructs raise `Unsupported`; other shapes can
 fail syntax or existing AST validation. In particular, zero windows/steps,

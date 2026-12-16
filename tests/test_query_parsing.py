@@ -179,6 +179,35 @@ def test_string_with_argument_preserves_substitution_after_edit():
     assert Q.parse(updated.build(), "metricsql").build() == updated.build()
 
 
+def test_builder_copy_all_retains_literal_prefix_metadata_across_edits():
+    join = (Q.from_metric("up") + Q.from_metric("down")).on("job")
+    query = join.group_right_all(prefix="src_")
+    assert len(query.children()) == 2
+    edited = query.replace_at([0], Q.from_metric("other"))
+    assert 'group_right (*) prefix "src_"' in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
+def test_join_prefix_edits_preserve_matching_and_both_operands():
+    query = Q.parse('WITH (p="src") up + on(job) group_left(*) prefix p+"_" down', "metricsql")
+    edited = query.replace_at([1, 2, 1], Q.from_string("."))
+    for i in (0, 1):
+        assert edited.at_path([1, i]).shares_node(query.at_path([1, i]))
+    assert 'group_left (*) prefix p + "."' in edited.build()
+    rhs = edited.replace_at([1, 1], Q.from_metric("other"))
+    assert rhs.at_path([1, 2]).shares_node(edited.at_path([1, 2]))
+    assert Q.parse(rhs.build(), "metricsql").build() == rhs.build()
+    with pytest.raises(ValueError):
+        query.replace_at([1, 2], Q.reference("missing", kind="string"))
+
+
+def test_join_prefix_ending_in_a_symbol_survives_grouped_rhs_edit():
+    query = Q.parse('WITH (s="b") a + on() group_left(job) prefix "a"+s up', "metricsql")
+    edited = query.replace_at([1, 1], Q.parse("up + down", "metricsql"))
+    assert edited.at_path([1, 2]).shares_node(query.at_path([1, 2]))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
 def test_with_direct_subquery_rebuild_preserves_target_and_step():
     query = Q.parse('WITH (m=up[5m:15s]) m{job="api"}', "metricsql")
     edited = query.replace_at([0, 0], Q.from_metric("down"))

@@ -1,5 +1,5 @@
 //! Pure unary/binary operations and mutually exclusive matching modifiers.
-use super::{comparison, labels, set_operator, Binary, Expr, Kind, Mode, Result, Type};
+use super::{comparison, labels, set_operator, Binary, Expr, JoinPrefix, Kind, Mode, Result, Type};
 use std::sync::Arc;
 
 pub(super) fn is_name(op: &str) -> bool {
@@ -37,6 +37,7 @@ pub(super) fn is_name(op: &str) -> bool {
             | "group_right"
             | "group_left_all"
             | "group_right_all"
+            | "join_prefix"
             | "fill"
             | "fill_left"
             | "fill_right"
@@ -155,6 +156,31 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr]) -> Result<Expr> {
                 },
             ))
         }
+        "join_prefix" => {
+            arity(2)?;
+            let Kind::Binary(source) = &args[0].0.kind else {
+                return Err("prefix requires a binary join".into());
+            };
+            if source.grouping.is_none()
+                || source.matching.is_none()
+                || args[1].0.ty != Type::String
+                || args[0].0.required_mode == Some(Mode::PromQl)
+            {
+                return Err("prefix requires a MetricsQL join and a string".into());
+            }
+            let mut binary = source.clone();
+            let mut extra = source.extra.as_deref().cloned().unwrap_or_default();
+            if extra.prefix.is_some() {
+                return Err("join prefix is already set".into());
+            }
+            extra.prefix = Some(JoinPrefix::Expression(args[1].clone()));
+            binary.extra = Some(Arc::new(extra));
+            Ok(Expr::new(
+                Kind::Binary(binary),
+                args[0].0.ty,
+                Some(Mode::MetricsQl),
+            ))
+        }
         "bool" | "on" | "ignoring" | "group_left" | "group_right" | "group_left_all"
         | "group_right_all" | "fill" | "fill_left" | "fill_right" => {
             if args.is_empty() {
@@ -239,7 +265,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr]) -> Result<Expr> {
                         let mut extra = binary.extra.as_deref().cloned().unwrap_or_default();
                         extra.copy_all = true;
                         if !a.is_empty() {
-                            extra.prefix = Some(a.into());
+                            extra.prefix = Some(JoinPrefix::Literal(a.into()));
                         }
                         binary.extra = Some(Arc::new(extra));
                     }

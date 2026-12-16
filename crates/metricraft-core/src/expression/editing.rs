@@ -25,7 +25,11 @@ impl Expr {
             Kind::Template(t) => t.children().into_iter().cloned().collect(),
             Kind::Extra(e) => e.children().into_iter().cloned().collect(),
             Kind::Call(_, c) | Kind::Aggregate(_, c, ..) | Kind::Tuple(c) => c.clone(),
-            Kind::Binary(b) => vec![b.lhs.clone(), b.rhs.clone()],
+            Kind::Binary(b) => {
+                let mut children = vec![b.lhs.clone(), b.rhs.clone()];
+                children.extend(b.prefix_expr().cloned());
+                children
+            }
             Kind::Range(c, _)
             | Kind::Unary(_, c)
             | Kind::Parenthesized(c)
@@ -126,7 +130,7 @@ impl Expr {
                 Ok(expr)
             }
             Kind::Binary(binary) => {
-                let mut expr = apply(&binary.op, "", "")?;
+                let mut expr = Self::apply(&binary.op, "", "", &children[..2])?;
                 if binary.return_bool {
                     expr = Self::apply("bool", "", "", &[expr])?;
                 }
@@ -150,9 +154,15 @@ impl Expr {
                     let prefix = binary
                         .extra
                         .as_ref()
-                        .and_then(|e| e.prefix.as_deref())
+                        .and_then(|e| match &e.prefix {
+                            Some(super::JoinPrefix::Literal(s)) => Some(s.as_str()),
+                            _ => None,
+                        })
                         .unwrap_or("");
                     expr = Self::apply(&op, prefix, "", &args)?;
+                }
+                if let Some(prefix) = children.get(2) {
+                    expr = Self::apply("join_prefix", "", "", &[expr, prefix.clone()])?;
                 }
                 if let Some(extra) = &binary.extra {
                     for (op, value) in [

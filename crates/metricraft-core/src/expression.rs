@@ -79,10 +79,28 @@ struct Binary {
 #[derive(Clone, Debug, Default)]
 struct BinaryExtra {
     copy_all: bool,
-    prefix: Option<String>,
+    prefix: Option<JoinPrefix>,
     fill_left: Option<f64>,
     fill_right: Option<f64>,
 }
+
+// The existing group_*_all API keeps literal metadata. Parsed prefixes
+// retain the expression so symbols and concatenation stay editable.
+#[derive(Clone, Debug)]
+enum JoinPrefix {
+    Literal(String),
+    Expression(Expr),
+}
+
+impl Binary {
+    fn prefix_expr(&self) -> Option<&Expr> {
+        match self.extra.as_ref()?.prefix.as_ref()? {
+            JoinPrefix::Expression(expr) => Some(expr),
+            JoinPrefix::Literal(_) => None,
+        }
+    }
+}
+
 fn comparison(op: &str) -> bool {
     matches!(op, "==" | "!=" | ">" | "<" | ">=" | "<=")
 }
@@ -539,6 +557,11 @@ impl Kind {
             Kind::Binary(binary) => {
                 pending.push(binary.lhs);
                 pending.push(binary.rhs);
+                if let Some(extra) = binary.extra.and_then(Arc::into_inner) {
+                    if let Some(JoinPrefix::Expression(expr)) = extra.prefix {
+                        pending.push(expr);
+                    }
+                }
             }
             _ => {}
         }

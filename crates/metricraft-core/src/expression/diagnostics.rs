@@ -91,6 +91,9 @@ fn children<'a>(expr: &'a Expr, mut visit: impl FnMut(&'a Expr) -> Result<()>) -
         Kind::Binary(b) => {
             visit(&b.lhs)?;
             visit(&b.rhs)?;
+            if let Some(prefix) = b.prefix_expr() {
+                visit(prefix)?;
+            }
         }
         _ => {}
     }

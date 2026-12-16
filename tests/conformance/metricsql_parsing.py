@@ -5,6 +5,26 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'with (f(x)=a + on() group_left(a,b) prefix x b) f("bar")',
+    'with (f(x)=a + on() group_left(a,b) prefix x+"foo" b) f("bar")',
+    'with (f(x)=a + on() group_left(a,b) prefix "foo"+x b) f("bar")',
+    'with (f(x)=a + on() group_left(a,b) prefix "foo"+x+"baz" b) f("bar")',
+    'with (f(x) = a+on() group_left() prefix x b) f("foo")',
+    'with (f(x) = a+on() group_left() prefix x+"bar" b) f("foo")',
+    'with (f(x) = a+on() group_left() prefix "bar"+x b) f("foo")',
+    'with (f(x,y) = a+on() group_left() prefix y+x b) f("foo","bar")',
+    'a + on(job) group_left() prefix "src_" b',
+    'a + on(job) group_left(*) prefix "src_" b',
+    'a + on() group_left() prefix "" b',
+    'a + on() group_left prefix "a"+"b" b',
+    'WITH (s="env_") a + ignoring(zone) group_right(job) prefix s b',
+    'WITH (s="env_") a + on() group_left(*) prefix s+"_" b',
+    'WITH (s="env_",f(x)=up + on(job) group_left(zone) prefix x down) f(s)',
+    'WITH (s="env_") a + on() group_left() prefix s (prefix)',
+    'a + on(job) group_right() PREFIX "src_" b',
+    'WITH (s="b") a + on() group_left() prefix "a"+s + (up + down)',
+    'WITH (s="b") a + on() group_left() prefix "a"+s + {job="api"}',
+    'a + on(job) group_left(*) b',
     'WITH (fill=up) down or (fill[5m:])',
     'WITH (prefix=up) down + on() group_left() (prefix{zone="eu"}[5m:1m])',
     'WITH (fill_left=up) down or (fill_left[5m:] @ 100)',
@@ -188,6 +208,16 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'a + on() group_left() prefix p b',
+    'a + on() group_left() prefix 42 b',
+    'a + on() group_left() prefix ("x") b',
+    'WITH (p=up) a + on() group_left() prefix p b',
+    'WITH (f(x)=a + on() group_left(job) prefix x b) f(3)',
+    'WITH (s="p") a + on() group_left(*) prefix s+missing b',
+    'WITH (s="p") a + on() group_left(*) prefix s+ b',
+    'a + on() group_right(a,*) prefix "p" b',
+    'WITH (s="b") a + on() group_left() prefix "a"+s (up)',
+    'WITH (s="b") a + on() group_left() prefix "a"+s {job="api"}',
     'WITH (m=up[5m],f(x)=x{a="b"}) f((m))',
     'WITH (q=up[5m],f(x)=x{a="b"},g(y)=f((y))) g(q)',
     'WITH (m=(up)[1m:]) m{job="api"}',
@@ -284,8 +314,6 @@ UNSUPPORTED = [
     'up offset 1h-5m', 'up @ (end()-1)', '1m', '1MiB', '0x1E+2',
     '温度', 'foo.bar', r'up{"job\u0041"="x"}', 'up[$__interval]',
     'up @ +1700000000 offset 1h', 'up @ -1 offset 1h', 'up @ +1[5m]',
-    'a + on(job) group_left() prefix "src_" b',
-    'a + on(job) group_right() PREFIX "src_" b',
 ]
 
 

@@ -310,15 +310,25 @@ impl Parser<'_> {
             self.index += 1;
             result.push((op, self.labels()?));
             if self.is("group_left") || self.is("group_right") {
-                let op = self.current().text().to_ascii_lowercase();
+                let mut op = self.current().text().to_ascii_lowercase();
                 self.index += 1;
-                let args = if self.is("(") { self.labels()? } else { vec![] };
+                let args = if self.mode == Mode::MetricsQl
+                    && self.is("(")
+                    && self.tokens[self.index + 1].text() == "*"
+                {
+                    self.index += 2;
+                    self.expect(")")?;
+                    op.push_str("_all");
+                    vec![]
+                } else if self.is("(") {
+                    self.labels()?
+                } else {
+                    vec![]
+                };
                 result.push((op, args));
-                if self.mode == Mode::MetricsQl && self.is("prefix") {
-                    return Err(self.error(
-                        Error::Unsupported,
-                        "MetricsQL join prefixes are not implemented yet",
-                    ));
+                if self.mode == Mode::MetricsQl && self.eat("prefix") {
+                    let value = self.vm_string_expression(false)?;
+                    result.push(("join_prefix".into(), vec![value]));
                 }
             }
         }

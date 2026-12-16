@@ -262,15 +262,28 @@ impl Parser<'_> {
         if label == "__name__" {
             return Err(self.error(Error::Unsupported, "WITH expansion in metric names"));
         }
-        let at = self.current().start;
         let regex = matches!(op, "=~" | "!~");
         if self.tokens[self.index + 1].text() != "+" {
             let value = self.matcher_reference(regex, None)?;
             return self.checked_matcher(start, label, op, selector, value);
         }
+        let value = self.vm_string_expression(regex)?;
+        self.checked_matcher(start, label, op, selector, value)
+    }
+
+    pub(super) fn vm_string_expression(&mut self, regex: bool) -> Result<Expr> {
+        let at = self.current().start;
         let mut pattern = regex.then(String::new);
         let mut value = self.matcher_term(pattern.as_mut())?;
-        while self.eat("+") {
+        while self.is("+") {
+            // VM's parseStringExpr leaves unary + for the RHS if the next
+            // token starts a call, selector or non-string operand.
+            match self.tokens[self.index + 1].value {
+                Value::String(_) => {}
+                Value::Word(_) if !matches!(self.tokens[self.index + 2].text(), "(" | "{") => {}
+                _ => break,
+            }
+            self.index += 1;
             let rhs = self.matcher_term(pattern.as_mut())?;
             value = self.apply(at, "+", "", "", &[value, rhs])?;
         }
@@ -280,7 +293,7 @@ impl Parser<'_> {
                 ParseError::kind(kind, at, self.tokens[self.index - 1].end, message)
             })?;
         }
-        self.checked_matcher(start, label, op, selector, value)
+        Ok(value)
     }
 
     fn matcher_term(&mut self, pattern: Option<&mut String>) -> Result<Expr> {
@@ -300,13 +313,10 @@ impl Parser<'_> {
 
     fn matcher_reference(&mut self, regex: bool, pattern: Option<&mut String>) -> Result<Expr> {
         let Value::Word(name) = self.tokens[self.index].value else {
-            return Err(self.error(
-                Error::Syntax,
-                "expected a quoted matcher value or WITH name",
-            ));
+            return Err(self.error(Error::Syntax, "expected a quoted string or WITH name"));
         };
         let Some(slot) = self.vm_binding(name)? else {
-            return Err(self.error(Error::Validation, "unbound WITH matcher value"));
+            return Err(self.error(Error::Validation, "unbound WITH string reference"));
         };
         let (reference, binding) = match &self.bindings[slot].1 {
             Binding::Value {
@@ -314,11 +324,14 @@ impl Parser<'_> {
             } => (reference.clone(), Some(value.clone())),
             Binding::Parameter(reference) => (reference.clone(), None),
             Binding::Function(_) => {
-                return Err(self.error(Error::Unsupported, "function in matcher value"))
+                return Err(self.error(Error::Unsupported, "function in a string expression"))
             }
         };
         if reference.0.ty != Type::String {
-            return Err(self.error(Error::Validation, "matcher value requires a string binding"));
+            return Err(self.error(
+                Error::Validation,
+                "expected a string binding in matcher value or join prefix",
+            ));
         }
         if regex {
             let Some(Kind::String(piece)) = binding.as_ref().map(|expr| &expr.0.kind) else {

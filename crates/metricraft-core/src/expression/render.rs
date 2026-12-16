@@ -316,7 +316,19 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
             if let Some(extra) = &binary.extra {
                 if let Some(prefix) = &extra.prefix {
                     emit(Text(" prefix "));
-                    emit(Quoted(prefix));
+                    match prefix {
+                        super::JoinPrefix::Literal(s) => emit(Quoted(s)),
+                        super::JoinPrefix::Expression(expr) => {
+                            emit(Child(expr));
+                            // A final + name followed by ( or { starts the RHS
+                            // in VM. A literal terminator keeps the name inside
+                            // the prefix even if an edit changes the RHS shape.
+                            if matches!(&expr.0.kind, Kind::Binary(b) if !matches!(b.rhs.0.kind, Kind::String(_)))
+                            {
+                                emit(Text(" + \"\""));
+                            }
+                        }
+                    }
                 }
                 for (name, value) in [
                     ("fill_left", extra.fill_left),
@@ -712,6 +724,11 @@ pub(super) fn build_observed(
                     }
                     Kind::Extra(super::Extra::BoundSelector(reference, filters)) => {
                         checks.bound_selector(&scopes, reference, filters)?;
+                    }
+                    Kind::Binary(binary) => {
+                        if let Some(prefix) = binary.prefix_expr() {
+                            checks.matcher_value(&scopes, prefix, false, &mut pattern_bytes)?;
+                        }
                     }
                     Kind::Template(template) => template.check(expr.0.ty, &scopes, &mut checks)?,
                     Kind::Call(name, _) | Kind::Aggregate(name, ..) => {

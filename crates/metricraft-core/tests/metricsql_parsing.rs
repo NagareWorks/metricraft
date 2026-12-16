@@ -376,6 +376,21 @@ fn direct_subqueries_keep_modifier_named_rhs_unambiguous() {
 }
 
 #[test]
+fn join_prefix_is_a_typed_child_in_the_vm_tree() {
+    let query = parse(r#"WITH (s="src") a + on(job) group_right(zone) prefix s+"_" b"#);
+    let join = query.at_path(&[1]).unwrap();
+    assert_eq!(join.children().len(), 3);
+    assert_eq!(join.at_path(&[2]).unwrap().value_type(), "string");
+    let text = query.build(Mode::MetricsQl).unwrap();
+    assert_eq!(query.complexity().output_bytes, text.len());
+    let mut options = BuildOptions::default();
+    options.limits.max_output_bytes = text.len() - 1;
+    assert!(query.build_with_options(Mode::MetricsQl, options).is_err());
+    assert!(query.build(Mode::PromQl).is_err());
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+}
+
+#[test]
 fn filtering_a_rollup_keeps_its_range_type_and_symbol() {
     let query = parse(r#"WITH (m=up[10m] offset 30s) m{job="api"}"#);
     let body = query.at_path(&[1]).unwrap();

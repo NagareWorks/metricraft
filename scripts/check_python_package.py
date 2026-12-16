@@ -85,6 +85,11 @@ except ParseError as error:
     assert (error.kind, error.start, error.end) == ('syntax', 5, 6)
 else:
     raise AssertionError('Installed parser must report structured errors')
+alert = Q.parse('WITH (threshold=10) up > threshold', 'metricsql')
+revised = alert.replace_at([0], Q.from_scalar(20), 'metricsql')
+assert revised.at_path([1]).shares_node(alert.at_path([1]))
+assert alert.build('metricsql') == 'WITH (threshold = 10) ((up > threshold))'
+assert revised.build('metricsql') == 'WITH (threshold = 20) ((up > threshold))'
 base = Q.from_metric('up').where_eq('job', 'api')
 assert Q.__module__ == 'metricraft.builder.query_builder'
 assert not hasattr(base, '__dict__')

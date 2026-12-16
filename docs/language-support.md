@@ -1,6 +1,6 @@
 # Language support
 
-The development branch targets Prometheus **3.16.0** and VictoriaMetrics
+MetriCraft **0.4.0rc0** targets Prometheus **3.16.0** and VictoriaMetrics
 **1.156.0**, whose MetricsQL parser dependency is **v0.87.6**. The catalog covers
 all 91 PromQL functions and 14 aggregates, and all 195 documented MetricsQL
 functions and 37 aggregates in this baseline. Use fluent methods or
@@ -8,7 +8,7 @@ functions and 37 aggregates in this baseline. Use fluent methods or
 
 These are the pinned verification targets, not an unrestricted `>=` version
 promise. The published **0.3.0** package targets Prometheus 3.15.0 /
-VictoriaMetrics 1.153.0; the changes below are unreleased. Older servers support
+VictoriaMetrics 1.153.0. Older servers support
 the subset of calls available in their own version. In particular:
 
 | Capability | Server version and opt-in |
@@ -27,7 +27,7 @@ are rejected in MetricsQL, including through `Q.function()` or nested expression
 Some shared methods also have dialect-specific argument forms; a method without
 an exclusive badge is not a guarantee that every call form works in both languages.
 
-This is a query builder and HTTP client with an unreleased
+The release candidate adds a
 [bounded query parser and immutable AST editing API](query-parsing.md).
 Backend calculations, storage, staleness and native-histogram data handling
 belong to the selected server. Existing query strings can go directly to the client.

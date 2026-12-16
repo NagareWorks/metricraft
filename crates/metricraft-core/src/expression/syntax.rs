@@ -14,6 +14,9 @@ pub(super) enum Extra {
     BoundSelector(Expr, Expr), // binding reference, additional selectors
     Matcher(Expr, String, &'static str, Expr, usize, MatcherMode),
     Duration(String),
+    TemplateNumber(String, f64),
+    BoundRange(Expr, Expr),
+    BoundOffset(Expr, Expr),
     Range(Expr, Expr),
     Subquery(Expr, Expr, Option<Expr>),
     At(Expr, Expr),
@@ -30,6 +33,9 @@ impl Extra {
             Self::FilterRef(..) => "filter_reference",
             Self::BoundSelector(..) => "bound_selector",
             Self::Duration(..) => "duration",
+            Self::TemplateNumber(..) => "number",
+            Self::BoundRange(..) => "range_expression",
+            Self::BoundOffset(..) => "offset_expression",
             Self::Range(..) => "range_expression",
             Self::Subquery(..) => "subquery_expression",
             Self::At(..) => "at_expression",
@@ -44,7 +50,12 @@ impl Extra {
             Self::Matcher(source, _, _, value, ..) | Self::FilterRef(source, value, _) => {
                 vec![source, value]
             }
-            Self::BoundSelector(a, b) | Self::Range(a, b) | Self::At(a, b) | Self::Offset(a, b) => {
+            Self::BoundRange(a, b)
+            | Self::BoundOffset(a, b)
+            | Self::BoundSelector(a, b)
+            | Self::Range(a, b)
+            | Self::At(a, b)
+            | Self::Offset(a, b) => {
                 vec![a, b]
             }
             Self::Subquery(a, b, c) => {
@@ -52,7 +63,7 @@ impl Extra {
                 v.extend(c.as_ref());
                 v
             }
-            Self::Duration(_) => Vec::new(),
+            Self::Duration(_) | Self::TemplateNumber(..) => Vec::new(),
             Self::Suffix(a, _) | Self::Limit(a, _) => vec![a],
         }
     }
@@ -62,14 +73,17 @@ impl Extra {
             Self::Matcher(source, _, _, value, ..) | Self::FilterRef(source, value, _) => {
                 out.extend([source, value])
             }
-            Self::BoundSelector(a, b) | Self::Range(a, b) | Self::At(a, b) | Self::Offset(a, b) => {
-                out.extend([a, b])
-            }
+            Self::BoundRange(a, b)
+            | Self::BoundOffset(a, b)
+            | Self::BoundSelector(a, b)
+            | Self::Range(a, b)
+            | Self::At(a, b)
+            | Self::Offset(a, b) => out.extend([a, b]),
             Self::Subquery(a, b, c) => {
                 out.extend([a, b]);
                 out.extend(c);
             }
-            Self::Duration(_) => {}
+            Self::Duration(_) | Self::TemplateNumber(..) => {}
             Self::Suffix(a, _) | Self::Limit(a, _) => out.push(a),
         }
     }
@@ -92,7 +106,9 @@ impl Extra {
                     _ => emit(Child(filters)),
                 }
             }
-            Self::Duration(text) => emit(Text(text)),
+            Self::Duration(text) | Self::TemplateNumber(text, _) => emit(Text(text)),
+            Self::BoundRange(a, b) => super::render::range_parts(a, Child(b), emit),
+            Self::BoundOffset(a, b) => super::render::offset_parts(a, Child(b), emit),
             Self::Range(a, b) => {
                 emit(Child(a));
                 emit(Text("["));
@@ -207,11 +223,15 @@ pub(super) fn direct_target(expr: &Expr) -> bool {
 // VM adds matchers below a single rollup. An explicit group inside a
 // rollup is significant, so never strip parentheses or descend through calls.
 pub(super) fn metric_source(mut expr: &Expr) -> &Expr {
-    while let Kind::Offset(child, _) | Kind::At(child, _) = &expr.0.kind {
+    while let Kind::Offset(child, _)
+    | Kind::At(child, _)
+    | Kind::Extra(Extra::BoundOffset(child, _)) = &expr.0.kind
+    {
         expr = child;
     }
     match &expr.0.kind {
         Kind::Range(child, _)
+        | Kind::Extra(Extra::BoundRange(child, _))
         | Kind::Subquery {
             child,
             direct: true,
@@ -413,8 +433,37 @@ fn make_matcher(label: &str, op: &str, args: &[Expr], mode: MatcherMode) -> Resu
     ))
 }
 
-// The parser and subtree edits must keep all decimal digits. The builder
-// also accepts numeric nodes but retains its existing u32 input contract.
+pub(super) fn bound_time(source: &Expr, reference: &Expr, offset: bool) -> Result<Expr> {
+    use super::templates::Template;
+    let valid = matches!(&reference.0.kind,Kind::Template(Template::Reference(name,_,kind))
+        if !kind.is_call() && super::parser::names::valid(name,false,true));
+    if !valid || reference.0.ty != Type::Scalar {
+        return Err("expected a scalar WITH duration reference".into());
+    }
+    let (node, ty) = if offset {
+        if !matches!(source.0.ty, Type::Instant | Type::Range) || source.has_time_modifier("offset")
+        {
+            return Err("offset requires a vector without an existing offset".into());
+        }
+        (
+            Extra::BoundOffset(source.clone(), reference.clone()),
+            source.0.ty,
+        )
+    } else {
+        if !matches!(source.0.ty, Type::Instant | Type::Scalar)
+            && !matches!(source.0.kind, Kind::Extra(Extra::BoundSelector(..)))
+        {
+            return Err("range requires a selector or instant expression".into());
+        }
+        (
+            Extra::BoundRange(source.clone(), reference.clone()),
+            Type::Range,
+        )
+    };
+    Ok(Expr::new(Kind::Extra(node), ty, Some(Mode::MetricsQl)))
+}
+
+// Preserve all decimal digits across edits. The builder still accepts u32.
 pub(super) fn aggregate_limit(source: &Expr, limit: i64) -> Result<Expr> {
     if !matches!(source.0.kind, Kind::Aggregate(..)) || limit < 0 {
         return Err("limit requires an aggregation and a nonnegative integer".into());

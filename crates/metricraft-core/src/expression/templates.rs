@@ -60,7 +60,7 @@ pub(super) struct TypeChecks<'a> {
     checked_labels: HashSet<*const super::Node>,
     // Key by declaration slot, not signature: two edited definitions can
     // share their signature but impose different constraints on arguments.
-    selector_params: HashMap<(*const Expr, usize), matchers::Requirements>,
+    argument_requirements: HashMap<(*const Expr, usize), matchers::Requirements>,
     earlier_params: HashSet<&'a str>,
     modifier_labels: HashSet<&'a str>,
     bindings: HashSet<Cow<'a, str>>,
@@ -419,7 +419,7 @@ impl Template {
                                             "invalid template call {name:?}: signature mismatch"
                                         ));
                                     }
-                                    checks.selector_arguments(scopes, value, args)?;
+                                    checks.check_arguments(scopes, value, args)?;
                                     if p.types.is_none() && !args.is_empty() {
                                         checks.dynamic_call = Some(name);
                                     }

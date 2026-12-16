@@ -211,11 +211,19 @@ impl Expr {
                     super::syntax::bound_matcher(label, op, &children)
                 }
                 Extra::Matcher(_, label, op, ..) => apply("match_expr", label, op),
+                Extra::BoundRange(..) => {
+                    super::syntax::bound_time(&children[0], &children[1], false)
+                }
+                Extra::BoundOffset(..) => {
+                    super::syntax::bound_time(&children[0], &children[1], true)
+                }
                 Extra::Range(..) => apply("range_expr", "", ""),
                 Extra::Subquery(..) => apply("subquery_expr", "", ""),
                 Extra::Offset(..) => apply("offset_expr", "", ""),
                 Extra::At(..) => apply("at_expr", "", ""),
-                Extra::Duration(_) => Err("duration literals have no expression children".into()),
+                Extra::Duration(_) | Extra::TemplateNumber(..) => {
+                    Err("literal has no expression children".into())
+                }
                 Extra::Suffix(_, name) => unary(name, "", ""),
                 Extra::Limit(_, limit) => super::syntax::aggregate_limit(&children[0], *limit),
             },

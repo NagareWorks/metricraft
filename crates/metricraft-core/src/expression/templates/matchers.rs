@@ -8,6 +8,7 @@ use crate::expression::{parser::regex, syntax};
 pub(super) struct Requirements {
     metric: bool,
     labels: bool,
+    duration: bool,
     single: bool,
     bare: bool,
     filters: bool,
@@ -31,12 +32,12 @@ impl<'a> TypeChecks<'a> {
             single: count > 1 && empty < count,
             ..Requirements::default()
         };
-        self.require_selector(scopes, reference, required)?;
+        self.require_argument(scopes, reference, required)?;
         self.filtered_metric = true;
         self.validate()
     }
 
-    pub(super) fn selector_arguments(
+    pub(super) fn check_arguments(
         &mut self,
         scopes: &[Scope<'a>],
         decl: &Expr,
@@ -44,21 +45,36 @@ impl<'a> TypeChecks<'a> {
     ) -> Result<()> {
         for (index, arg) in args.iter().enumerate() {
             if let Some(mut required) = self
-                .selector_params
+                .argument_requirements
                 .get(&(decl as *const Expr, index))
                 .copied()
             {
                 // VM can attach filters through one rollup. Once a forwarding
                 // call supplies that layer, all outer arguments must be bare.
                 let mut target = arg;
-                if !required.filters && !required.bare && !required.labels {
+                if !required.filters && !required.bare && !required.labels && !required.duration {
                     target = syntax::metric_source(arg);
                     required.bare = !target.shares_node(arg);
                 }
-                self.require_selector(scopes, target, required)?;
+                self.require_argument(scopes, target, required)?;
             }
         }
         Ok(())
+    }
+
+    pub(in crate::expression) fn duration_reference(
+        &mut self,
+        scopes: &[Scope<'a>],
+        reference: &'a Expr,
+    ) -> Result<()> {
+        self.require_argument(
+            scopes,
+            reference,
+            Requirements {
+                duration: true,
+                ..Requirements::default()
+            },
+        )
     }
 
     pub(in crate::expression) fn label_parameter(
@@ -73,7 +89,7 @@ impl<'a> TypeChecks<'a> {
             }
             _ => return Err("expected a WITH label parameter or an empty list".into()),
         }
-        self.require_selector(
+        self.require_argument(
             scopes,
             reference,
             Requirements {
@@ -92,10 +108,10 @@ impl<'a> TypeChecks<'a> {
             filters: true,
             ..Requirements::default()
         };
-        self.require_selector(scopes, reference, required)
+        self.require_argument(scopes, reference, required)
     }
 
-    fn require_selector(
+    fn require_argument(
         &mut self,
         scopes: &[Scope<'a>],
         value: &'a Expr,
@@ -103,9 +119,10 @@ impl<'a> TypeChecks<'a> {
     ) -> Result<()> {
         let target = match binding(scopes, value) {
             Some(Target::Parameter(decl, index)) => {
-                let slot = self.selector_params.entry((decl, index)).or_default();
+                let slot = self.argument_requirements.entry((decl, index)).or_default();
                 slot.metric |= required.metric;
                 slot.labels |= required.labels;
+                slot.duration |= required.duration;
                 slot.single |= required.single;
                 slot.filters |= required.filters;
                 slot.bare |= required.bare;
@@ -115,6 +132,15 @@ impl<'a> TypeChecks<'a> {
             None if required.filters => return Err("unbound WITH filter reference".into()),
             None => return Err("unbound WITH metric reference".into()),
         };
+        if required.duration
+            && !matches!(
+                target.0.kind,
+                Kind::Extra(syntax::Extra::Duration(_) | syntax::Extra::TemplateNumber(..))
+            )
+            && !matches!(target.0.kind, Kind::Number(n) if n.is_finite() && !n.is_sign_negative())
+        {
+            return Err("WITH duration requires a nonnegative number or duration literal".into());
+        }
         if required.labels
             && self
                 .checked_labels

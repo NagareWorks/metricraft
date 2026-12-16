@@ -304,7 +304,7 @@ pub(super) fn inspect(
                             None => out.write_str(",\"matcher\":null")?,
                         }
                     }
-                    Kind::Number(n) => {
+                    Kind::Number(n) | Kind::Extra(super::Extra::TemplateNumber(_, n)) => {
                         out.write_str(",\"value\":")?;
                         if n.is_finite() {
                             write!(out, "{n}")?;

@@ -27,6 +27,23 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn bound_duration_windows_are_shared_children() {
+    let query = parse("WITH (w=5m) m[w] offset w");
+    let body = query.at_path(&[1]).unwrap();
+    assert!(body
+        .at_path(&[1])
+        .unwrap()
+        .shares_node(&body.at_path(&[0, 1]).unwrap()));
+    let text = query.build(Mode::MetricsQl).unwrap();
+    assert_eq!(
+        query.complexity_for(Mode::MetricsQl).output_bytes,
+        text.len()
+    );
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    assert!(query.build(Mode::PromQl).is_err());
+}
+
+#[test]
 fn vm_duration_scalar_is_a_unit_preserving_leaf() {
     let duration = parse("1m30.5s2i");
     assert_eq!(duration.node_kind(), "duration");

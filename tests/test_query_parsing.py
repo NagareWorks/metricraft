@@ -163,6 +163,23 @@ def test_timestamp_capture_is_rejected_during_parsing_and_editing(name):
     assert source.replace_at([0, 0], Q.parse("up @ 1")).at_path([1]).shares_node(source.at_path([1]))
 
 
+def test_regex_parameters_are_checked_at_each_call_and_after_forwarding():
+    query = Q.parse('WITH (f(s)=up{job=~s},g(t)=f(t)) g("a")+g("b")', "metricsql")
+    for path in ([2, 0, 0], [2, 1, 0]):
+        with pytest.raises(ValueError, match="regex"):
+            query.replace_at(path, Q.from_string("["))
+    changed = query.replace_at([2, 0, 0], Q.from_string("api|worker"))
+    assert changed.at_path([0]).shares_node(query.at_path([0]))
+    assert changed.at_path([1]).shares_node(query.at_path([1]))
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+    joined = Q.parse('WITH (f(a,b)=up{job=~a+b}) f("[","a]")', "metricsql")
+    with pytest.raises(ValueError, match="regex"):
+        joined.replace_at([1, 1], Q.from_string("a"))
+    nested = Q.parse('WITH (f(s)=WITH (a=s) up{job=~a}) f("api")', "metricsql")
+    with pytest.raises(ValueError, match="regex"):
+        nested.replace_at([1, 0], Q.from_string("["))
+
+
 def test_regex_alias_targets_are_checked_in_the_scope_of_the_declaration():
     source = 'WITH (r="a.*", s=r) WITH (r="[") up{job=~s}'
     query = Q.parse(source, "metricsql")

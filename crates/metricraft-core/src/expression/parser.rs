@@ -149,10 +149,12 @@ impl Expr {
                 "unexpected or unsupported trailing input",
             ));
         }
-        expr.build_with_options(mode, options.build)
-            .map_err(|message| {
-                ParseError::kind(ParseErrorKind::Validation, 0, source.len(), message)
-            })?;
+        let mut budget = regex::Budget::new(
+            options.build.limits.max_output_bytes,
+            options.max_work - parser.work,
+        );
+        super::render::emit(&expr, mode, options.build, |_, _| Ok(()), &mut budget)
+            .map_err(|message| ParseError::kind(budget.kind, 0, source.len(), message))?;
         Ok(expr)
     }
 }

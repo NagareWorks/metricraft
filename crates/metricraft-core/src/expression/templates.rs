@@ -50,6 +50,7 @@ impl Signature {
 #[derive(Default)]
 pub(super) struct TypeChecks<'a> {
     inferred: bool,
+    patterns: matchers::patterns::Patterns<'a>,
     deferred: HashSet<*const Expr>,
     dynamic_reference: Option<&'a str>,
     dynamic_call: Option<&'a str>,
@@ -435,6 +436,7 @@ impl Template {
         ty: Type,
         scopes: &[Scope<'a>],
         checks: &mut TypeChecks<'a>,
+        budget: &mut super::parser::regex::Budget,
     ) -> Result<()> {
         match self {
             Self::Definition(..) => {
@@ -485,6 +487,7 @@ impl Template {
                                         ));
                                     }
                                     checks.check_arguments(scopes, value, args)?;
+                                    checks.patterns.call(scopes, value, args, budget)?;
                                     if p.types.is_some() {
                                         return checks.validate();
                                     }
@@ -515,6 +518,7 @@ impl Template {
                     *checks = TypeChecks::default();
                 }
                 for (name, value) in bindings {
+                    checks.patterns.reset(value);
                     checks.deferred.remove(&(value as *const Expr));
                     let function = matches!(&value.0.kind, Kind::Template(Self::Definition(sig, _))
                         if sig.types.is_some() && !sig.names.is_empty());

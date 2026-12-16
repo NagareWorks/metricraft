@@ -27,6 +27,40 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn forwarding_patterns_consumes_the_build_budget() {
+    let source = format!(
+        r#"WITH (f(s)=up{{job=~s+s+s}},g(t)=f(t)+f(t)) g("{}")"#,
+        "a".repeat(96)
+    );
+    let expr = parse(&source);
+    let mut options = BuildOptions::default();
+    options.limits.max_output_bytes = expr.complexity().output_bytes;
+    assert!(expr
+        .build_with_options(Mode::MetricsQl, options)
+        .unwrap_err()
+        .contains("regex"));
+    for opts in [
+        ParseOptions {
+            build: options,
+            ..Default::default()
+        },
+        ParseOptions {
+            max_work: 5000,
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            Expr::parse_with_options(&source, Mode::MetricsQl, opts)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Limit
+        );
+    }
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+}
+
+#[test]
 fn regex_aliases_preserve_offsets_and_work_limits() {
     let invalid = r#"WITH (first="[", next=first) up{job=~next}"#;
     let error = Expr::parse(invalid, Mode::MetricsQl).unwrap_err();
@@ -948,7 +982,6 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
         r#"WITH (x = {}) x{job="api"}"#,
         r#"WITH (s = "api") {__name__=s}"#,
-        r#"WITH (f(s) = up{job=~s}) f("a.*")"#,
         "WITH (x = job) sum by(x) (up)",
         "WITH (abs = up) ABS(other)",
         "WITH (start = 123) up @ START()",

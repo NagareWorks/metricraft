@@ -434,8 +434,8 @@ assert updated.at_path([1, 1, 0]).shares_node(query.at_path([1, 1, 0]))
 
 For `=` and `!=`, a fragment can also be a string parameter. For `=~` and
 `!~`, use a quoted string or an alias such as `WITH (r="api.*", s=r) up{job=~s}`.
-MetriCraft
-validates the joined pattern after parsing and after each edit. For example,
+MetriCraft validates the joined pattern after parsing and after each edit.
+For example,
 `WITH (s="ab") up{job=~"["+s+"]"}` matches either `a` or `b`. The total size of
 joined patterns after substitution is bounded by `max_output_bytes`.
 
@@ -455,8 +455,13 @@ both expose just the step at child 1.
 
 Duration bindings can also alias earlier durations, as in `WITH (w=5m, y=w) up[y]`.
 
-Regex parameters, dynamic metric names,
-and grouping or limits on overridden aggregate calls remain unsupported.
+The parser validates regex parameters at every call. In
+`WITH (f(a,b)=up{job=~a+b}) f("[","a]")`, the complete pattern is `[a]`.
+Use literal arguments, aliases of string literals, or concatenated arguments.
+The output budget also limits the work of forwarding pattern fragments.
+
+Dynamic metric names and grouping or limits on overridden aggregate calls
+remain unsupported.
 When editing a selector with bound filters, keep `__name__` values literal.
 An explicit metric and exact name filters must agree within each `or` branch.
 Avoid grouped strings anywhere inside a `WITH` that substitutes label values.

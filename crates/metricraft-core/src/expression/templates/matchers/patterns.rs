@@ -17,14 +17,18 @@ pub(super) fn collect<'a>(
     out: &mut Vec<Piece<'a>>,
     budget: &mut regex::Budget,
 ) -> Result<bool> {
-    let mut pending = vec![(value, (scopes.len(), usize::MAX))];
+    let mut pending = vec![(value, (scopes.len(), usize::MAX), 0)];
+    let mut nested = Vec::new();
     let mut computed = false;
-    while let Some((mut term, mut before)) = pending.pop() {
+    while let Some((mut term, mut before, depth)) = pending.pop() {
+        // A sibling may need a local scope that the previous fragment
+        // skipped while following an alias. Restore its stack depth first.
+        nested.truncate(depth);
         if let Kind::Template(Template::Reference(name, args, kind)) = &term.0.kind {
             if !args.is_empty() || *kind == super::super::ReferenceKind::DeferredCall {
                 return Err("expected a string fragment".into());
             }
-            match locate_slot(scopes, name, true, &mut before, |units| {
+            match locate_slot(scopes, &nested, name, true, &mut before, |units| {
                 budget.charge(
                     units,
                     units,
@@ -44,7 +48,20 @@ pub(super) fn collect<'a>(
             Kind::Binary(binary) if term.0.ty == super::super::Type::String => {
                 budget.charge(2, 2, "computed string fragments exceed max_output_bytes")?;
                 computed = true;
-                pending.extend([(&binary.rhs, before), (&binary.lhs, before)]);
+                pending.extend([(&binary.rhs, before, depth), (&binary.lhs, before, depth)]);
+            }
+            Kind::Template(Template::With(bindings, body)) => {
+                budget.charge(1, 1, "nested string scopes exceed max_output_bytes")?;
+                computed = true;
+                nested.push(super::Nested {
+                    bindings,
+                    outer: before,
+                });
+                pending.push((
+                    body,
+                    (scopes.len() + nested.len(), usize::MAX),
+                    nested.len(),
+                ));
             }
             _ => return Err("expected a string literal or parameter".into()),
         }

@@ -137,6 +137,37 @@ impl<'a> Parser<'a> {
         Ok(name)
     }
 
+    fn vm_selector_flags(&mut self, value: &Expr, bare: bool) -> Result<(bool, bool)> {
+        if let super::super::Kind::Template(Template::Reference(alias, args, _)) = &value.0.kind {
+            if args.is_empty() {
+                let target = self.vm_value_slot(alias)?.map(|i| &self.bindings[i].1);
+                match target {
+                    Some(Binding::Value {
+                        filter_list,
+                        direct_selector,
+                        ..
+                    }) => return Ok((*filter_list, *direct_selector)),
+                    Some(Binding::Parameter(reference)) => {
+                        // Record the use now. Validate the actual selector at each call.
+                        use super::super::Type;
+                        return Ok((
+                            reference.0.ty == Type::Instant,
+                            matches!(reference.0.ty, Type::Instant | Type::Range),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok((
+            bare && syntax::is_filter_list(value),
+            matches!(
+                syntax::selector_counts(syntax::metric_source(value)),
+                Some((_, 0))
+            ),
+        ))
+    }
+
     pub(super) fn vm_with(&mut self, start: usize, depth: usize) -> Result<Expr> {
         let groups = self.grouped_strings;
         let matchers = self.matcher_references;
@@ -162,19 +193,19 @@ impl<'a> Parser<'a> {
                 self.expect("=")?;
                 // VM expands filter lists before unwrapping parentheses.
                 let bare = self.is("{");
-                let direct = bare || matches!(self.current().value, Value::Word(_));
+                let direct =
+                    bare || matches!(self.current().value, Value::Word(_) | Value::Escaped(_));
                 let first = self.index;
                 let mut value = self.template_argument(depth + 1)?;
                 // Grouping survives VM substitution through a forwarded argument.
                 if self.grouped_template_value(first, &value) {
                     value = self.apply(at, "parenthesize", "", "", &[value])?;
                 }
-                let filter_list = bare && syntax::is_filter_list(&value);
-                let direct_selector = direct
-                    && matches!(
-                        syntax::selector_counts(syntax::metric_source(&value)),
-                        Some((_, 0))
-                    );
+                let (filter_list, direct_selector) = if direct {
+                    self.vm_selector_flags(&value, bare)?
+                } else {
+                    (false, false)
+                };
                 let reference =
                     self.vm_value(at..self.tokens[self.index - 1].end, name, value.0.ty)?;
                 Binding::Value {

@@ -332,7 +332,7 @@ unnamed filter set as a parameter,
 including an empty set. A forwarded parameter must meet the requirements
 of every use in the called function. If an inner call adds a time modifier
 to the metric argument, pass the outer selector without time modifiers.
-Filter aliases remain unsupported.
+A filter list can be forwarded by name, as in `WITH (f={job="api"}, g=f) up{g}`.
 
 ### Filter a bound metric
 
@@ -353,7 +353,9 @@ A `bound_selector` holds the reference at child 0 and the additional filters at
 child 1. Bind a direct, nonempty selector. Either side can use `or`, but only
 one side at a time. Repeated labels add constraints. An empty binding such as
 `m={}` is rejected because VM can discard the additional filters. Keep an exact
-`__name__` in the binding. Filtering an alias is unsupported.
+`__name__` in the binding. Aliases such as `WITH (m=up, a=m) a{job="api"}`
+resolve at the declaration of each alias, including after a nested binding
+shadows the original name.
 
 An exact `__name__` can also name a binding. For example, the parser reads
 `WITH (m=up) {__name__="m",job="api"}` as `WITH (m=up) m{job="api"}`.
@@ -450,7 +452,9 @@ For `up[w:step]`, the window and step references are children 1 and 2.
 Omitted and literal intervals take no slot, so `up[5m:step]` and `up[:step]`
 both expose just the step at child 1.
 
-Regex aliases and parameters, dynamic metric names, chained duration aliases,
+Duration bindings can also alias earlier durations, as in `WITH (w=5m, y=w) up[y]`.
+
+Regex aliases and parameters, dynamic metric names,
 and grouping or limits on overridden aggregate calls remain unsupported.
 When editing a selector with bound filters, keep `__name__` values literal.
 An explicit metric and exact name filters must agree within each `or` branch.

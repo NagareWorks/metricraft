@@ -376,6 +376,23 @@ fn direct_subqueries_keep_modifier_named_rhs_unambiguous() {
 }
 
 #[test]
+fn zero_argument_functions_keep_typed_bodies_and_accept_bare_references() {
+    for query in [
+        "WITH () up",
+        "WITH (x()=2) x + x()",
+        "WITH (x=up, f(y)=y()) f(x())",
+        r#"WITH (s()="api") up{job=s}"#,
+        r#"WITH (m()=up[1m]) rate(m{job="api"})"#,
+    ] {
+        let root = parse(query);
+        let text = root.build(Mode::MetricsQl).unwrap();
+        assert_eq!(root.complexity().output_bytes, text.len());
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+        assert!(root.build(Mode::PromQl).is_err());
+    }
+}
+
+#[test]
 fn join_prefix_is_a_typed_child_in_the_vm_tree() {
     let query = parse(r#"WITH (s="src") a + on(job) group_right(zone) prefix s+"_" b"#);
     let join = query.at_path(&[1]).unwrap();

@@ -5,6 +5,22 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'with () x',
+    'with (ct={job="test"}) a{ct} + ct() + ceil({ct="x"})',
+    'with (x() = y+1) x',
+    'with (x() = {b="c"}) foo{x}',
+    'WITH () up',
+    'WITH (m=up) m() + m',
+    'WITH (x()=2) vector(x) + vector(x())',
+    'WITH (s()="api") up{job=s}',
+    'WITH (q()=up) q{a="b"}',
+    'WITH (q()=up[1m]) rate(q{job="api"})',
+    'WITH (q()=up) q + q()',
+    'WITH (q()=up) down',
+    'WITH (q=up) (WITH () q())',
+    'WITH (f(x)=x()) f(up)',
+    'WITH (q()={job="api"},f(x)=up{x}) f(q)',
+    'WITH (q()="a") up{job=~q}',
     'with (f(x)=a + on() group_left(a,b) prefix x b) f("bar")',
     'with (f(x)=a + on() group_left(a,b) prefix x+"foo" b) f("bar")',
     'with (f(x)=a + on() group_left(a,b) prefix "foo"+x b) f("bar")',
@@ -208,6 +224,12 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH ()',
+    'WITH (x()=1) x(2)',
+    'WITH (x=1) x(1)',
+    'WITH (x()=abs(up)) x{a="b"}',
+    'WITH (s()=2) up{job=s}',
+    'WITH (f(x)=x(1)) f(up)',
     'a + on() group_left() prefix p b',
     'a + on() group_left() prefix 42 b',
     'a + on() group_left() prefix ("x") b',
@@ -304,7 +326,6 @@ UNSUPPORTED = [
     'WITH (m=up,a=m) a{job="api"}',
     'WITH (f={job="api"},g=f) up{g}', 'WITH (f={__name__=~"u.*"}) up{f}',
     'WITH (f(x) = x) f(up) + f(2)', 'WITH (f(x) = x) up',
-    'WITH () up',
     'WITH (x = up) {__name__="x"}', 'WITH (s = "api") {__name__=s}',
     'WITH (f(s)=up{job=~s+"x"}) f("a")', 'WITH (s="x",t=s) up{job!~"x"+t}',
     'WITH (f(s)=up{job=~s}) f("a.*")', 'WITH (s="api",t=s) up{job!~t}',
@@ -375,6 +396,7 @@ def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        ('WITH (s()={job="api"}) sum(mc_temperature{s})', [({}, 30)]),
         ('WITH (m=mc_requests_total[5m]) sum(rate(m{status="500",job="api"}))', [({}, 2)]),
         ('WITH (pick(m, tags)=m{tags}) sum(pick(mc_temperature,{job="api"}))', [({}, 30)]),
         ('WITH (pick(m)=m{job="api"}) sum(pick(mc_temperature))', [({}, 30)]),

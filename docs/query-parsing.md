@@ -425,7 +425,9 @@ joined patterns after substitution is bounded by `max_output_bytes`.
 When a function shadows an aggregate, an unmodified call such as
 `WITH (sum(x)=x) sum(up)` resolves to the template. The renderer escapes
 the call name to disambiguate it. Empty aggregate calls like `sum()` can be
-parsed and edited. A backend can still reject them during evaluation.
+parsed and edited. The parser also preserves mixed addition such as
+`WITH (s="api") up + s`. A backend can reject these expressions during
+evaluation even when the syntax is valid.
 
 A window or offset can refer to a nonnegative number or duration binding,
 as in `WITH (w=5m) rate(requests_total[w] offset w)`. Each bound modifier

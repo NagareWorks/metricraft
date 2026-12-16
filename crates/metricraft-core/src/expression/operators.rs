@@ -44,6 +44,31 @@ pub(super) fn is_name(op: &str) -> bool {
     )
 }
 
+// VM accepts a vector plus a string in its expression grammar. This is
+// parser-only syntax, separate from string concatenation and builder math.
+pub(super) fn vm_string_sum(lhs: &Expr, rhs: &Expr) -> Option<Expr> {
+    if !matches!(
+        (lhs.0.ty, rhs.0.ty),
+        (Type::String, Type::Instant) | (Type::Instant, Type::String)
+    ) {
+        return None;
+    }
+    Some(Expr::new(
+        Kind::Binary(Binary {
+            strings: Default::default(),
+            op: "+".into(),
+            lhs: lhs.clone(),
+            rhs: rhs.clone(),
+            return_bool: false,
+            matching: None,
+            grouping: None,
+            extra: None,
+        }),
+        Type::Instant,
+        Some(Mode::MetricsQl),
+    ))
+}
+
 pub(super) fn apply(op: &str, a: &str, args: &[Expr]) -> Result<Expr> {
     let arity = |n| {
         if args.len() == n {

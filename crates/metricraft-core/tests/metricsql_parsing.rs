@@ -27,6 +27,17 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn mixed_addition_stays_out_of_promql_and_builder_math() {
+    let source = r#"up + ("a" + "b")"#;
+    let query = parse(source);
+    assert!(Expr::parse(source, Mode::PromQl).is_err());
+    assert!(query.build(Mode::PromQl).is_err());
+    let text = query.build(Mode::MetricsQl).unwrap();
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    assert!(Expr::apply("+", "", "", &[parse("up"), parse(r#""a""#)]).is_err());
+}
+
+#[test]
 fn builtins_remain_visible_during_template_definition() {
     for source in [
         "WITH (now(a)=now()+a) now(1)",

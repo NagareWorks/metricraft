@@ -163,6 +163,23 @@ def test_timestamp_capture_is_rejected_during_parsing_and_editing(name):
     assert source.replace_at([0, 0], Q.parse("up @ 1")).at_path([1]).shares_node(source.at_path([1]))
 
 
+def test_mixed_addition_keeps_the_grouped_string_after_vector_edits():
+    query = Q.parse('WITH (s="a") up + (s+"c")', "metricsql")
+    edited = query.replace_at([1, 0], Q.from_metric("down"))
+    assert edited.at_path([1, 1]).shares_node(query.at_path([1, 1]))
+    assert 'down + (s + "c")' in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
+@pytest.mark.parametrize("name", ["on", "ignoring", "bool", "On", "BOOL"])
+def test_mixed_addition_protects_edited_string_references(name):
+    query = Q.parse(f'WITH ({name}="a", t={name}) up + t', "metricsql")
+    edited = query.replace_at([2, 1], query.at_path([1]))
+    assert edited.at_path([2, 0]).shares_node(query.at_path([2, 0]))
+    assert f"up + ({name})" in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
 def test_lexical_builtin_shadowing_rechecks_edited_arguments():
     query = Q.parse("WITH (abs(x)=abs(x)+1) abs(up)", "metricsql")
     changed = query.replace_at([1, 0], Q.from_metric("down"))

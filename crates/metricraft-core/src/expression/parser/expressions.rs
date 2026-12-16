@@ -31,6 +31,51 @@ fn substitution_group(value: &Expr) -> bool {
 }
 
 impl Parser<'_> {
+    fn vm_shadowed_aggregate(
+        &mut self,
+        slot: usize,
+        start: usize,
+        keyword: &str,
+        depth: usize,
+    ) -> Result<Expr> {
+        // VM parses grouping and limits, then substitutes a
+        // same-named template before applying either modifier.
+        let prefix = self.vm_shadowed_grouping()?;
+        if !self.is("(") {
+            return Err(self.error(Error::Syntax, "expected an aggregate argument list"));
+        }
+        let Some(expr) = self.vm_template_at(slot, start, keyword, depth)? else {
+            return Err(self.error(
+                Error::Validation,
+                "invalid argument count for WITH aggregate",
+            ));
+        };
+        let grouping = if prefix.is_none() {
+            self.vm_shadowed_grouping()?
+        } else {
+            prefix
+        };
+        let limit = self.vm_limit()?.map(|(_, n)| n);
+        if grouping.is_none() && limit.is_none() {
+            return Ok(expr);
+        }
+        use super::super::templates::{AggregateModifiers, ReferenceKind, Template};
+        let Kind::Template(Template::Reference(name, args, kind)) = &expr.0.kind else {
+            unreachable!()
+        };
+        let metadata = AggregateModifiers {
+            grouping,
+            limit,
+            called: kind.is_call(),
+        };
+        let modified = ReferenceKind::Aggregate(std::sync::Arc::new(metadata)).reference(
+            name,
+            args.clone(),
+            expr.0.ty,
+        );
+        self.checked_expr(start, self.tokens[self.index - 1].end, modified)
+    }
+
     pub(super) fn expression(&mut self, minimum: i8, depth: usize) -> Result<Expr> {
         self.expression_tail(minimum, depth).map(|(expr, _)| expr)
     }
@@ -256,13 +301,21 @@ impl Parser<'_> {
                 if call && !self.bindings.is_empty() {
                     // VM normalizes unescaped aggregate names before lookup.
                     // A matching template takes precedence over a builtin.
-                    if self.is("(") {
-                        let target = if aggregate { &keyword } else { &name };
-                        if let Some(expr) = self.vm_template_call(start, target, depth)? {
+                    if aggregate {
+                        if let Some(slot) = self.vm_binding(&keyword)? {
+                            return self.vm_shadowed_aggregate(slot, start, &keyword, depth);
+                        }
+                        // The normalized name has already been checked.
+                        if name != keyword && self.vm_binding(&name)?.is_some() {
+                            return Err(self
+                                .error(Error::Unsupported, "WITH binding conflicts with a call"));
+                        }
+                    } else {
+                        if let Some(expr) = self.vm_template_call(start, &name, depth)? {
                             return Ok(expr);
                         }
+                        self.vm_check_call(&name, &keyword)?;
                     }
-                    self.vm_check_call(&name, &keyword)?;
                 }
                 if aggregate && call {
                     let grouping = self.grouping()?;
@@ -290,18 +343,9 @@ impl Parser<'_> {
                     } else {
                         expr
                     };
-                    if self.mode != Mode::MetricsQl || !self.eat("limit") {
+                    let Some((end, limit)) = self.vm_limit()? else {
                         return Ok(expr);
-                    }
-                    // VM uses strconv.Atoi on one decimal token, including
-                    // leading zeroes. Never round a limit through f64.
-                    let token = self.current();
-                    let limit = token.text().parse::<i64>().map_err(|_| {
-                        self.error(Error::Syntax, "expected a decimal integer after limit")
-                    })?;
-                    let end = token.end;
-                    self.charge(token.text().len() + 1)?;
-                    self.index += 1;
+                    };
                     let limited = syntax::aggregate_limit(&expr, limit)
                         .map_err(|message| self.error(Error::Validation, message))?;
                     return self.checked_expr(start, end, limited);
@@ -453,6 +497,22 @@ impl Parser<'_> {
             }
         }
         Ok(args)
+    }
+
+    // VM uses strconv.Atoi on a decimal token, including leading zeroes.
+    fn vm_limit(&mut self) -> Result<Option<(usize, i64)>> {
+        if self.mode != Mode::MetricsQl || !self.eat("limit") {
+            return Ok(None);
+        }
+        let token = self.current();
+        let limit = token
+            .text()
+            .parse::<i64>()
+            .map_err(|_| self.error(Error::Syntax, "expected a decimal integer after limit"))?;
+        let end = token.end;
+        self.charge(token.text().len() + 1)?;
+        self.index += 1;
+        Ok(Some((end, limit)))
     }
 
     fn grouping(&mut self) -> Result<Option<(String, Vec<Expr>)>> {

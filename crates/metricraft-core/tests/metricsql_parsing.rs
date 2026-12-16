@@ -27,6 +27,34 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn ordinary_aggregates_in_large_with_scopes_fit_the_default_work_budget() {
+    let bindings = (0..100)
+        .map(|i| format!("v{i}=1"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let calls = vec!["sum()"; 900].join(",");
+    let expr = parse(&format!("WITH ({bindings}) ({calls})"));
+    assert_eq!(expr.at_path(&[100]).unwrap().children().len(), 900);
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+}
+
+#[test]
+fn shadowed_aggregates_preserve_modifier_metadata() {
+    for source in [
+        "WITH (sum(x)=x) sum by(job)(up)",
+        "WITH (sum(x)=x) sum(up) without(job) limit 8",
+    ] {
+        let expr = parse(source);
+        let text = expr.build(Mode::MetricsQl).unwrap();
+        assert!(text.contains(" by (job)") || text.contains(" without (job) limit 8"));
+        assert_eq!(expr.complexity().output_bytes, text.len());
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    }
+    assert!(Expr::parse("WITH (sum(x)=x) sum(up) by(,)", Mode::MetricsQl).is_err());
+}
+
+#[test]
 fn computed_names_are_charged_before_concatenating() {
     let source = format!(r#"WITH (s="{}") {{__name__=s+s+s}}"#, "a".repeat(96));
     let expr = parse(&source);

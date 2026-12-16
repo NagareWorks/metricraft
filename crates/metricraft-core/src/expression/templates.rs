@@ -206,18 +206,29 @@ impl<'a> TypeChecks<'a> {
 
 // A parsed call requires a typed definition even after it is detached,
 // edited, or rebound by the builder.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct AggregateModifiers {
+    pub(super) grouping: Option<(bool, Vec<String>)>,
+    pub(super) limit: Option<i64>,
+    pub(super) called: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum ReferenceKind {
     Value,
     ParsedValue,
     Call,
     InferredCall,
     DeferredCall,
+    Aggregate(Arc<AggregateModifiers>),
 }
 
 impl ReferenceKind {
-    pub(super) fn is_call(self) -> bool {
-        matches!(self, Self::Call | Self::InferredCall | Self::DeferredCall)
+    pub(super) fn is_call(&self) -> bool {
+        matches!(
+            self,
+            Self::Call | Self::InferredCall | Self::DeferredCall | Self::Aggregate(_)
+        )
     }
 
     pub(super) fn reference(self, name: &str, args: Vec<Expr>, ty: Type) -> Expr {
@@ -393,6 +404,22 @@ impl Template {
                         emit(Child(arg));
                     }
                     emit(Text(")"));
+                    if let ReferenceKind::Aggregate(modifiers) = kind {
+                        if let Some((without, labels)) = &modifiers.grouping {
+                            emit(Text(if *without { " without (" } else { " by (" }));
+                            for (i, name) in labels.iter().enumerate() {
+                                if i > 0 {
+                                    emit(Text(", "));
+                                }
+                                emit(Symbol(name));
+                            }
+                            emit(Text(")"));
+                        }
+                        if let Some(n) = modifiers.limit {
+                            emit(Text(" limit "));
+                            emit(Integer(n));
+                        }
+                    }
                 }
             }
             Self::Definition(_, body) => emit(Child(body)),
@@ -456,7 +483,10 @@ impl Template {
                     }
                     return checks.defer(scopes);
                 }
-                let called = kind.is_call();
+                let called = match kind {
+                    ReferenceKind::Aggregate(modifiers) => modifiers.called,
+                    _ => kind.is_call(),
+                };
                 for scope in scopes.iter().rev() {
                     match scope {
                         Scope::Parameters(params, _) if !called || params.types.is_some() => {
@@ -483,7 +513,11 @@ impl Template {
                                     };
                                     if !called && (p.types.is_none() || !p.names.is_empty())
                                         || expected.is_none()
-                                        || *kind == ReferenceKind::InferredCall && p.types.is_none()
+                                        || matches!(
+                                            kind,
+                                            ReferenceKind::InferredCall
+                                                | ReferenceKind::Aggregate(_)
+                                        ) && p.types.is_none()
                                         || p.types.is_some() && expected != Some(ty)
                                     {
                                         return Err(format!(

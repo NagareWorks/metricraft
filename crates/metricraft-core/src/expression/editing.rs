@@ -261,7 +261,9 @@ impl Expr {
                 Extra::Limit(_, limit) => super::syntax::aggregate_limit(&children[0], *limit),
             },
             Kind::Template(template) => match template {
-                Template::Reference(name, _, kind) => Ok(kind.reference(name, children, self.0.ty)),
+                Template::Reference(name, _, kind) => {
+                    Ok(kind.clone().reference(name, children, self.0.ty))
+                }
                 Template::Definition(signature, _) => Ok(signature.define(children[0].clone())),
                 Template::With(bindings, _) => {
                     let body = children.pop().unwrap();

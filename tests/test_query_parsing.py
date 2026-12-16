@@ -1,6 +1,7 @@
 """Public parsing, ownership, explicit budgets and compatibility contracts."""
 import copy
 import gc
+import json
 import pickle
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from types import SimpleNamespace
@@ -285,6 +286,33 @@ def test_explicit_bound_name_shares_the_metric_and_preserves_filter_edits():
     assert Q.parse(edited.build(), "metricsql").build() == edited.build()
     with pytest.raises(ValueError):
         query.replace_at([0], Q.parse("abs(up)", "metricsql"))
+
+
+def test_with_windows_and_offsets_reuse_the_reference_and_revalidate_replacements():
+    query = Q.parse("WITH (w=5m) w + m[w] offset w", "metricsql")
+    reference = query.at_path([1, 0])
+    assert reference.shares_node(query.at_path([1, 1, 0, 1]))
+    assert reference.shares_node(query.at_path([1, 1, 1]))
+    edited = query.replace_at([0], Q.parse("2i", "metricsql"))
+    assert edited.at_path([1]).shares_node(query.at_path([1]))
+    assert "w = 2i" in edited.build()
+    with pytest.raises(ValueError, match="duration"):
+        query.replace_at([0], Q.parse("1 + 2", "metricsql"))
+    call = Q.parse("WITH (f(w)=m[w], g(x)=f(x)) g(5m)", "metricsql")
+    with pytest.raises(ValueError, match="duration"):
+        call.replace_at([2, 0], Q.parse("now()", "metricsql"))
+
+
+def test_with_numeric_window_keeps_its_original_decimal_seconds():
+    query = Q.parse("WITH (w=010) w + rate(up[w] offset w)", "metricsql")
+    assert query.at_path([0]).node_kind() == "number"
+    assert "w = 010" in query.build()
+    graph = json.loads(query.to_debug_json())
+    assert [n["value"] for n in graph["nodes"] if n["kind"] == "number"] == [8]
+    edited = query.replace_at([0], Q.from_scalar(8))
+    assert "w = 8" in edited.build()
+    assert edited.at_path([1]).shares_node(query.at_path([1]))
+    assert Q.parse(query.build(), "metricsql").build() == query.build()
 
 
 def test_step_duration_literals_preserve_units_and_share_the_unchanged_body():

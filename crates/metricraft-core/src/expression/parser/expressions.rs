@@ -8,6 +8,28 @@ pub(super) enum Arguments {
     Template,
 }
 
+// VM substitutes a parameter before removing parentheses. Grouping can
+// prevent its use as a duration or as the target of additional selectors.
+fn substitution_group(value: &Expr) -> bool {
+    use syntax::Extra;
+    syntax::direct_target(value)
+        || matches!(value.0.kind, Kind::Template(_)) && value.0.ty != Type::String
+        || matches!(
+            value.0.kind,
+            Kind::Number(_)
+                | Kind::At(..)
+                | Kind::Offset(..)
+                | Kind::Range(..)
+                | Kind::Subquery { .. }
+                | Kind::Extra(
+                    Extra::Duration(_)
+                        | Extra::TemplateNumber(..)
+                        | Extra::BoundRange(..)
+                        | Extra::BoundOffset(..)
+                )
+        )
+}
+
 impl Parser<'_> {
     pub(super) fn expression(&mut self, minimum: i8, depth: usize) -> Result<Expr> {
         self.expression_tail(minimum, depth).map(|(expr, _)| expr)
@@ -138,16 +160,8 @@ impl Parser<'_> {
             // rejects nested groups and grouped items within a name list.
             if template_group
                 && (self.is(")") || self.is(",") || self.is("["))
-                && (syntax::direct_target(&value)
-                    || matches!(
-                        value.0.kind,
-                        Kind::Tuple(_)
-                            | Kind::Parenthesized(_)
-                            | Kind::Range(..)
-                            | Kind::Subquery { .. }
-                            | Kind::Offset(..)
-                            | Kind::At(..)
-                    ))
+                && (substitution_group(&value)
+                    || matches!(value.0.kind, Kind::Tuple(_) | Kind::Parenthesized(_)))
             {
                 return self.apply(start, "parenthesize", "", "", &[value]);
             }
@@ -338,7 +352,24 @@ impl Parser<'_> {
     pub(super) fn number(&mut self, start: usize, text: &str) -> Result<Expr> {
         if self.mode == Mode::MetricsQl {
             let value = self.vm_number(start, text)?;
-            return self.apply(start, "number", &value.to_string(), "", &[]);
+            let normalized = value.to_string();
+            // A whole WITH argument may become a duration after forwarding.
+            // VM uses the original token for seconds: 010 is 8 as a scalar
+            // but 10 seconds as a window. Keep only noncanonical spellings.
+            if self.template_group == Some(self.index - 1)
+                && (self.is(")") || self.is(","))
+                && normalized != text
+                && value.is_finite()
+            {
+                self.charge(1 + text.len())?;
+                let literal = Expr::new(
+                    Kind::Extra(syntax::Extra::TemplateNumber(text.to_owned(), value)),
+                    Type::Scalar,
+                    Some(Mode::MetricsQl),
+                );
+                return self.checked_expr(start, start + text.len(), literal);
+            }
+            return self.apply(start, "number", &normalized, "", &[]);
         }
         let value = super::numbers::number(text)
             .map_err(|message| super::ParseError::new(start, start + text.len(), message))?;
@@ -348,13 +379,7 @@ impl Parser<'_> {
     // VM substitutes values before stripping parentheses, including
     // when a leading unary plus precedes a grouped selector.
     pub(super) fn grouped_template_value(&self, first: usize, value: &Expr) -> bool {
-        (syntax::selector_counts(value).is_some()
-            || matches!(value.0.kind, Kind::Template(_))
-                && matches!(value.0.ty, Type::Instant | Type::Range)
-            || matches!(
-                value.0.kind,
-                Kind::At(..) | Kind::Offset(..) | Kind::Range(..) | Kind::Subquery { .. }
-            ))
+        substitution_group(value)
             && self.tokens[first..self.index]
                 .iter()
                 .find(|t| t.text() != "+")

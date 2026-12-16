@@ -521,8 +521,15 @@ impl Expr {
     }
     fn time_target(&self) -> bool {
         match &self.0.kind {
-            Kind::Extra(Extra::Range(..) | Extra::Subquery(..) | Extra::Selectors(..)) => true,
-            Kind::Extra(Extra::Offset(base, _) | Extra::Suffix(base, _)) => base.time_target(),
+            Kind::Extra(
+                Extra::BoundRange(..)
+                | Extra::Range(..)
+                | Extra::Subquery(..)
+                | Extra::Selectors(..),
+            ) => true,
+            Kind::Extra(
+                Extra::BoundOffset(base, _) | Extra::Offset(base, _) | Extra::Suffix(base, _),
+            ) => base.time_target(),
             Kind::Selector(_) | Kind::Range(..) | Kind::Subquery { .. } => true,
             Kind::Offset(base, _) | Kind::At(base, _) => base.time_target(),
             _ => false,
@@ -532,7 +539,9 @@ impl Expr {
         match &self.0.kind {
             Kind::Offset(base, _) => op == "offset" || base.has_time_modifier(op),
             Kind::At(base, _) => op == "at" || base.has_time_modifier(op),
-            Kind::Extra(Extra::Offset(base, _)) => op == "offset" || base.has_time_modifier(op),
+            Kind::Extra(Extra::BoundOffset(base, _) | Extra::Offset(base, _)) => {
+                op == "offset" || base.has_time_modifier(op)
+            }
             Kind::Extra(Extra::At(base, _)) => op == "at" || base.has_time_modifier(op),
             Kind::Extra(Extra::Suffix(base, _)) => base.has_time_modifier(op),
             _ => false,

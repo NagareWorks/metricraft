@@ -54,29 +54,37 @@ impl Parser<'_> {
         grouped: bool,
     ) -> Result<Expr> {
         if self.eat("[") {
-            let window = if self.is(":") {
-                String::new()
+            if matches!(self.current().value, Value::Word(_))
+                && self.tokens[self.index + 1].text() == "]"
+            {
+                expr = self.vm_bound_time(start, &expr, false)?;
+                self.expect("]")?;
             } else {
-                self.vm_duration(false)?
-            };
-            if self.eat(":") {
-                let step = if self.is("]") {
+                let window = if self.is(":") {
                     String::new()
                 } else {
                     self.vm_duration(false)?
                 };
-                self.expect("]")?;
-                // Substitution into a filtered WITH metric distinguishes
-                // up[5m:] from (up)[5m:]. Preserve a direct selector target.
-                let op = if self.in_with && !grouped && super::super::syntax::direct_target(&expr) {
-                    "selector_subquery"
+                if self.eat(":") {
+                    let step = if self.is("]") {
+                        String::new()
+                    } else {
+                        self.vm_duration(false)?
+                    };
+                    self.expect("]")?;
+                    // Substitution into a filtered WITH metric distinguishes
+                    // up[5m:] from (up)[5m:]. Preserve a direct selector target.
+                    let op =
+                        if self.in_with && !grouped && super::super::syntax::direct_target(&expr) {
+                            "selector_subquery"
+                        } else {
+                            "subquery"
+                        };
+                    expr = self.apply(start, op, &window, &step, &[expr])?;
                 } else {
-                    "subquery"
-                };
-                expr = self.apply(start, op, &window, &step, &[expr])?;
-            } else {
-                self.expect("]")?;
-                expr = self.apply(start, "range", &window, "", &[expr])?;
+                    self.expect("]")?;
+                    expr = self.apply(start, "range", &window, "", &[expr])?;
+                }
             }
         }
         // One rollup tail: [window:step], optional @, offset, optional @.
@@ -85,19 +93,41 @@ impl Parser<'_> {
             expr = self.vm_at(start, expr)?;
         }
         if self.eat("offset") {
-            let negative = self.eat("-");
-            let duration = self.vm_duration(true)?;
-            let duration = if negative {
-                format!("-{duration}")
+            if matches!(self.current().value, Value::Word(_)) {
+                expr = self.vm_bound_time(start, &expr, true)?;
             } else {
-                duration
-            };
-            expr = self.apply(start, "offset", &duration, "", &[expr])?;
+                let negative = self.eat("-");
+                let duration = self.vm_duration(true)?;
+                let duration = if negative {
+                    format!("-{duration}")
+                } else {
+                    duration
+                };
+                expr = self.apply(start, "offset", &duration, "", &[expr])?;
+            }
         }
         if self.eat("@") {
             expr = self.vm_at(start, expr)?;
         }
         Ok(expr)
+    }
+
+    fn vm_bound_time(&mut self, start: usize, expr: &Expr, offset: bool) -> Result<Expr> {
+        let token = &self.tokens[self.index];
+        let Value::Word(name) = token.value else {
+            unreachable!()
+        };
+        let Some(slot) = self.vm_value_slot(name)? else {
+            return Err(self.error(Error::Validation, "unbound WITH duration"));
+        };
+        self.index += 1;
+        self.charge(1 + name.len())?;
+        let reference = self.vm_selection(token.start, slot, None)?;
+        let bound =
+            super::super::syntax::bound_time(expr, &reference, offset).map_err(|message| {
+                ParseError::kind(Error::Validation, token.start, token.end, message)
+            })?;
+        self.checked_expr(start, token.end, bound)
     }
 
     // Step multiples depend on the evaluation interval. Never substitute a

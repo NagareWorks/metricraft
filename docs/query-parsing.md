@@ -423,7 +423,11 @@ When a function shadows an aggregate, an unmodified call such as
 the call name to disambiguate it. Empty aggregate calls like `sum()` can be
 parsed and edited. A backend can still reject them during evaluation.
 
-Regex aliases and parameters, dynamic metric names, duration substitutions,
+A window or offset can refer to a nonnegative number or duration binding,
+as in `WITH (w=5m) rate(requests_total[w] offset w)`. Each bound modifier
+has the source at child 0 and its duration reference at child 1.
+
+Regex aliases and parameters, dynamic metric names, chained duration aliases,
 and grouping or limits on overridden aggregate calls remain unsupported.
 When editing a selector with bound filters, keep `__name__` values literal.
 An explicit metric and exact name filters must agree within each `or` branch.
@@ -498,6 +502,8 @@ lowercase fractional and step-relative durations such as `[2.5m]`, `[5m:2i]`,
 Literal rollup durations stay metadata. A scalar such as `2.5i` in a WITH
 value, argument or arithmetic expression is a duration leaf. Its step
 multiplier stays intact until the backend evaluates the query.
+A number used as a window keeps its spelling. In `WITH (w=010) up[w]`,
+VM reads the window as 10 seconds even though `010` as a scalar is octal 8.
 MetricsQL function names are case-insensitive; normalization preserves the case
 of metric names, labels and string values.
 

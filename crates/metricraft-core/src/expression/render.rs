@@ -192,7 +192,10 @@ fn operand<'a>(value: &'a Expr, group: bool, position: Position, emit: &mut impl
     // Rollup suffixes leave the first token exposed, e.g. "or fill offset 1h".
     // Stop at an explicit group or any node that supplies its own leading token.
     let mut first = value;
-    while let Kind::Offset(child, _)
+    while let Kind::Extra(
+        super::Extra::BoundRange(child, _) | super::Extra::BoundOffset(child, _),
+    )
+    | Kind::Offset(child, _)
     | Kind::At(child, _)
     | Kind::Range(child, _)
     | Kind::Subquery {
@@ -257,6 +260,46 @@ fn operand<'a>(value: &'a Expr, group: bool, position: Position, emit: &mut impl
     }
 }
 
+pub(super) fn range_parts<'a>(child: &'a Expr, window: Part<'a>, emit: &mut impl FnMut(Part<'a>)) {
+    use Part::*;
+
+    // VM ranges on expressions are implicit subqueries. Delimit the
+    // complete target, including unary and already time-shifted nodes.
+    let grouped = matches!(
+        child.0.kind,
+        Kind::Unary(..)
+            | Kind::Offset(..)
+            | Kind::At(..)
+            | Kind::Extra(super::Extra::BoundOffset(..))
+    ) || matches!(child.0.kind, Kind::Number(n) if n.is_sign_negative())
+        || is_with(child);
+    if grouped {
+        emit(Text("("));
+    }
+    emit(Child(child));
+    if grouped {
+        emit(Text(")"));
+    }
+    emit(Text("["));
+    emit(window);
+    emit(Text("]"));
+}
+
+pub(super) fn offset_parts<'a>(child: &'a Expr, window: Part<'a>, emit: &mut impl FnMut(Part<'a>)) {
+    use Part::*;
+
+    let grouped = matches!(child.0.kind, Kind::Unary(..)) || is_with(child);
+    if grouped {
+        emit(Text("("));
+    }
+    emit(Child(child));
+    if grouped {
+        emit(Text(")"));
+    }
+    emit(Text(" offset "));
+    emit(window);
+}
+
 fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
     use Part::*;
     match kind {
@@ -275,25 +318,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
             emit(Child(child));
             emit(Text(")"));
         }
-        Kind::Range(child, window) => {
-            // VM ranges on expressions are implicit subqueries. Delimit the
-            // complete target, including unary and already time-shifted nodes.
-            let grouped = matches!(
-                child.0.kind,
-                Kind::Unary(..) | Kind::Offset(..) | Kind::At(..)
-            ) || matches!(child.0.kind, Kind::Number(n) if n.is_sign_negative())
-                || is_with(child);
-            if grouped {
-                emit(Text("("));
-            }
-            emit(Child(child));
-            if grouped {
-                emit(Text(")"));
-            }
-            emit(Text("["));
-            emit(Text(window));
-            emit(Text("]"));
-        }
+        Kind::Range(child, window) => range_parts(child, Text(window), &mut emit),
         Kind::Call(name, args) => {
             emit(Text(name));
             emit(Text("("));
@@ -445,18 +470,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
             emit(Text(step));
             emit(Text("]"));
         }
-        Kind::Offset(child, window) => {
-            let grouped = matches!(child.0.kind, Kind::Unary(..)) || is_with(child);
-            if grouped {
-                emit(Text("("));
-            }
-            emit(Child(child));
-            if grouped {
-                emit(Text(")"));
-            }
-            emit(Text(" offset "));
-            emit(Text(window));
-        }
+        Kind::Offset(child, window) => offset_parts(child, Text(window), &mut emit),
         Kind::At(child, value) => {
             let grouped = matches!(child.0.kind, Kind::Unary(..)) || is_with(child);
             if grouped {
@@ -864,6 +878,12 @@ pub(super) fn build_observed(
                         if let Part::BoundAlternatives(_, name, _) = part {
                             capture.fallback = Some(name);
                         }
+                    }
+                    Kind::Extra(
+                        super::Extra::BoundRange(_, reference)
+                        | super::Extra::BoundOffset(_, reference),
+                    ) => {
+                        checks.duration_reference(&scopes, reference)?;
                     }
                     Kind::Extra(super::Extra::BoundSelector(reference, filters)) => {
                         checks.bound_selector(&scopes, reference, filters)?;

@@ -2,6 +2,7 @@
 //!
 //! Keep unsupported syntax explicit until it has upstream semantic witnesses;
 //! in particular, PromQL duration expressions must not be reused here.
+use super::super::syntax::Interval;
 use super::{Expr, ParseError, ParseErrorKind as Error, Parser, Result, Value};
 
 impl Parser<'_> {
@@ -54,37 +55,33 @@ impl Parser<'_> {
         grouped: bool,
     ) -> Result<Expr> {
         if self.eat("[") {
-            if matches!(self.current().value, Value::Word(_))
-                && self.tokens[self.index + 1].text() == "]"
-            {
-                expr = self.vm_bound_time(start, &expr, false)?;
-                self.expect("]")?;
-            } else {
-                let window = if self.is(":") {
-                    String::new()
-                } else {
-                    self.vm_duration(false)?
-                };
-                if self.eat(":") {
-                    let step = if self.is("]") {
-                        String::new()
-                    } else {
-                        self.vm_duration(false)?
-                    };
-                    self.expect("]")?;
-                    // Substitution into a filtered WITH metric distinguishes
-                    // up[5m:] from (up)[5m:]. Preserve a direct selector target.
-                    let op =
-                        if self.in_with && !grouped && super::super::syntax::direct_target(&expr) {
-                            "selector_subquery"
-                        } else {
-                            "subquery"
-                        };
-                    expr = self.apply(start, op, &window, &step, &[expr])?;
-                } else {
-                    self.expect("]")?;
-                    expr = self.apply(start, "range", &window, "", &[expr])?;
+            let window = self.vm_interval(":")?;
+            if self.eat(":") {
+                let adjacent = self.tokens[self.index - 1].end == self.current().start;
+                let step = self.vm_interval("]")?;
+                if adjacent && step.needs_vm_separator() {
+                    let token = &self.tokens[self.index - 1];
+                    return Err(ParseError::new(
+                        token.start,
+                        token.end,
+                        "separate a signed exponent step from the colon",
+                    ));
                 }
+                self.expect("]")?;
+                let direct = self.in_with && !grouped && super::super::syntax::direct_target(&expr);
+                self.charge(2 + window.as_str().len() + step.as_str().len())?;
+                let end = self.tokens[self.index - 1].end;
+                let value = super::super::syntax::subquery(&expr, window, step, direct)
+                    .map_err(|message| ParseError::kind(Error::Validation, start, end, message))?;
+                expr = self.checked_expr(start, end, value)?;
+            } else {
+                self.expect("]")?;
+                expr = match window {
+                    Interval::Literal(s) => self.apply(start, "range", &s, "", &[expr])?,
+                    Interval::Binding(reference) => {
+                        self.vm_bound_time(start, &expr, &reference, false)?
+                    }
+                };
             }
         }
         // One rollup tail: [window:step], optional @, offset, optional @.
@@ -94,7 +91,8 @@ impl Parser<'_> {
         }
         if self.eat("offset") {
             if matches!(self.current().value, Value::Word(_)) {
-                expr = self.vm_bound_time(start, &expr, true)?;
+                let reference = self.vm_duration_name()?;
+                expr = self.vm_bound_time(start, &expr, &reference, true)?;
             } else {
                 let negative = self.eat("-");
                 let duration = self.vm_duration(true)?;
@@ -112,7 +110,17 @@ impl Parser<'_> {
         Ok(expr)
     }
 
-    fn vm_bound_time(&mut self, start: usize, expr: &Expr, offset: bool) -> Result<Expr> {
+    fn vm_interval(&mut self, end: &str) -> Result<Interval> {
+        if self.is(end) {
+            return Ok(Interval::Literal(String::new()));
+        }
+        if matches!(self.current().value, Value::Word(_)) {
+            return self.vm_duration_name().map(Interval::Binding);
+        }
+        self.vm_duration(false).map(Interval::Literal)
+    }
+
+    fn vm_duration_name(&mut self) -> Result<Expr> {
         let token = &self.tokens[self.index];
         let Value::Word(name) = token.value else {
             unreachable!()
@@ -122,12 +130,20 @@ impl Parser<'_> {
         };
         self.index += 1;
         self.charge(1 + name.len())?;
-        let reference = self.vm_selection(token.start, slot, None)?;
-        let bound =
-            super::super::syntax::bound_time(expr, &reference, offset).map_err(|message| {
-                ParseError::kind(Error::Validation, token.start, token.end, message)
-            })?;
-        self.checked_expr(start, token.end, bound)
+        self.vm_selection(token.start, slot, None)
+    }
+
+    fn vm_bound_time(
+        &mut self,
+        start: usize,
+        expr: &Expr,
+        reference: &Expr,
+        offset: bool,
+    ) -> Result<Expr> {
+        let end = self.tokens[self.index - 1].end;
+        let bound = super::super::syntax::bound_time(expr, reference, offset)
+            .map_err(|message| ParseError::kind(Error::Validation, start, end, message))?;
+        self.checked_expr(start, end, bound)
     }
 
     // Step multiples depend on the evaluation interval. Never substitute a
@@ -155,7 +171,7 @@ impl Parser<'_> {
         // Lowercase fractional/step durations can remain literal metadata. The
         // backend retains responsibility for millisecond truncation and steps.
         // Uppercase M means a numeric multiplier, so never lowercase blindly.
-        if text.bytes().any(|c| c.is_ascii_uppercase()) || text.contains('_') {
+        if text.bytes().any(|c| c.is_ascii_uppercase() && c != b'E') || text.contains('_') {
             return Err(self.error(
                 Error::Unsupported,
                 "uppercase or separated MetricsQL durations are not implemented yet",

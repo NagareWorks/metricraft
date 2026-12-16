@@ -39,6 +39,7 @@ pub struct BuildOptions {
 
 pub(super) enum Part<'a> {
     Text(&'a str),
+    VmStepSpace,
     Symbol(&'a str),
     StringGroup,
     Quoted(&'a str),
@@ -465,9 +466,12 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
                 emit(Text(")"));
             }
             emit(Text("["));
-            emit(Text(window));
+            emit(window.part());
             emit(Text(":"));
-            emit(Text(step));
+            if mode == Mode::MetricsQl && step.needs_vm_separator() {
+                emit(VmStepSpace);
+            }
+            emit(step.part());
             emit(Text("]"));
         }
         Kind::Offset(child, window) => offset_parts(child, Text(window), &mut emit),
@@ -562,6 +566,10 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
                 (count.0, 0)
             }
             Part::Text(s) => (s.len(), 0),
+            Part::VmStepSpace => {
+                vm_bytes = Some(1);
+                (0, 0)
+            }
             Part::StringGroup => (1, 0),
             Part::Quoted(s) => (quote_len(s), 0),
             Part::Label(s, true) => (quote_len(s), 0),
@@ -719,6 +727,7 @@ pub(super) fn build_observed(
             }
             Part::Symbol(s) => symbol(s, &mut out).unwrap(),
             Part::Text(s) => out.push_str(s),
+            Part::VmStepSpace => out.push(' '),
             Part::StringGroup => {
                 if !scopes.is_empty() {
                     checks.grouped_string()?;
@@ -877,6 +886,11 @@ pub(super) fn build_observed(
                         capture = Default::default();
                         if let Part::BoundAlternatives(_, name, _) = part {
                             capture.fallback = Some(name);
+                        }
+                    }
+                    Kind::Subquery { window, step, .. } => {
+                        for value in [window, step].into_iter().filter_map(|v| v.reference()) {
+                            checks.duration_reference(&scopes, value)?;
                         }
                     }
                     Kind::Extra(

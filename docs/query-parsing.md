@@ -426,6 +426,9 @@ parsed and edited. A backend can still reject them during evaluation.
 A window or offset can refer to a nonnegative number or duration binding,
 as in `WITH (w=5m) rate(requests_total[w] offset w)`. Each bound modifier
 has the source at child 0 and its duration reference at child 1.
+For `up[w:step]`, the window and step references are children 1 and 2.
+Omitted and literal intervals take no slot, so `up[5m:step]` and `up[:step]`
+both expose just the step at child 1.
 
 Regex aliases and parameters, dynamic metric names, chained duration aliases,
 and grouping or limits on overridden aggregate calls remain unsupported.

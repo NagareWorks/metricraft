@@ -116,10 +116,25 @@ impl Parser<'_> {
             // Track syntax without hiding literals from label validation.
             if self.mode == Mode::MetricsQl && value.0.ty == Type::String {
                 self.grouped_strings += 1;
+                // Dropping the group can turn a string variable into a join
+                // modifier or a raw token inside a literal-led concatenation.
+                if matches!(&value.0.kind,Kind::Template(super::super::templates::Template::Reference(name,..)) if !super::super::identifier(name,true))
+                {
+                    return self.apply(start, "parenthesize", "", "", &[value]);
+                }
             }
             return Ok(value);
         }
         match &self.current().value {
+            Value::QuotedIdent(error) => Err(*error.clone()),
+            Value::String(_) if self.mode == Mode::MetricsQl => {
+                // VM reads literal-led + name fragments before considering
+                // binary modifiers. An ordinary string isn't a matcher.
+                let saved = self.matcher_references;
+                let expr = self.vm_string_expression(false);
+                self.matcher_references = saved;
+                expr
+            }
             Value::String(value) => {
                 let value = value.clone();
                 self.index += 1;
@@ -129,6 +144,20 @@ impl Parser<'_> {
                 let value = (*value).to_owned();
                 self.index += 1;
                 self.number(start, &value)
+            }
+            Value::Escaped(name) => {
+                let name = name.clone();
+                self.index += 1;
+                if self.is("(") {
+                    if let Some(call) = self.vm_template_call(start, &name, depth)? {
+                        return Ok(call);
+                    }
+                    return Err(self.error(Error::Unsupported, "escaped built-in function name"));
+                }
+                if let Some(reference) = self.vm_reference(start, &name)? {
+                    return Ok(reference);
+                }
+                self.selector(start, &name)
             }
             Value::Word(word) => {
                 let name = (*word).to_owned();
@@ -213,8 +242,8 @@ impl Parser<'_> {
                 if !super::names::valid(
                     &name,
                     true,
-                    self.mode == Mode::PromQl
-                        && self.options.build.syntax_features & super::names::FEATURE != 0,
+                    self.mode == Mode::MetricsQl
+                        || self.options.build.syntax_features & super::names::FEATURE != 0,
                 ) {
                     return Err(super::ParseError::kind(
                         Error::Syntax,

@@ -40,6 +40,7 @@ struct Node {
     ty: Type,
     required_mode: Option<Mode>,
     complexity: Complexity,
+    vm_output_bytes: usize,
 }
 #[derive(Debug)]
 enum Kind {
@@ -68,6 +69,7 @@ enum Kind {
 
 #[derive(Clone, Debug)]
 struct Binary {
+    strings: render::StringEdges,
     op: String,
     lhs: Expr,
     rhs: Expr,
@@ -220,9 +222,10 @@ fn quote_len(s: &str) -> usize {
 }
 impl Expr {
     fn new(kind: Kind, ty: Type, required_mode: Option<Mode>) -> Self {
-        let complexity = render::complexity(&kind);
+        let (complexity, vm_output_bytes) = render::complexity(&kind);
         Self(Arc::new(Node {
             complexity,
+            vm_output_bytes,
             kind,
             ty,
             required_mode,
@@ -525,8 +528,18 @@ impl Expr {
     }
 
     /// Saturating size estimates cached without retaining rendered strings.
+    /// Shared expressions default to PromQL. Use `complexity_for` to select a dialect.
     pub fn complexity(&self) -> Complexity {
-        self.0.complexity
+        self.complexity_for(self.0.required_mode.unwrap_or(Mode::PromQl))
+    }
+
+    /// Exact output size including any dialect-specific label escapes.
+    pub fn complexity_for(&self, mode: Mode) -> Complexity {
+        let mut cost = self.0.complexity;
+        if mode == Mode::MetricsQl {
+            cost.output_bytes = self.0.vm_output_bytes;
+        }
+        cost
     }
 }
 

@@ -101,6 +101,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr]) -> Result<Expr> {
         }
         "+" if args.len() == 2 && args.iter().all(|a| a.0.ty == Type::String) => Ok(Expr::new(
             Kind::Binary(Binary {
+                strings: super::render::StringEdges::join(&args[0], &args[1]),
                 op: "+".into(),
                 lhs: args[0].clone(),
                 rhs: args[1].clone(),
@@ -138,6 +139,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr]) -> Result<Expr> {
             };
             Ok(Expr::new(
                 Kind::Binary(Binary {
+                    strings: Default::default(),
                     op: op.into(),
                     lhs: args[0].clone(),
                     rhs: args[1].clone(),

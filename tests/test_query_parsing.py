@@ -188,6 +188,35 @@ def test_builder_copy_all_retains_literal_prefix_metadata_across_edits():
     assert Q.parse(edited.build(), "metricsql").build() == edited.build()
 
 
+def test_with_names_are_decoded_before_lookup_and_escaped_after_edits():
+    source = r"WITH (m\x2dname=up) m\-name + m\x2dname"
+    query = Q.parse(source, "metricsql")
+    assert query.at_path([1, 0]).shares_node(query.at_path([1, 1]))
+    edited = query.replace_at([0], Q.from_metric("down"))
+    assert edited.at_path([1]).shares_node(query.at_path([1]))
+    assert edited.build().count(r"m\-name") == 3
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="duplicate WITH"):
+        Q.parse(r"WITH (x=1,\x78=2) x", "metricsql")
+
+
+def test_edited_string_concatenation_groups_escaped_fragments():
+    query = Q.parse(r'WITH (x\-y="a", s="b") "p" + s', "metricsql")
+    value = Q.parse(r'WITH (x\-y="a") x\-y', "metricsql").at_path([1])
+    edited = query.replace_at([2, 1], value)
+    assert edited.build().endswith(r'"p" + (x\-y)')
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="duplicate grouping"):
+        Q.parse(r"sum by(foo\-bar,foo\x2dbar)(up)", "metricsql")
+
+
+def test_moved_string_fragments_require_unescaped_names():
+    query = Q.parse(r'WITH (x\-y="a", s="c") up{job=s}', "metricsql")
+    value = Q.parse(r'WITH (x\-y="a") x\-y', "metricsql").at_path([1])
+    with pytest.raises(ValueError, match="unescaped WITH name"):
+        query.replace_at([2, 1], value).build()
+
+
 def test_empty_scope_and_zero_argument_references_remain_editable():
     empty = Q.parse("WITH () up", "metricsql")
     assert len(empty.children()) == 1

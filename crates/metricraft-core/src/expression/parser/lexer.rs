@@ -1,9 +1,11 @@
-//! Bounded UTF-8 lexer. Tokens borrow source text; only decoded strings allocate.
+//! Bounded UTF-8 lexer. Tokens borrow source text; only decoded text allocates.
 use super::{Mode, ParseError, ParseErrorKind};
 
 #[derive(Debug)]
 pub(super) enum Value<'a> {
     Word(&'a str),
+    Escaped(String),
+    QuotedIdent(Box<ParseError>),
     Number(&'a str),
     String(String),
     Symbol(&'a str),
@@ -57,9 +59,22 @@ pub(super) fn lex(
         }
         let start = pos;
         let value = if matches!(c, '"' | '\'' | '`') {
-            let (value, end) = string(source, pos, c, mode)?;
-            pos = end;
-            Value::String(value)
+            match string(source, start, c, mode) {
+                Ok((value, end)) => {
+                    pos = end;
+                    Value::String(value)
+                }
+                // A valid VM label may have escapes that a string cannot
+                // decode. Leave that decision to the identifier context.
+                Err(error) if mode == Mode::MetricsQl => {
+                    let Some(end) = quoted_end(source, start, c) else {
+                        return Err(error);
+                    };
+                    pos = end;
+                    Value::QuotedIdent(Box::new(error))
+                }
+                Err(error) => return Err(error),
+            }
         } else if c.is_ascii_digit()
             || c == '.'
                 && source
@@ -97,6 +112,15 @@ pub(super) fn lex(
                 }
             }
             Value::Number(&source[start..pos])
+        } else if mode == Mode::MetricsQl
+            && (c == '\\' || super::names::start(c, true) || c == ':' && brackets == 0)
+        {
+            let (end, decoded) = super::names::vm_word(source, start, brackets == 0, false)?;
+            pos = end;
+            match decoded {
+                Some(s) => Value::Escaped(s),
+                None => Value::Word(&source[start..pos]),
+            }
         } else if super::names::start(c, extended_names) || c == ':' && brackets == 0 {
             pos += c.len_utf8();
             while let Some(c) = source[pos..].chars().next() {
@@ -108,8 +132,13 @@ pub(super) fn lex(
             }
             Value::Word(&source[start..pos])
         } else {
-            if mode == Mode::MetricsQl && (c == '\\' || c == '$' || c == '.' || !c.is_ascii()) {
-                return Err(ParseError::kind(ParseErrorKind::Unsupported, start, start + c.len_utf8(), "MetricsQL escaped/extended identifiers and placeholders are not implemented yet"));
+            if mode == Mode::MetricsQl && (c == '$' || c == '.' || !c.is_ascii()) {
+                return Err(ParseError::kind(
+                    ParseErrorKind::Unsupported,
+                    start,
+                    start + c.len_utf8(),
+                    "MetricsQL extended identifiers and placeholders are not implemented yet",
+                ));
             }
             let two = source.get(pos..pos + 2).unwrap_or("");
             if matches!(two, "==" | "!=" | "=~" | "!~" | ">=" | "<=" | "</" | ">/") {
@@ -143,6 +172,19 @@ pub(super) fn lex(
         end: pos,
     });
     Ok(tokens)
+}
+
+fn quoted_end(source: &str, start: usize, quote: char) -> Option<usize> {
+    let mut chars = source[start + 1..].char_indices();
+    while let Some((offset, c)) = chars.next() {
+        if c == quote {
+            return Some(start + offset + 2);
+        }
+        if c == '\\' {
+            chars.next()?;
+        }
+    }
+    None
 }
 
 fn string(

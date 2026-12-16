@@ -82,9 +82,34 @@ impl<'a> Parser<'a> {
             .map(Some)
     }
 
-    fn vm_symbol(&self) -> Result<&'a str> {
-        let Value::Word(name) = self.tokens[self.index].value else {
-            return Err(self.error(Error::Syntax, "expected a WITH name"));
+    pub(super) fn vm_value(&mut self, at: usize, name: &str, value: &Expr) -> Result<Expr> {
+        self.charge(name.len() + 1)?;
+        let reference = super::super::templates::ReferenceKind::ParsedValue.reference(
+            name,
+            Vec::new(),
+            value.0.ty,
+        );
+        self.checked_expr(at, self.tokens[self.index - 1].end, reference)
+    }
+
+    fn vm_symbol(&self, parameter: bool) -> Result<&'a str> {
+        let name = match &self.tokens[self.index].value {
+            Value::Word(name) => *name,
+            Value::Escaped(name) => name.as_str(),
+            Value::String(name) if parameter => {
+                let token = &self.tokens[self.index];
+                let raw = &self.source[token.start + 1..token.end - 1];
+                if raw != name
+                    || !name
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c == ':' || super::names::start(c, true))
+                {
+                    return Err(self.error(Error::Unsupported, "unsupported quoted WITH parameter"));
+                }
+                name.as_str()
+            }
+            _ => return Err(self.error(Error::Syntax, "expected a WITH name")),
         };
         if !super::super::templates::parsed_symbol(name) {
             return Err(self.error(Error::Unsupported, "unsupported MetricsQL WITH name"));
@@ -100,7 +125,7 @@ impl<'a> Parser<'a> {
         let outer = self.bindings.len();
         while !self.is(")") {
             let at = self.current().start;
-            let name = self.vm_symbol()?;
+            let name = self.vm_symbol(false)?;
             // The builder also compares binding names pairwise.
             self.charge((self.bindings.len() - outer).saturating_mul(name.len() + 1))?;
             if self.bindings[outer..].iter().any(|(key, _)| *key == name) {
@@ -129,7 +154,7 @@ impl<'a> Parser<'a> {
                         syntax::selector_counts(syntax::metric_source(&value)),
                         Some((_, 0))
                     );
-                let reference = self.apply(at, "reference", name, value.value_type(), &[])?;
+                let reference = self.vm_value(at, name, &value)?;
                 Binding::Value {
                     reference,
                     value,

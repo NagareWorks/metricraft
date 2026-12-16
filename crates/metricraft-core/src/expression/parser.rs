@@ -3,7 +3,7 @@ mod durations;
 mod expressions;
 mod lexer;
 mod metricsql;
-mod names;
+pub(super) mod names;
 mod numbers;
 pub(super) mod regex;
 mod selectors;
@@ -116,7 +116,7 @@ impl Expr {
         let mut parser = Parser {
             source,
             mode,
-            tokens: lexer::lex(
+            tokens: &lexer::lex(
                 source,
                 options.max_tokens,
                 mode == Mode::PromQl && options.build.syntax_features & names::FEATURE != 0,
@@ -159,7 +159,7 @@ type Result<T> = std::result::Result<T, ParseError>;
 struct Parser<'a> {
     source: &'a str,
     mode: Mode,
-    tokens: Vec<Token<'a>>,
+    tokens: &'a [Token<'a>],
     index: usize,
     options: ParseOptions,
     work: usize,
@@ -248,7 +248,7 @@ impl Parser<'_> {
                 },
             ));
         }
-        let complexity = expr.complexity();
+        let complexity = expr.complexity_for(self.mode);
         if complexity.expanded_nodes > self.options.build.limits.max_expanded_nodes
             || complexity.output_bytes > self.options.build.limits.max_output_bytes
         {

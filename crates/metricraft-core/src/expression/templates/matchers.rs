@@ -1,5 +1,5 @@
 //! Revalidate parsed matcher values on edits, including moves between scopes.
-use super::{Expr, Kind, ReferenceKind, Result, Scope, Template, TypeChecks};
+use super::{Expr, Kind, Result, Scope, Template, TypeChecks};
 use crate::expression::{parser::regex, syntax};
 
 // The same parameter may be used as both a metric and a filter set.
@@ -140,7 +140,11 @@ impl<'a> TypeChecks<'a> {
                     term = &binary.lhs;
                     continue;
                 }
-                Kind::Template(Template::Reference(_, _, ReferenceKind::Value)) => {
+                Kind::Template(Template::Reference(name, _, kind)) if !kind.is_call() => {
+                    // VM reads string fragments as raw names, without unescaping.
+                    if !crate::expression::parser::names::valid(name, true, true) {
+                        return Err("expected an unescaped WITH name in string fragment".into());
+                    }
                     self.matcher_reference = true;
                     self.validate()?;
                 }

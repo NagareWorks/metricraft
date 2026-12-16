@@ -5,6 +5,23 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'with (f1(x)=ceil(x), ceil(x)=f1(x)^2) ceil(foobar)',
+    'with (now(a)=now()+a) now(1)',
+    'WITH (abs(x)=abs(x)+1) abs(up)',
+    'WITH (f(x)=abs(x),abs(y)=f(y)+1) abs(up)',
+    'WITH (f(x)=abs(x),abs(y)=y) f(up)+abs(down)',
+    'WITH (abs(x)=abs(x)) abs(up)',
+    'WITH (f(x)=now()+x,now(y)=f(y)) now(1)',
+    'WITH (now(a)=now()+a) now(2.0)',
+    'WITH (now(a)=now()+a) now(1_0)',
+    'WITH (now(a)=now()+a) now(010)',
+    'WITH (now(a)=now()+a) now(1e3)',
+    'WITH (abs(x)=abs(x)+1) abs(up) + WITH (ABS(y)=y) ABS(down)',
+    'WITH (abs(x)=abs(x)+1) abs(up) + WITH (abs(y)=y) abs(down)',
+    'WITH (abs(x)=abs(x)+1) abs(up) + WITH (abs(y)=abs(y)+2) abs(down)',
+    'WITH (f(x)=abs(x)+1) f(up) + WITH (ABS(y)=y) ABS(down)',
+    'WITH (f(x)=abs(x)+1) f(up) + WITH (abs(y)=y) abs(down)',
+    'WITH (f(x)=abs(x),ABS(y)=y) f(up)+ABS(down)',
     'with (f(w1, w2) = w1 + rate(m{x="a"}[w1:w2] offset w2)) f(5m, 1h)',
     'with (f(w) = m[w:w], f2(x) = f(x) / x) f2(5i)',
     'with (f(w,w1) = m[w:w1], f2(x) = f(x, 23.34) / x) f2(123.456)',
@@ -703,6 +720,18 @@ UNSUPPORTED = [
 # VM can resolve these names again while substituting an argument. A typed
 # tree must reject the ambiguous capture before it can emit a different query.
 CAPTURES = [
+    'WITH (f(x)=abs(x), ABS=down) f(up)+ABS',
+    'WITH (ABS=down,f(x)=abs(x)) f(up)+ABS',
+    'WITH (f(x)=abs(x),g(ABS,y)=y) f(up)+g(up,down)',
+    'WITH (g(ABS,y)=y,f(x)=abs(x)) f(up)+g(up,down)',
+    'WITH (f(x)=abs(x),abs(y)=f(y),ABS=down) abs(up)+ABS',
+    'WITH (f(x)=abs(x),abs(y)=f(y),g(ABS,z)=z) abs(up)+g(up,down)',
+    'WITH (abs(x)=abs(x)+1, g(ABS,t)=t) abs(up)+g(up,down)',
+    'WITH (abs(x)=abs(x)+1) abs(up) + WITH (ABS=down) ABS',
+    'WITH (abs(x)=abs(x)+1,ABS()=down) abs(up)+ABS',
+    'WITH (f(x)=abs(x),abs(y)=f(y)+1,g(t)=t) g(abs(up))',
+    'WITH (f1(x)=ceil(x),ceil(x)=x,a=f1(foo),g(x)=x) g(a)+ceil(foo)',
+    'WITH (abs(x)=abs(x)+1) abs(abs(up))',
     'WITH (a=ABS(up), abs(x)=down, f(y)=y) f(a) + abs(up)',
     'WITH (a=ABS(up), ABS(x)=down, f(y)=y) f(a) + ABS(up)',
     'WITH (f(start,x)=x) f(1, up @ start())',

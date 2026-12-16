@@ -163,6 +163,15 @@ def test_timestamp_capture_is_rejected_during_parsing_and_editing(name):
     assert source.replace_at([0, 0], Q.parse("up @ 1")).at_path([1]).shares_node(source.at_path([1]))
 
 
+def test_lexical_builtin_shadowing_rechecks_edited_arguments():
+    query = Q.parse("WITH (abs(x)=abs(x)+1) abs(up)", "metricsql")
+    changed = query.replace_at([1, 0], Q.from_metric("down"))
+    assert changed.at_path([0]).shares_node(query.at_path([0]))
+    assert "abs(down)" in changed.build()
+    with pytest.raises(ValueError, match="capture"):
+        query.replace_at([1, 0], query.at_path([1]))
+
+
 def test_intervening_binding_cannot_capture_a_normalized_call():
     with pytest.raises(ParseError, match="capture"):
         Q.parse("WITH (a=ABS(up), abs(x)=down, f(y)=y) f(a) + abs(up)", "metricsql")

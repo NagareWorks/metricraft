@@ -263,7 +263,11 @@ Unused parameterized functions and calls with different argument types return
 VictoriaMetrics can resolve calls and modifier labels in later arguments
 against earlier parameters, including through aliases. Within one outer
 `WITH`, choose non-final parameter names distinct from modifier labels.
-Keep binding names and non-final parameters distinct from built-in calls
+In `WITH (now(a)=now()+a) now(1)`, the definition calls the built-in
+`now()`. The outer expression calls the local function. Passing one call's
+result as another argument can expose an earlier built-in to a later binding.
+
+Keep alias names and non-final parameters distinct from built-in calls
 (including `@ start()` and `@ end()`) regardless of case. A call such as
 `ABS(up)` can otherwise become a local `abs` call when an argument is expanded
 again. Parsing and editing reject these ambiguous names as validation errors.

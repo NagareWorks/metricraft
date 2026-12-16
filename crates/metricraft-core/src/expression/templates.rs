@@ -66,6 +66,9 @@ pub(super) struct TypeChecks<'a> {
     matcher_reference: bool,
     checked_patterns: HashSet<&'a str>,
     checked_filters: HashSet<*const super::Node>,
+    named_filters: HashSet<*const Expr>,
+    propagation: matchers::propagation::Pending<'a>,
+    filter_slots: HashMap<*const Expr, Vec<(&'a Expr, usize)>>,
     checked_labels: HashSet<*const super::Node>,
     // Key by declaration slot, not signature: two edited definitions can
     // share their signature but impose different constraints on arguments.
@@ -525,6 +528,7 @@ impl Template {
                                         ));
                                     }
                                     checks.check_arguments(scopes, value, args)?;
+                                    checks.propagate_arguments(scopes, value, args, budget)?;
                                     checks.patterns.call(scopes, value, args, budget)?;
                                     if p.types.is_some() {
                                         return checks.validate();
@@ -557,6 +561,9 @@ impl Template {
                 }
                 for (name, value) in bindings {
                     checks.patterns.reset(value);
+                    checks.propagation.remove(&(value as *const Expr));
+                    checks.filter_slots.remove(&(value as *const Expr));
+                    checks.named_filters.remove(&(value as *const Expr));
                     checks
                         .inherited_alternatives
                         .remove(&(value as *const Expr));

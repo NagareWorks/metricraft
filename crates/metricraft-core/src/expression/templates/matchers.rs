@@ -2,6 +2,7 @@
 use super::{Expr, Kind, Result, Scope, Template, TypeChecks};
 use crate::expression::{parser::regex, syntax};
 pub(super) mod patterns;
+pub(super) mod propagation;
 
 // The same parameter may be used as both a metric and a filter set.
 // Forward these constraints to the caller without expanding any body.
@@ -143,6 +144,34 @@ impl<'a> TypeChecks<'a> {
         )
     }
 
+    // Record an inherited name constraint once per definition, not on
+    // the shared node. Another scope can bind the same list differently.
+    fn filter_owner(scopes: &[Scope<'a>]) -> Option<&'a Expr> {
+        let owner = match scopes.last() {
+            Some(Scope::Bindings(_, Some(value))) => *value,
+            Some(Scope::Parameters(sig, decl)) if sig.names.is_empty() => *decl,
+            _ => return None,
+        };
+        matches!(syntax::selector_counts(binding_body(owner)), Some((1, _))).then_some(owner)
+    }
+
+    pub(in crate::expression) fn note_name_filter(&mut self, scopes: &[Scope<'a>]) {
+        if let Some(owner) = Self::filter_owner(scopes) {
+            self.named_filters.insert(owner);
+        }
+    }
+
+    pub(in crate::expression) fn filter_has_name(
+        &self,
+        scopes: &[Scope<'a>],
+        reference: &'a Expr,
+    ) -> bool {
+        let Some(name) = syntax::selector_reference(reference) else {
+            return false;
+        };
+        matches!(resolve_slot(scopes, name, true), Some(Target::Value(slot)) if self.named_filters.contains(&(slot as *const Expr)))
+    }
+
     pub(in crate::expression) fn filter_reference(
         &mut self,
         scopes: &[Scope<'a>],
@@ -161,7 +190,11 @@ impl<'a> TypeChecks<'a> {
         value: &'a Expr,
         required: Requirements,
     ) -> Result<()> {
-        let target = match binding(scopes, value) {
+        self.require_target(binding(scopes, value), required)
+    }
+
+    fn require_target(&mut self, target: Option<Target<'a>>, required: Requirements) -> Result<()> {
+        let target = match target {
             Some(Target::Parameter(decl, index)) => {
                 let slot = self.argument_requirements.entry((decl, index)).or_default();
                 slot.metric |= required.metric;
@@ -200,6 +233,13 @@ impl<'a> TypeChecks<'a> {
             } else {
                 syntax::metric_source(target)
             };
+            if required.single
+                && self
+                    .inherited_alternatives
+                    .contains(&(target as *const Expr))
+            {
+                return Err("WITH metric and additional filters cannot both contain or".into());
+            }
             check_metric(metric, required.single)?;
         }
         if !required.filters {
@@ -213,7 +253,8 @@ impl<'a> TypeChecks<'a> {
             && !syntax::is_filter_list(target)
         {
             return Err(
-                "WITH filter requires an unnamed selector without alternatives or __name__".into(),
+                "WITH filter requires an unnamed selector without alternatives or exact __name__"
+                    .into(),
             );
         }
         Ok(())
@@ -312,6 +353,7 @@ fn check_metric(target: &Expr, single: bool) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
 enum Target<'a> {
     Value(&'a Expr),
     Parameter(&'a Expr, usize),
@@ -330,7 +372,36 @@ fn lookup_binding<'a>(
     let Kind::Template(Template::Reference(first, ..)) = &value.0.kind else {
         return Some(Target::Value(value));
     };
-    let mut name = first;
+    resolve_name(scopes, first, follow_aliases)
+}
+
+fn binding_body(value: &Expr) -> &Expr {
+    match &value.0.kind {
+        Kind::Template(Template::Definition(params, body))
+            if params.types.is_some() && params.names.is_empty() =>
+        {
+            body
+        }
+        _ => value,
+    }
+}
+
+fn resolve_name<'a>(
+    scopes: &[Scope<'a>],
+    name: &'a str,
+    follow_aliases: bool,
+) -> Option<Target<'a>> {
+    resolve_slot(scopes, name, follow_aliases).map(|slot| match slot {
+        Target::Value(value) => Target::Value(binding_body(value)),
+        param => param,
+    })
+}
+
+fn resolve_slot<'a>(
+    scopes: &[Scope<'a>],
+    mut name: &'a str,
+    follow_aliases: bool,
+) -> Option<Target<'a>> {
     // Each alias sees only the prefix before its own declaration.
     // Continue backwards without restarting at the caller or cloning an AST.
     for scope in scopes.iter().rev() {
@@ -345,14 +416,7 @@ fn lookup_binding<'a>(
                     if key != name {
                         continue;
                     }
-                    let target = match &expr.0.kind {
-                        Kind::Template(Template::Definition(params, body))
-                            if params.types.is_some() && params.names.is_empty() =>
-                        {
-                            body
-                        }
-                        _ => expr,
-                    };
+                    let target = binding_body(expr);
                     match &target.0.kind {
                         Kind::Template(Template::Reference(alias, args, kind))
                             if follow_aliases
@@ -361,7 +425,7 @@ fn lookup_binding<'a>(
                         {
                             name = alias
                         }
-                        _ => return Some(Target::Value(target)),
+                        _ => return Some(Target::Value(expr)),
                     }
                 }
             }

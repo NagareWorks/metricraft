@@ -5,7 +5,8 @@ use super::{Expr, Kind, Mode, Result, Type};
 pub(super) enum MatcherMode {
     Expression,
     Bound,
-    AlternativeName,
+    // Only names originally conditional on a shared list may propagate.
+    AlternativeName(bool),
 }
 
 #[derive(Debug)]
@@ -290,10 +291,11 @@ pub(super) fn is_filter_list(expr: &Expr) -> bool {
     valid_filters(expr, false)
 }
 
-// Matchers on a bound metric allow OR and non-exact __name__ filters.
+// A list may constrain the name without supplying one. Only the receiving
+// metric allows OR between matcher groups.
 // Check the complete graph after the build limits, including after an edit.
 pub(super) fn valid_filters(mut expr: &Expr, on_metric: bool) -> bool {
-    let allowed = |label: &str, op: &str| label != "__name__" || on_metric && op != "=";
+    let allowed = |label: &str, op: &str| label != "__name__" || op != "=";
     let mut pending = Vec::new();
     loop {
         match &expr.0.kind {
@@ -333,11 +335,16 @@ pub(super) fn bound_matcher(label: &str, op: &str, args: &[Expr]) -> Result<Expr
 }
 
 // Mixed exact names remain literal even when they spell a WITH binding.
-pub(super) fn alternative_name(args: &[Expr]) -> Result<Expr> {
+pub(super) fn alternative_name(args: &[Expr], conditional: bool) -> Result<Expr> {
     if !matches!(args.get(1).map(|v| &v.0.kind), Some(Kind::String(_))) {
         return Err("literal metric alternative requires a string".into());
     }
-    make_matcher("__name__", "=", args, MatcherMode::AlternativeName)
+    make_matcher(
+        "__name__",
+        "=",
+        args,
+        MatcherMode::AlternativeName(conditional),
+    )
 }
 
 // VM propagates exact metric names across OR alternatives before it
@@ -346,6 +353,9 @@ pub(super) fn alternative_name(args: &[Expr]) -> Result<Expr> {
 pub(super) struct FilterCapture<'a> {
     pub(super) fallback: Option<&'a str>,
     shared: bool,
+    conditional: bool,
+    protected: bool,
+    parameters: Vec<(&'a Expr, usize)>,
     opaque: bool,
     target: Option<&'a Expr>,
     literal: Option<&'a str>,
@@ -372,13 +382,25 @@ impl<'a> FilterCapture<'a> {
         &mut self,
         scopes: &[super::templates::Scope<'a>],
         checks: &mut super::templates::TypeChecks<'a>,
+        budget: &mut super::parser::regex::Budget,
     ) -> Result<()> {
         self.remaining -= 1;
+        if !self.multiple && !self.parameters.is_empty() {
+            checks.remember_filter_slots(scopes, std::mem::take(&mut self.parameters));
+        }
         if self.shared && self.opaque {
             return Err("WITH binding would capture the filtered metric name".into());
         }
         if self.remaining == 0 && self.bound && !self.mixed {
             if let Some(value) = self.target {
+                if let Some(name) = self.literal.filter(|_| self.conditional && !self.protected) {
+                    return checks.conditional_metric(
+                        scopes,
+                        name,
+                        std::mem::take(&mut self.parameters),
+                        budget,
+                    );
+                }
                 if self.literal.is_some() && !self.dynamic {
                     return Err("edit would capture a literal metric alternative".into());
                 }
@@ -405,17 +427,23 @@ pub(super) fn check_bound_names<'a>(
     let bound = filters.iter().any(|f| {
         matches!(
             f,
-            Extra::Matcher(.., MatcherMode::Bound | MatcherMode::AlternativeName)
+            Extra::Matcher(.., MatcherMode::Bound | MatcherMode::AlternativeName(_))
                 | Extra::FilterRef(..)
         )
     });
     if !bound && scopes.is_empty() {
         return Ok(());
     }
-    capture.shared |= filters.iter().any(|f| matches!(f, Extra::FilterRef(..)));
+    let shared = filters.iter().any(|f| matches!(f, Extra::FilterRef(..)));
+    capture.shared |= shared;
     capture.bound |= bound;
     capture.filtered |= capture.shared;
-    let mut name_filter = false;
+    let mut name_filter = filters.iter().any(|f| {
+        matches!(f, Extra::FilterRef(_, reference, _) if checks.filter_has_name(scopes, reference))
+    });
+    if name_filter {
+        checks.note_name_filter(scopes);
+    }
     let mut exact = false;
     let mut distinct_literal = false;
     let mut empty_name = false;
@@ -458,7 +486,8 @@ pub(super) fn check_bound_names<'a>(
                     continue;
                 };
                 if *op == "=" {
-                    if *origin == MatcherMode::AlternativeName {
+                    if let MatcherMode::AlternativeName(conditional) = origin {
+                        capture.protected |= !conditional;
                         // Parameters in one declaration share their owner.
                         let previous = capture.literal.get_or_insert(name);
                         distinct_literal |= *previous != name;
@@ -484,8 +513,16 @@ pub(super) fn check_bound_names<'a>(
     // a nonempty name. An omitted leading metric contributes no matcher.
     capture.filtered |= empty_name;
     // A regex or negative name prevents propagation to this branch.
+    if shared && !name_filter && !exact {
+        capture.conditional = true;
+        for filter in filters {
+            if let Extra::FilterRef(_, reference, _) = filter {
+                checks.filter_parameters(scopes, reference, &mut capture.parameters, budget)?;
+            }
+        }
+    }
     capture.mixed |= distinct_literal || name_filter && !exact;
-    capture.finish_branch(scopes, checks)
+    capture.finish_branch(scopes, checks, budget)
 }
 
 fn make_matcher(label: &str, op: &str, args: &[Expr], mode: MatcherMode) -> Result<Expr> {

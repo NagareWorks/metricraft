@@ -515,9 +515,11 @@ impl Parser<'_> {
         }
         if regex {
             let target = self.vm_pattern_source(slot)?;
-            if matches!(self.bindings[target].1, Binding::Parameter(_)) {
-                // Validate the complete regex at each call. A partial pattern
-                // need not parse without the parameter's text.
+            if matches!(self.bindings[target].1, Binding::Parameter(_))
+                || matches!(&self.bindings[target].1, Binding::Value{value,..} if matches!(value.0.kind,Kind::Binary(_)))
+            {
+                // The final validation pass resolves calculated fragments and
+                // arguments together, before checking the complete pattern.
                 if let Some(pattern) = pattern {
                     *pattern = None;
                 }

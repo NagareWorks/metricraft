@@ -5,6 +5,22 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'WITH (s="api"+"-.*") up{job=~s}',
+    'WITH (s="api"+".*", t=s) up{job!~t}',
+    'WITH (s="api",t=s+".*") up{job=~t}',
+    'WITH (s="api",t=s+".*",a=t+s) up{job=~a+s}',
+    'WITH (s="a", t=s+"b") WITH(s="[") up{job=~t}',
+    'WITH (s="u"+"p") {__name__=s}',
+    'WITH (a="u",s=a+"p") {__name__=s,job="api"}',
+    'WITH (s="foo"+"bar",f(p)=up{job=~p}) f(s)',
+    'WITH (s()="foo"+"bar") up{job=~s}',
+    'WITH (f(s)=WITH(t="^"+s+"$") up{job=~t}) f("api")',
+    'WITH (f(s)=up{job=~s},g(y)=WITH(t="^"+y+"$") f(t)) g("api")',
+    'WITH (a="a",b=a+"b") WITH(a="[", b=b+"c") up{job=~b}',
+    'WITH (a="[",b=a+"a") up{job=~b+"]"}',
+    'WITH (a="a",b=a+"[") up{job=~b+"z]"}',
+    'WITH (a="u",b=a+"p") WITH(a="d") up{__name__=b}',
+    'WITH (a="",s=a+a) up{job=~s}',
     'WITH (f(m,x)={x or __name__="m"},g(y,z)=f(y offset 1m,z)) g(up,{job="api"})',
     'WITH (f(m,x)={x or __name__="m"},g(y,z)=f(y[1m],z)) g(up,{job="api"})',
     'WITH (f(m,x)={x or __name__="m"},g(y,z)=f(y offset 1m,z)) g(up[1m],{__name__!="down"})',
@@ -721,6 +737,11 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (s="a"+"[") up{job=~s}',
+    'WITH (s="u"+"p") down{__name__=s}',
+    'WITH (a="[",b=a+"b") WITH(a="a") up{job=~b}',
+    'WITH (f(s)=WITH(t="^"+s+"$") up{job=~t}) f("[")',
+    'WITH (f(s)=up{job=~s},g(y)=WITH(t="^"+y+"$") f(t)) g("[")',
     'WITH (f(m,x)={x or __name__="m"},g(y,z)=f(y offset 1m,z)) g(up[1m],{job="api"})',
     'WITH (f(m,x)={x or __name__="m"},g(y,z)=f(y,{z})) g(up{a="a" or a="b"},{job="api"})',
     'WITH (f(m,x)={x or __name__="m"}) f(up{zone="a" or zone="b"},{job="a"})',

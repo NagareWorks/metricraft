@@ -270,6 +270,7 @@ impl<'a> TypeChecks<'a> {
         // Resolve only regex fragments. Equality needs no expanded string.
         let concatenated = matches!(value.0.kind, Kind::Binary(_));
         let mut pieces = Vec::new();
+        let mut computed = false;
         let mut pending = Vec::new();
         let mut term = value;
         loop {
@@ -292,20 +293,21 @@ impl<'a> TypeChecks<'a> {
                 _ => return Err("matcher value requires string literals or WITH references".into()),
             }
             if is_regex {
-                let piece = patterns::piece(scopes, term)?;
-                if let (false, patterns::Piece::Text(piece)) = (concatenated, piece) {
-                    if self.checked_patterns.insert(piece) {
-                        budget.validate(piece)?;
+                computed |= patterns::collect(scopes, term, &mut pieces, budget)?;
+                if !concatenated && !computed {
+                    if let [patterns::Piece::Text(piece)] = pieces.as_slice() {
+                        if self.checked_patterns.insert(piece) {
+                            budget.validate(piece)?;
+                        }
+                        return Ok(());
                     }
-                    return Ok(());
                 }
-                pieces.push(piece);
             }
             let Some(next) = pending.pop() else { break };
             term = next;
         }
         if is_regex {
-            self.patterns.check(scopes, pieces, budget, false)?;
+            self.patterns.check(scopes, pieces, budget, computed)?;
         }
         Ok(())
     }
@@ -399,20 +401,49 @@ fn resolve_name<'a>(
 
 fn resolve_slot<'a>(
     scopes: &[Scope<'a>],
-    mut name: &'a str,
+    name: &'a str,
     follow_aliases: bool,
 ) -> Option<Target<'a>> {
+    locate_slot(
+        scopes,
+        name,
+        follow_aliases,
+        &mut (scopes.len(), usize::MAX),
+        |_| Ok(()),
+    )
+    .expect("unmetered lookup cannot fail")
+}
+
+// A concatenated binding introduces several lookups. Each term sees
+// precisely the scopes and the binding prefix preceding its declaration.
+fn locate_slot<'a>(
+    scopes: &[Scope<'a>],
+    mut name: &'a str,
+    follow_aliases: bool,
+    before: &mut (usize, usize),
+    mut charge: impl FnMut(usize) -> Result<()>,
+) -> Result<Option<Target<'a>>> {
     // Each alias sees only the prefix before its own declaration.
     // Continue backwards without restarting at the caller or cloning an AST.
-    for scope in scopes.iter().rev() {
+    for (level, scope) in scopes[..before.0].iter().enumerate().rev() {
+        charge(1)?;
         match scope {
             Scope::Parameters(params, decl) => {
-                if let Some(i) = params.names.iter().position(|p| p == name) {
-                    return Some(Target::Parameter(decl, i));
+                for (i, param) in params.names.iter().enumerate() {
+                    charge(param.len().min(name.len()).max(1))?;
+                    if param == name {
+                        return Ok(Some(Target::Parameter(decl, i)));
+                    }
                 }
             }
             Scope::Bindings(values, _) => {
-                for (key, expr) in values.iter().rev() {
+                let end = if level + 1 == before.0 {
+                    values.len().min(before.1)
+                } else {
+                    values.len()
+                };
+                for (index, (key, expr)) in values[..end].iter().enumerate().rev() {
+                    charge(key.len().min(name.len()).max(1))?;
                     if key != name {
                         continue;
                     }
@@ -425,13 +456,16 @@ fn resolve_slot<'a>(
                         {
                             name = alias
                         }
-                        _ => return Some(Target::Value(expr)),
+                        _ => {
+                            *before = (level + 1, index);
+                            return Ok(Some(Target::Value(expr)));
+                        }
                     }
                 }
             }
         }
     }
-    None
+    Ok(None)
 }
 
 pub(in crate::expression) fn computed_name<'a>(
@@ -442,25 +476,18 @@ pub(in crate::expression) fn computed_name<'a>(
     // Compare the decoded name before emitting it, including after edits.
     // The AST continues to hold the individual terms and their references.
     let mut name = String::new();
-    let mut stack = vec![value];
-    while let Some(term) = stack.pop() {
-        if let Kind::Binary(b) = &term.0.kind {
-            stack.extend([&b.rhs, &b.lhs]);
-        } else {
-            let target = binding(scopes, term).ok_or("unbound metric name reference")?;
-            let Target::Value(Expr(node)) = target else {
-                return Err("computed metric name cannot capture a parameter".into());
-            };
-            let Kind::String(piece) = &node.kind else {
-                return Err("computed metric name requires literal bindings".into());
-            };
-            budget.charge(
-                piece.len(),
-                piece.len(),
-                "computed metric name exceeds max_output_bytes",
-            )?;
-            name.push_str(piece);
-        }
+    let mut pieces = Vec::new();
+    patterns::collect(scopes, value, &mut pieces, budget)?;
+    for fragment in pieces {
+        let patterns::Piece::Text(piece) = fragment else {
+            return Err("computed metric name cannot capture a parameter".into());
+        };
+        budget.charge(
+            piece.len(),
+            piece.len(),
+            "computed metric name exceeds max_output_bytes",
+        )?;
+        name.push_str(piece);
     }
     Ok(name)
 }

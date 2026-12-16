@@ -1,6 +1,6 @@
 //! Keep regex requirements as borrowed fragments until a call provides all
 //! parameters. This scratch state belongs to one checked rendering.
-use super::{binding, regex, Expr, Kind, Result, Scope, Target};
+use super::{binding_body, locate_slot, regex, Expr, Kind, Result, Scope, Target, Template};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
@@ -9,17 +9,47 @@ pub(super) enum Piece<'a> {
     Parameter(&'a Expr, usize),
 }
 
-pub(super) fn piece<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Result<Piece<'a>> {
-    match binding(scopes, value) {
-        Some(Target::Value(expr)) => {
-            if let Kind::String(text) = &expr.0.kind {
-                return Ok(Piece::Text(text));
+// Expand only string fragments requested by the validator. Borrow the
+// leaves and charge before following both edges, even for empty strings.
+pub(super) fn collect<'a>(
+    scopes: &[Scope<'a>],
+    value: &'a Expr,
+    out: &mut Vec<Piece<'a>>,
+    budget: &mut regex::Budget,
+) -> Result<bool> {
+    let mut pending = vec![(value, (scopes.len(), usize::MAX))];
+    let mut computed = false;
+    while let Some((mut term, mut before)) = pending.pop() {
+        if let Kind::Template(Template::Reference(name, args, kind)) = &term.0.kind {
+            if !args.is_empty() || *kind == super::super::ReferenceKind::DeferredCall {
+                return Err("expected a string fragment".into());
+            }
+            match locate_slot(scopes, name, true, &mut before, |units| {
+                budget.charge(
+                    units,
+                    units,
+                    "computed string lookup exceeds max_output_bytes",
+                )
+            })? {
+                Some(Target::Value(expr)) => term = binding_body(expr),
+                Some(Target::Parameter(decl, index)) => {
+                    out.push(Piece::Parameter(decl, index));
+                    continue;
+                }
+                None => return Err("unbound string reference".into()),
             }
         }
-        Some(Target::Parameter(decl, index)) => return Ok(Piece::Parameter(decl, index)),
-        None => return Err("unbound regex reference".into()),
+        match &term.0.kind {
+            Kind::String(text) => out.push(Piece::Text(text)),
+            Kind::Binary(binary) if term.0.ty == super::super::Type::String => {
+                budget.charge(2, 2, "computed string fragments exceed max_output_bytes")?;
+                computed = true;
+                pending.extend([(&binary.rhs, before), (&binary.lhs, before)]);
+            }
+            _ => return Err("expected a string literal or parameter".into()),
+        }
     }
-    Err("regex matcher requires a string literal or parameter".into())
+    Ok(computed)
 }
 
 #[derive(Default)]
@@ -74,24 +104,6 @@ impl<'a> Patterns<'a> {
         budget.validate(&pattern)
     }
 
-    fn argument(
-        out: &mut Vec<Piece<'a>>,
-        scopes: &[Scope<'a>],
-        arg: &'a Expr,
-        budget: &mut regex::Budget,
-    ) -> Result<()> {
-        let mut pending = vec![arg];
-        while let Some(value) = pending.pop() {
-            budget.charge(1, 1, "regex argument exceeds max_output_bytes")?;
-            if let Kind::Binary(binary) = &value.0.kind {
-                pending.extend([&binary.rhs, &binary.lhs]);
-            } else {
-                out.push(piece(scopes, value)?);
-            }
-        }
-        Ok(())
-    }
-
     pub(in crate::expression) fn call(
         &mut self,
         scopes: &[Scope<'a>],
@@ -113,7 +125,8 @@ impl<'a> Patterns<'a> {
             for &p in parts {
                 match p {
                     Piece::Parameter(owner, index) if std::ptr::eq(owner, decl) => {
-                        Self::argument(&mut next, scopes, &args[index], budget)?
+                        budget.charge(1, 1, "regex argument exceeds max_output_bytes")?;
+                        collect(scopes, &args[index], &mut next, budget)?;
                     }
                     other => next.push(other),
                 }

@@ -199,6 +199,11 @@ fn binding<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Option<Target<'a>> {
             }
             Scope::Bindings(values) => {
                 if let Some((_, expr)) = values.iter().rev().find(|(key, _)| key == name) {
+                    if let Kind::Template(Template::Definition(params, body)) = &expr.0.kind {
+                        if params.types.is_some() && params.names.is_empty() {
+                            return Some(Target::Value(body));
+                        }
+                    }
                     return Some(Target::Value(expr));
                 }
             }

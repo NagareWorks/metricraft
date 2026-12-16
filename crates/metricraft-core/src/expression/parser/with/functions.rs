@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 pub(in super::super) struct Function<'a> {
-    pub(super) params: Vec<&'a str>,
+    params: Vec<&'a str>,
     body: Range<usize>,
     typed: Option<(Arc<Signature>, Expr)>,
 }
@@ -89,7 +89,30 @@ impl<'a> Parser<'a> {
             return Ok(None);
         };
         if !matches!(self.bindings[slot].1, Binding::Function(_)) {
-            return Ok(None);
+            if self.tokens[self.index + 1].text() != ")" {
+                return Ok(None);
+            }
+            self.index += 2;
+            let reference = match &self.bindings[slot].1 {
+                Binding::Value {
+                    reference,
+                    function: true,
+                    ..
+                } => {
+                    let kind = reference.0.ty;
+                    self.charge(1 + name.len())?;
+                    ReferenceKind::InferredCall.reference(name, Vec::new(), kind)
+                }
+                // Normalize an empty call on a value or parameter to its
+                // shared reference. There is no separate function body.
+                Binding::Value { reference, .. } | Binding::Parameter(reference) => {
+                    reference.clone()
+                }
+                Binding::Function(_) => unreachable!(),
+            };
+            return self
+                .checked_expr(start, self.tokens[self.index - 1].end, reference)
+                .map(Some);
         }
         // Parse arguments in the caller's scope. A nested call can establish
         // the signature before the outer call, as in f(f(up)).

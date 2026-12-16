@@ -393,7 +393,7 @@ impl Template {
                                 bindings.iter().rev().find(|(key, _)| key == name)
                             {
                                 if let Kind::Template(Self::Definition(p, _)) = &value.0.kind {
-                                    if !called
+                                    if !called && (p.types.is_none() || !p.names.is_empty())
                                         || !p.accepts(args)
                                         || *kind == ReferenceKind::InferredCall && p.types.is_none()
                                         || p.types.is_some() && ty != value.0.ty

@@ -188,6 +188,28 @@ def test_builder_copy_all_retains_literal_prefix_metadata_across_edits():
     assert Q.parse(edited.build(), "metricsql").build() == edited.build()
 
 
+def test_empty_scope_and_zero_argument_references_remain_editable():
+    empty = Q.parse("WITH () up", "metricsql")
+    assert len(empty.children()) == 1
+    assert empty.replace_at([0], Q.from_metric("down")).build() == "WITH () (down)"
+    query = Q.parse("WITH (m=up, scale()=m + m()) scale + scale()", "metricsql")
+    definition, body = query.at_path([1]), query.at_path([2])
+    assert definition.at_path([0, 0]).shares_node(definition.at_path([0, 1]))
+    edited = query.replace_at([1, 0], Q.from_metric("worker"))
+    assert edited.at_path([2]).shares_node(body)
+    assert "scale() = worker" in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
+def test_zero_argument_filter_checks_edited_definition_body():
+    query = Q.parse('WITH (tags()={job="api"}) up{tags}', "metricsql")
+    edited = query.replace_at([0, 0], Q.parse('{job="db"}', "metricsql"))
+    assert edited.at_path([1]).shares_node(query.at_path([1]))
+    assert 'tags() = {job="db"}' in edited.build()
+    with pytest.raises(ValueError, match="WITH filter"):
+        query.replace_at([0, 0], Q.from_metric("up"))
+
+
 def test_join_prefix_edits_preserve_matching_and_both_operands():
     query = Q.parse('WITH (p="src") up + on(job) group_left(*) prefix p+"_" down', "metricsql")
     edited = query.replace_at([1, 2, 1], Q.from_string("."))

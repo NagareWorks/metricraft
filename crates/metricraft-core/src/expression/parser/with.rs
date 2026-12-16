@@ -14,6 +14,7 @@ pub(super) enum Binding<'a> {
         value: Expr,
         filter_list: bool,
         direct_selector: bool,
+        function: bool,
     },
     Parameter(Expr),
     Function(Box<functions::Function<'a>>),
@@ -43,9 +44,9 @@ impl<'a> Parser<'a> {
     // A function requiring arguments does not replace a label in a modifier
     // or the literal metric in an exact __name__ matcher.
     pub(super) fn vm_expands_name(&mut self, name: &str) -> Result<bool> {
-        Ok(self.vm_binding(name)?.is_some_and(|index|
-            !matches!(&self.bindings[index].1, Binding::Function(f) if !f.params.is_empty())
-        ))
+        Ok(self
+            .vm_binding(name)?
+            .is_some_and(|index| !matches!(&self.bindings[index].1, Binding::Function(_))))
     }
 
     pub(super) fn vm_reference(&mut self, start: usize, name: &str) -> Result<Option<Expr>> {
@@ -56,13 +57,7 @@ impl<'a> Parser<'a> {
         let reference = match binding {
             Binding::Value { reference, .. } | Binding::Parameter(reference) => reference.clone(),
             // A bare metric may share its name with a function that requires arguments.
-            Binding::Function(f) if !f.params.is_empty() => return Ok(None),
-            Binding::Function(_) => {
-                return Err(self.error(
-                    Error::Unsupported,
-                    "use () to call a zero-argument WITH function",
-                ))
-            }
+            Binding::Function(_) => return Ok(None),
         };
         if !self.is("{") {
             return Ok(Some(reference));
@@ -102,11 +97,8 @@ impl<'a> Parser<'a> {
         let matchers = self.matcher_references;
         self.expect("with")?;
         self.expect("(")?;
-        if self.is(")") {
-            return Err(self.error(Error::Unsupported, "empty MetricsQL WITH list"));
-        }
         let outer = self.bindings.len();
-        loop {
+        while !self.is(")") {
             let at = self.current().start;
             let name = self.vm_symbol()?;
             // The builder also compares binding names pairwise.
@@ -115,7 +107,10 @@ impl<'a> Parser<'a> {
                 return Err(self.error(Error::Validation, "duplicate WITH binding"));
             }
             self.index += 1;
-            let binding = if self.eat("(") {
+            // A zero-argument body can be typed immediately. VM also lets
+            // callers use it as a metric, filter list or string fragment.
+            let function = self.eat("(");
+            let binding = if function && !self.eat(")") {
                 self.vm_function()?
             } else {
                 self.expect("=")?;
@@ -140,6 +135,7 @@ impl<'a> Parser<'a> {
                     value,
                     filter_list,
                     direct_selector,
+                    function,
                 }
             };
             self.bindings.push((name, binding));
@@ -155,6 +151,12 @@ impl<'a> Parser<'a> {
         let mut definitions = Vec::with_capacity(self.bindings.len() - outer);
         for (name, binding) in self.bindings.split_off(outer) {
             let value = match binding {
+                Binding::Value {
+                    value,
+                    function: true,
+                    ..
+                } => std::sync::Arc::new(super::super::templates::Signature::inferred(&[], &[]))
+                    .define(value),
                 Binding::Value { value, .. } => value,
                 Binding::Function(f) => f.definition(self)?,
                 Binding::Parameter(_) => unreachable!("parameters belong to a function scope"),

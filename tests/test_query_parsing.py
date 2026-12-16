@@ -179,6 +179,56 @@ def test_string_with_argument_preserves_substitution_after_edit():
     assert Q.parse(updated.build(), "metricsql").build() == updated.build()
 
 
+def test_bound_metric_edits_keep_the_binding_and_local_filters_independent():
+    query = Q.parse('WITH (m=up) m{job="api"} + m{job="db"}', "metricsql")
+    body = query.at_path([1])
+    symbol = body.at_path([0, 0])
+    assert symbol.shares_node(body.at_path([1, 0]))
+    changed = query.replace_at([0], Q.from_metric("down"))
+    assert changed.at_path([1]).shares_node(body)
+    assert 'm = down' in changed.build() and 'm = up' in query.build()
+    edited = query.replace_at([1, 0, 1], Q.parse('{zone="eu"}', "metricsql"))
+    assert edited.at_path([1, 0, 0]).shares_node(symbol)
+    assert edited.at_path([1, 1]).shares_node(body.at_path([1]))
+    assert 'm{zone="eu"}' in edited.build() and 'm{job="db"}' in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    assert query.analyze()["complexity"]["matcher_count"] == 2
+
+
+@pytest.mark.parametrize("name", ["NaN", "nan", "Inf", "iNF", "oN"])
+def test_bound_metric_rejects_reserved_reference_names_on_edit(name):
+    query = Q.parse('WITH (m=up) m{job="api"}', "metricsql")
+    nested = query.with_(**{name: Q.from_metric("down")})
+    with pytest.raises(ValueError, match="metric reference"):
+        nested.replace_at([1, 1, 0], Q.reference(name))
+    assert nested.at_path([1]).shares_node(query)
+
+
+def test_bound_metric_revalidates_both_children_and_destination_scope():
+    query = Q.parse('WITH (m=up) m{job="api" or job="db"}', "metricsql")
+    for value in ('{}', 'abs(up)', 'down{x="y" or x="z"}'):
+        with pytest.raises(ValueError, match="WITH metric"):
+            query.replace_at([0], Q.parse(value, "metricsql"))
+    with pytest.raises(ValueError, match="metric reference"):
+        query.replace_at([1, 0], Q.from_metric("other"))
+    for value in ('down', '{__name__="down"}', '{job="api" or __name__="other"}'):
+        with pytest.raises(ValueError, match="unnamed"):
+            query.replace_at([1, 1], Q.parse(value, "metricsql"))
+    for destination in ("WITH (m=abs(up)) up", "WITH (n=up) up"):
+        with pytest.raises(ValueError, match="WITH metric"):
+            Q.parse(destination, "metricsql").replace_at([1], query.at_path([1]))
+    rebound = Q.parse("WITH (m=down) up", "metricsql").replace_at([1], query.at_path([1]))
+    assert rebound.at_path([1]).shares_node(query.at_path([1]))
+    assert Q.parse(rebound.build(), "metricsql").build() == rebound.build()
+    nested = query.with_(inf_count=Q.from_metric("down"))
+    retargeted = nested.replace_at([1, 1, 0], Q.reference("inf_count"))
+    assert 'inf_count{job="api"' in retargeted.build()
+    assert Q.parse(retargeted.build(), "metricsql").build() == retargeted.build()
+    scoped = Q.parse('WITH (a=abs(up),m=up) m{job="api"}', "metricsql")
+    with pytest.raises(ValueError, match="capture"):
+        scoped.replace_at([1], Q.from_metric("a"))
+
+
 def test_edit_shared_filter_list_or_replace_one_use():
     query = Q.parse('WITH (prod={env="prod"}, test={env="test"}) up{prod} + down{prod}', "metricsql")
     body = query.at_path([2])

@@ -50,7 +50,9 @@ pub(super) struct TypeChecks<'a> {
     dynamic_reference: Option<&'a str>,
     dynamic_call: Option<&'a str>,
     captured: Option<&'a str>,
+    captured_metric: Option<&'a str>,
     computed_metric: bool,
+    filtered_metric: bool,
     grouped_string: bool,
     matcher_reference: bool,
     checked_patterns: HashSet<&'a str>,
@@ -127,10 +129,17 @@ impl<'a> TypeChecks<'a> {
         if self.grouped_string && self.matcher_reference {
             return Err("grouped strings cannot be substituted in WITH matchers".into());
         }
-        if self.inferred {
+        // A literal selector introduced by an edit must not silently
+        // turn into a template reference under a filtered metric.
+        if self.inferred || self.filtered_metric {
             if self.computed_metric {
                 return Err("computed metric name may capture a typed WITH binding".into());
             }
+            if let Some(name) = self.captured_metric {
+                return Err(format!("WITH binding would capture {name:?}"));
+            }
+        }
+        if self.inferred {
             if let Some(name) = self.captured {
                 return Err(format!("WITH binding would capture {name:?}"));
             }
@@ -221,6 +230,10 @@ impl<'a> TypeChecks<'a> {
                     if params.types.is_some() {
                         return Err(format!("WITH parameter would capture {name:?}"));
                     }
+                    if !call {
+                        self.captured_metric = Some(name);
+                        return self.validate();
+                    }
                     return Ok(());
                 }
                 Scope::Bindings(values) => {
@@ -230,7 +243,11 @@ impl<'a> TypeChecks<'a> {
                         {
                             return Ok(());
                         }
-                        self.captured = Some(name);
+                        if call {
+                            self.captured = Some(name);
+                        } else {
+                            self.captured_metric = Some(name);
+                        }
                         return self.validate();
                     }
                 }
@@ -239,6 +256,13 @@ impl<'a> TypeChecks<'a> {
         }
         Ok(())
     }
+}
+
+// Parsing and rebinding a selector must agree on which names can be
+// read back as references. In particular, Inf and NaN lex as numbers.
+pub(super) fn parsed_symbol(name: &str) -> bool {
+    let keyword = name.to_ascii_lowercase();
+    symbol(&keyword) && !matches!(keyword.as_str(), "inf" | "nan")
 }
 
 pub(super) fn symbol(name: &str) -> bool {

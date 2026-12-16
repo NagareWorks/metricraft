@@ -11,6 +11,7 @@ pub(super) enum MatcherMode {
 pub(super) enum Extra {
     Selectors(Vec<Expr>, usize, usize), // branches, expanded alternatives, empty alternatives
     FilterRef(Expr, Expr, usize),
+    BoundSelector(Expr, Expr), // binding reference, additional selectors
     Matcher(Expr, String, &'static str, Expr, usize, MatcherMode),
     Range(Expr, Expr),
     Subquery(Expr, Expr, Option<Expr>),
@@ -26,6 +27,7 @@ impl Extra {
             Self::Selectors(..) => "selector_alternatives",
             Self::Matcher(..) => "computed_matcher",
             Self::FilterRef(..) => "filter_reference",
+            Self::BoundSelector(..) => "bound_selector",
             Self::Range(..) => "range_expression",
             Self::Subquery(..) => "subquery_expression",
             Self::At(..) => "at_expression",
@@ -40,7 +42,9 @@ impl Extra {
             Self::Matcher(source, _, _, value, ..) | Self::FilterRef(source, value, _) => {
                 vec![source, value]
             }
-            Self::Range(a, b) | Self::At(a, b) | Self::Offset(a, b) => vec![a, b],
+            Self::BoundSelector(a, b) | Self::Range(a, b) | Self::At(a, b) | Self::Offset(a, b) => {
+                vec![a, b]
+            }
             Self::Subquery(a, b, c) => {
                 let mut v = vec![a, b];
                 v.extend(c.as_ref());
@@ -55,7 +59,9 @@ impl Extra {
             Self::Matcher(source, _, _, value, ..) | Self::FilterRef(source, value, _) => {
                 out.extend([source, value])
             }
-            Self::Range(a, b) | Self::At(a, b) | Self::Offset(a, b) => out.extend([a, b]),
+            Self::BoundSelector(a, b) | Self::Range(a, b) | Self::At(a, b) | Self::Offset(a, b) => {
+                out.extend([a, b])
+            }
             Self::Subquery(a, b, c) => {
                 out.extend([a, b]);
                 out.extend(c);
@@ -70,6 +76,10 @@ impl Extra {
                 emit(Text("{"));
                 self.matcher_parts(emit);
                 emit(Text("}"));
+            }
+            Self::BoundSelector(reference, filters) => {
+                emit(Child(reference));
+                emit(Child(filters));
             }
             Self::Range(a, b) => {
                 emit(Child(a));
@@ -176,17 +186,34 @@ pub(super) fn selector_counts(expr: &Expr) -> Option<(usize, usize)> {
     }
 }
 
-// A filter slot can only contain a bare symbol. Its target is checked in
-// the destination scope during rendering, including after a subtree move.
-pub(super) fn filter_ref(source: &Expr, reference: &Expr) -> Result<Expr> {
+// A symbol is always a shared handle, never an expanded selector. Check
+// its target when rendering so a moved use resolves in its new scope.
+fn selector_reference(reference: &Expr) -> Option<&str> {
     use super::templates::{ReferenceKind, Template};
+    let Kind::Template(Template::Reference(name, _, ReferenceKind::Value)) = &reference.0.kind
+    else {
+        return None;
+    };
+    (reference.0.ty == Type::Instant).then_some(name)
+}
+
+pub(super) fn bound_selector(reference: &Expr, filters: &Expr) -> Result<Expr> {
+    if !selector_reference(reference).is_some_and(super::templates::parsed_symbol) {
+        return Err("expected a WITH metric reference".into());
+    }
+    if selector_counts(filters).is_none() {
+        return Err("WITH metric requires a selector for additional filters".into());
+    }
+    Ok(Expr::new(
+        Kind::Extra(Extra::BoundSelector(reference.clone(), filters.clone())),
+        Type::Instant,
+        Some(Mode::MetricsQl),
+    ))
+}
+
+pub(super) fn filter_ref(source: &Expr, reference: &Expr) -> Result<Expr> {
     let (count, _) = selector_counts(source).ok_or("filter reference requires a selector")?;
-    if reference.0.ty != Type::Instant
-        || !matches!(
-            reference.0.kind,
-            Kind::Template(Template::Reference(_, _, ReferenceKind::Value))
-        )
-    {
+    if selector_reference(reference).is_none() {
         return Err("expected a WITH filter reference".into());
     }
     Ok(Expr::new(
@@ -198,20 +225,37 @@ pub(super) fn filter_ref(source: &Expr, reference: &Expr) -> Result<Expr> {
 
 // Only a single unnamed conjunction can be spliced into another selector.
 // Nested references are independently checked in their own lexical scopes.
-pub(super) fn is_filter_list(mut expr: &Expr) -> bool {
+pub(super) fn is_filter_list(expr: &Expr) -> bool {
+    valid_filters(expr, false)
+}
+
+// Matchers on a bound metric allow OR and non-exact __name__ filters.
+// Check the complete graph after the build limits, including after an edit.
+pub(super) fn valid_filters(mut expr: &Expr, on_metric: bool) -> bool {
+    let allowed = |label: &str, op: &str| label != "__name__" || on_metric && op != "=";
+    let mut pending = Vec::new();
     loop {
         match &expr.0.kind {
             Kind::Selector(s) if s.name.is_empty() => {
                 let mut current = s.matchers.as_deref();
                 while let Some(matcher) = current {
-                    if matcher.label.as_ref() == "__name__" {
+                    if !allowed(&matcher.label, matcher.op) {
                         return false;
                     }
                     current = matcher.previous.as_deref();
                 }
-                return true;
+                let Some(next) = pending.pop() else {
+                    return true;
+                };
+                expr = next;
             }
-            Kind::Extra(Extra::Matcher(source, label, ..)) if label != "__name__" => expr = source,
+            Kind::Extra(Extra::Selectors(branches, ..)) if on_metric => {
+                expr = &branches[0];
+                pending.extend(&branches[1..]);
+            }
+            Kind::Extra(Extra::Matcher(source, label, op, ..)) if allowed(label, op) => {
+                expr = source
+            }
             Kind::Extra(Extra::FilterRef(source, ..)) => expr = source,
             _ => return false,
         }

@@ -345,6 +345,32 @@ fn with_function_errors_keep_their_kind_and_respect_budgets() {
 }
 
 #[test]
+fn bound_selectors_keep_the_reference_and_filter_graph_separate() {
+    let expr = parse(r#"WITH (m=up) m + m{job="api" or job="db"}"#);
+    let uses = expr.at_path(&[1]).unwrap().children();
+    assert_eq!(uses[1].node_kind(), "bound_selector");
+    let children = uses[1].children();
+    assert!(uses[0].shares_node(&children[0]));
+    assert_eq!(children[1].node_kind(), "selector_alternatives");
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(expr.complexity().output_bytes, text.len());
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    assert!(expr.build(Mode::PromQl).is_err());
+    let mut options = BuildOptions::default();
+    options.limits.max_expanded_nodes = expr.complexity().expanded_nodes - 1;
+    assert!(expr.build_with_options(Mode::MetricsQl, options).is_err());
+    options = BuildOptions::default();
+    options.limits.max_output_bytes = text.len() - 1;
+    assert!(expr.build_with_options(Mode::MetricsQl, options).is_err());
+
+    let both = r#"WITH (m=up{a="b" or a="c"}) m{x="y" or x="z"}"#;
+    assert_eq!(
+        Expr::parse(both, Mode::MetricsQl).unwrap_err().kind,
+        ParseErrorKind::Validation
+    );
+}
+
+#[test]
 fn filter_lists_share_references_and_account_for_every_branch() {
     let source = r#"WITH (f={job="api"}) up{f or zone="eu",f}"#;
     let expr = parse(source);
@@ -465,7 +491,8 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
         "WITH (f(x) = x) f(up) + f(2)",
         "WITH (f(x) = x) up",
-        "WITH (x = up) x{job=\"api\"}",
+        r#"WITH (x = {}) x{job="api"}"#,
+        r#"WITH (f(m) = m{job="api"}) f(up)"#,
         "WITH (x = up) {__name__=\"x\"}",
         r#"WITH (s = "api") {__name__=s}"#,
         r#"WITH (f(s) = up{job=~s}) f("a.*")"#,

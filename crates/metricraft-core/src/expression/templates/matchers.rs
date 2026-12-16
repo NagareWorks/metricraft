@@ -1,8 +1,36 @@
 //! Revalidate parsed matcher values on edits, including moves between scopes.
 use super::{Expr, Kind, ReferenceKind, Result, Scope, Template, TypeChecks};
-use crate::expression::parser::regex;
+use crate::expression::{parser::regex, syntax};
 
 impl<'a> TypeChecks<'a> {
+    pub(in crate::expression) fn bound_selector(
+        &mut self,
+        scopes: &[Scope<'a>],
+        reference: &'a Expr,
+        filters: &'a Expr,
+    ) -> Result<()> {
+        let target = binding(scopes, reference).ok_or("unbound WITH metric reference")?;
+        let (source_count, source_empty) = syntax::selector_counts(target)
+            .ok_or("WITH metric requires a direct selector binding")?;
+        let (count, empty) = syntax::selector_counts(filters).unwrap();
+        if source_count > 1 && count > 1 {
+            return Err("WITH metric and additional filters cannot both contain or".into());
+        }
+        // VM expands m={} to zero groups, silently dropping m{job="api"}.
+        if source_empty > 0 || (count > 1 && empty > 0) {
+            return Err(
+                "WITH metric requires a nonempty selector binding and nonempty alternatives".into(),
+            );
+        }
+        if !syntax::valid_filters(filters, true) {
+            return Err(
+                "WITH metric requires unnamed additional filters without exact __name__".into(),
+            );
+        }
+        self.filtered_metric = true;
+        self.validate()
+    }
+
     pub(in crate::expression) fn filter_reference(
         &mut self,
         scopes: &[Scope<'a>],
@@ -14,7 +42,7 @@ impl<'a> TypeChecks<'a> {
         if self
             .checked_filters
             .insert(std::sync::Arc::as_ptr(&target.0))
-            && !crate::expression::syntax::is_filter_list(target)
+            && !syntax::is_filter_list(target)
         {
             return Err(
                 "WITH filter requires an unnamed selector without alternatives or __name__".into(),

@@ -24,6 +24,7 @@ from cases import cases
 from cases import experimental_cases
 from extensions import cases as extension_cases, FEATURES
 from topics import responsibility
+import with_templates
 
 
 def run(command, **kwargs):
@@ -97,9 +98,11 @@ def parse_queries(rows, output):
         raise RuntimeError("could not identify PromQL oracle")
     if not re.search(r"version 3\.16\.0\b", version.stdout + version.stderr):
         raise RuntimeError("this matrix baseline requires promtool 3.16.0; upgrade the baseline and CI together")
-    return {"promql": (version.stdout + version.stderr).strip(),
-            "metricsql": "github.com/VictoriaMetrics/metricsql v0.87.6",
-            "experimental_functions": True, "positive_and_negative_controls": "passed"}
+    coverage = with_templates.measure(ROOT / "tests/conformance/metricsql", env)
+    parsers = {"promql": (version.stdout + version.stderr).strip(),
+               "metricsql": with_templates.MODULE + " " + coverage["version"],
+               "experimental_functions": True, "positive_and_negative_controls": "passed"}
+    return parsers, coverage
 
 
 def row_status(probes):
@@ -115,18 +118,24 @@ def row_status(probes):
     return next(iter(states)) if len(states) == 1 else "signature_gap"
 
 
-def fingerprints(rows, sources):
+def fingerprints(rows, sources, coverage):
+    parsed = [p["id"] for r in rows for p in r["probes"] if p["status"] == "parsed_witness"]
+    if coverage:
+        parsed.extend("WITH/" + c["id"] for c in coverage["cases"] if c["status"] == "equivalent")
     return {"schema": 1, "capabilities": {r["id"]: r["fingerprint"] for r in rows},
             "source_digests": {key: value["sha256"] for key, value in sources["sources"].items()},
-            "parsed_probes": sorted(p["id"] for r in rows for p in r["probes"] if p["status"] == "parsed_witness")}
+            "with_digest": coverage["source_sha256"] if coverage else None, "parsed_probes": sorted(parsed)}
 
 
 def changes(previous, current):
     old, new = previous["capabilities"], current["capabilities"]
+    drift = sorted(k for k, v in current["source_digests"].items()
+                   if previous.get("source_digests", {}).get(k) != v)
+    if previous["with_digest"] and previous["with_digest"] != current["with_digest"]:
+        drift.append("metricsql/parser_test.go")
     return {"added": sorted(new.keys() - old.keys()), "removed": sorted(old.keys() - new.keys()),
             "changed": sorted(k for k in new.keys() & old.keys() if new[k] != old[k]),
-            "changed_sources": sorted(k for k, v in current["source_digests"].items()
-                                      if previous.get("source_digests", {}).get(k) != v),
+            "changed_sources": drift,
             "regressed_probes": sorted(set(previous["parsed_probes"]) - set(current["parsed_probes"]))}
 
 
@@ -140,6 +149,13 @@ def summary(report):
              "| Dialect | Status | Capabilities |", "| --- | --- | ---: |"]
     for mode, counts in report["summary"].items():
         lines.extend("| {} | {} | {} |".format(mode, status, count) for status, count in sorted(counts.items()))
+    coverage = report["metricsql_with"]
+    counts = coverage["counts"]
+    lines += ["", "## MetricsQL WITH ({})".format(coverage["version"]), "",
+              "- Valid with stable rendering and identical VM expansion: {} / {}".format(
+                  counts.get("equivalent", 0), coverage["valid"]),
+              "- Invalid rejected: {} / {}".format(counts.get("rejected_invalid", 0), coverage["invalid"]),
+              "- Outcomes: " + ", ".join("{} {}".format(n, key) for key, n in sorted(counts.items()))]
     lines += ["", "Full capability details, source provenance and parser output are in the workflow artifact."]
     return "\n".join(lines) + "\n"
 
@@ -155,6 +171,12 @@ def markdown(report):
         count = sum(p["status"] == "parsed_witness" for p in row["probes"])
         lines.append("| {} | {} | {} | {} | {} / {} |".format(
             row["mode"], row["kind"], name, row["status"], count, len(row["probes"])))
+    coverage = report["metricsql_with"]
+    url = "https://{}/blob/{}/parser_test.go".format(with_templates.MODULE, coverage["version"])
+    lines += ["", "## MetricsQL WITH gaps and failures", ""]
+    for case in coverage["cases"]:
+        if case["status"] not in ("equivalent", "rejected_invalid"):
+            lines.append("- [L{0}]({1}#L{0}) {2}".format(case["line"], url, case["status"]))
     lines += ["", "## Probe failures and gaps", ""]
     for row in report["rows"]:
         if "responsibility_reason" in row:
@@ -182,7 +204,10 @@ def main():
         previous_report = json.loads(args.compare.read_text(encoding="utf-8"))
         if previous_report.get("schema") != 1 or any(r["status"] == "parser_rejected" for r in previous_report["rows"]):
             raise ValueError("comparison requires a successful schema-1 matrix report")
-        previous = fingerprints(previous_report["rows"], previous_report["sources"])
+        prior = previous_report.get("metricsql_with")
+        if prior is not None and not prior["passed"]:
+            raise ValueError("comparison requires a successful WITH report")
+        previous = fingerprints(previous_report["rows"], previous_report["sources"], prior)
     for tool in ("curl", "go", "promtool"):
         if shutil.which(tool) is None:
             raise RuntimeError(tool + " is required")
@@ -200,14 +225,14 @@ def main():
             row["responsibility_status"], row["responsibility_reason"] = scope
         row["backend_semantics"] = "unverified"
     print("Checking {} discovered capabilities against upstream parsers...".format(len(rows)), flush=True)
-    parsers = parse_queries(rows, output)
+    parsers, coverage = parse_queries(rows, output)
     for row in rows:
         row["status"] = row.get("responsibility_status") or row_status(row["probes"])
-    current = fingerprints(rows, sources)
+    current = fingerprints(rows, sources, coverage)
     delta = changes(previous, current) if previous is not None else {"comparison": "not requested"}
     from metricraft import _native
     native = Path(_native.lib._name)
-    report = {"schema": 1, "sources": sources, "offline": args.offline, "parsers": parsers,
+    report = {"schema": 1, "metricsql_with": coverage, "sources": sources, "offline": args.offline, "parsers": parsers,
               "native_sha256": hashlib.sha256(native.read_bytes()).hexdigest(),
               "source_hashes": {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                                 for base in (ROOT / "crates", ROOT / "python/metricraft/src", ROOT / "scripts/compatibility", ROOT / "tests/conformance")
@@ -220,7 +245,7 @@ def main():
     print(json.dumps(report["summary"], indent=2))
     print("Reports: " + str(output / "matrix.json") + " and matrix.md")
     rejected = any(r["status"] not in ("sampled", "backend_owned", "canonical_output", "upstream_ahead") for r in rows)
-    return int(rejected or (args.check and any(delta.values())))
+    return int(rejected or not coverage["passed"] or (args.check and any(delta.values())))
 
 
 if __name__ == "__main__":

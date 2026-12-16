@@ -85,7 +85,14 @@ discovers official PromQL/MetricsQL capabilities and publishes a Job Summary plu
 the `metricraft-upstream-compatibility` Actions artifact. The artifact contains
 `matrix.md`, `matrix.json`, verified upstream source snapshots and the run log.
 Reports, inventories and comparison snapshots are generated outputs, never committed.
-This workflow is separate from unit tests and the pinned release parser corpus.
+This workflow runs separately from unit tests and release conformance.
+
+The MetricsQL WITH section extracts literal inputs from the pinned module's
+`TestParseSuccess` and `TestParseError` functions. A valid case counts when the
+SDK renders it stably and VictoriaMetrics expands the original and rendered
+queries identically. Unsupported inputs appear as gaps. Unstable output,
+expansion mismatches and accepted invalid queries fail the job. With
+`--compare --check`, losing a previously equivalent case also fails.
 
 Contributors with write, maintain or admin access can request optional CI by
 posting one command in a new PR conversation comment.

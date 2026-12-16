@@ -5,6 +5,18 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'WITH (sum(x)=x) sum by(job)(up)',
+    'WITH(sum(x)=x) sum(up) without(job) limit 5',
+    'WITH(sum(x)=x) sum(up) by(job,job)',
+    'WITH(sum(x)=x, a=1) sum by(a)(up)',
+    'WITH(sum(x)=x) sum by(job)(up) limit 1',
+    'WITH(sum(x)=x) sum by()(up)',
+    'WITH (sum(x)=x) sum without(job)(up)[1m]',
+    'WITH (sum=up) sum by(job)()',
+    'WITH (sum(x)=x) sum without(job,) (up)',
+    'WITH (sum(x)=x) SUM without(job)(up)',
+    'WITH(sum(x)=x) sum(up) limit 2 + down',
+    'WITH(avg(a,b)=a+b) avg(up,down) by(job) limit 3',
     'WITH (s = "api") {__name__=s}',
     'WITH (s="foo") {__name__=s+"bar"}',
     'WITH(s="u.*") up{__name__=~s}',
@@ -617,6 +629,15 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH(sum(x)=x) sum by(job)(up) without(z)',
+    'WITH(sum(x)=x) sum(up) limit 9223372036854775808',
+    'WITH(sum(x)=x) sum(up) limit -1',
+    'WITH(sum(x)=x) sum(up) by(,job)',
+    'WITH(sum(x)=x) sum(up) by(job) without(zone)',
+    'WITH(sum(x)=x) sum by(job)',
+    'WITH(sum(x)=x) sum by(job)(up,down)',
+    'WITH(sum(x)=x) sum(up) limit x',
+    'WITH(sum(x)=x) sum(up) limit 2 limit 3',
     'WITH (s="down") up{__name__=s}',
     'WITH (s="contradiction") {__name__="up",__name__=s}',
     'WITH (s="[") {__name__=~s}',

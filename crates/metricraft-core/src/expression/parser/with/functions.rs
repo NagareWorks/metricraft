@@ -79,6 +79,16 @@ impl<'a> Parser<'a> {
         let Some(slot) = self.vm_binding(name)? else {
             return Ok(None);
         };
+        self.vm_template_at(slot, start, name, depth)
+    }
+
+    pub(in super::super) fn vm_template_at(
+        &mut self,
+        slot: usize,
+        start: usize,
+        name: &str,
+        depth: usize,
+    ) -> Result<Option<Expr>> {
         if !matches!(self.bindings[slot].1, Binding::Function(_)) {
             if self.tokens[self.index + 1].text() != ")" {
                 return Ok(None);

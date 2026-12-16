@@ -439,9 +439,12 @@ For example,
 `WITH (s="ab") up{job=~"["+s+"]"}` matches either `a` or `b`. The total size of
 joined patterns after substitution is bounded by `max_output_bytes`.
 
-When a function shadows an aggregate, an unmodified call such as
+When a function shadows an aggregate, a call such as
 `WITH (sum(x)=x) sum(up)` resolves to the template. The renderer escapes
-the call name to disambiguate it. Empty aggregate calls like `sum()` can be
+the unmodified call name to disambiguate it. The parser preserves grouping
+and limits as call metadata through edits. VM ignores them when it
+substitutes the local function. For example, `WITH (sum(x)=x) sum by(job)(up) limit 2`
+expands to `up`. Empty aggregate calls like `sum()` can be
 parsed and edited. The parser also preserves mixed addition such as
 `WITH (s="api") up + s`. A backend can reject these expressions during
 evaluation even when the syntax is valid.
@@ -465,7 +468,6 @@ An exact metric name can refer to a string binding, as in
 VM determines the common name after substitution. Typed scopes reject
 computed exact names that could capture a parameter. Regular expressions
 such as `WITH (r="http_.*") {__name__=~r}` can also use string parameters.
-Grouping or limits on overridden aggregate calls remain unsupported.
 An explicit metric and exact name filters must agree within each `or` branch.
 Avoid grouped strings anywhere inside a `WITH` that substitutes label values.
 VM substitutes strings before it removes parentheses, and the parser

@@ -52,6 +52,25 @@ impl Parser<'_> {
         Ok(value)
     }
 
+    // Preserve the spelling as structured metadata. VM skips label
+    // substitution for a shadowed aggregate, even for a parameter name.
+    pub(super) fn vm_shadowed_grouping(&mut self) -> Result<Option<(bool, Vec<String>)>> {
+        let without = self.eat("without");
+        if !without && !self.eat("by") {
+            return Ok(None);
+        }
+        self.expect("(")?;
+        let mut labels = Vec::new();
+        while !self.eat(")") {
+            labels.push(self.label(true)?);
+            if !self.eat(",") {
+                self.expect(")")?;
+                break;
+            }
+        }
+        Ok(Some((without, labels)))
+    }
+
     pub(super) fn labels(&mut self) -> Result<Vec<Expr>> {
         self.expect("(")?;
         let mut result = Vec::new();

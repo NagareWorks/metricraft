@@ -163,6 +163,16 @@ def test_timestamp_capture_is_rejected_during_parsing_and_editing(name):
     assert source.replace_at([0, 0], Q.parse("up @ 1")).at_path([1]).shares_node(source.at_path([1]))
 
 
+def test_shadowed_aggregate_retains_modifier_metadata_across_argument_edits():
+    query = Q.parse("WITH (sum(x)=x) sum by(job)(up) limit 5", "metricsql")
+    edited = query.replace_at([1, 0], Q.from_metric("down"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert "sum(down) by (job) limit 5" in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    ordinary = Q.parse("sum by(job)(up) limit 5", "metricsql")
+    assert "by" in ordinary.build() and "limit 5" in ordinary.build()
+
+
 def test_computed_name_filters_recheck_conflicts_and_do_not_retarget_siblings():
     literal = Q.parse('WITH (s="up") {job="api",__name__=s}', "metricsql")
     with pytest.raises(ValueError, match="selector"):

@@ -287,6 +287,15 @@ def test_explicit_bound_name_shares_the_metric_and_preserves_filter_edits():
         query.replace_at([0], Q.parse("abs(up)", "metricsql"))
 
 
+def test_aggregate_template_calls_keep_the_definition_after_an_edit():
+    query = Q.parse("WITH (sum(a,b)=a+b) SUM(c,d)", "metricsql")
+    edited = query.replace_at([1, 0], Q.from_metric("up"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert edited.at_path([1, 1]).shares_node(query.at_path([1, 1]))
+    assert r"\sum(up, d)" in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
 def test_aggregate_limit_preserves_exact_digits_across_with_edits():
     query = Q.parse("WITH (m=up) sum(m) limit 9007199254740993", "metricsql")
     replacement = Q.parse("WITH (m=up) avg(m)", "metricsql").at_path([1])

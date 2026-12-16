@@ -109,7 +109,7 @@ impl<'a> Parser<'a> {
                 Binding::Value { reference, .. } | Binding::Parameter(reference) => {
                     reference.clone()
                 }
-                Binding::Function(_) => unreachable!(),
+                Binding::UnresolvedParameter(_) | Binding::Function(_) => unreachable!(),
             };
             return self
                 .checked_expr(start, self.tokens[self.index - 1].end, reference)
@@ -143,7 +143,7 @@ impl<'a> Parser<'a> {
                 })?
             }
         } else {
-            self.vm_type_function(slot, args.iter().map(|arg| arg.0.ty).collect(), depth)?
+            self.vm_type_function(slot, Some(args.iter().map(|arg| arg.0.ty).collect()), depth)?
         };
         self.charge(1 + name.len() + args.len())?;
         let call = ReferenceKind::InferredCall.reference(name, args, kind);
@@ -158,15 +158,19 @@ impl<'a> Parser<'a> {
         for slot in (outer..self.bindings.len()).rev() {
             if let Binding::Function(f) = &self.bindings[slot].1 {
                 if f.typed.is_none() {
-                    let types = vec![Type::Instant; f.params.len()];
-                    self.vm_type_function(slot, types, depth)?;
+                    self.vm_type_function(slot, None, depth)?;
                 }
             }
         }
         Ok(())
     }
 
-    fn vm_type_function(&mut self, slot: usize, types: Vec<Type>, depth: usize) -> Result<Type> {
+    fn vm_type_function(
+        &mut self,
+        slot: usize,
+        types: Option<Vec<Type>>,
+        depth: usize,
+    ) -> Result<Type> {
         self.charge(self.bindings.len() - slot)?;
         // Like VM's expandWithExprExt, only earlier declarations are visible.
         // Move the suffix out temporarily, preserving any earlier signatures
@@ -180,10 +184,13 @@ impl<'a> Parser<'a> {
         // No body tokens have been consumed yet. Anchor parameter errors
         // at the first body token, never at the preceding equals sign.
         let span = self.current().start..self.current().end;
-        self.charge(types.len() + 1)?;
-        for (&param, &ty) in function.params.iter().zip(&types) {
-            let reference = self.vm_value(span.clone(), param, ty)?;
-            self.bindings.push((param, Binding::Parameter(reference)));
+        self.charge(function.params.len() + 1)?;
+        for (i, &param) in function.params.iter().enumerate() {
+            let binding = match &types {
+                Some(types) => Binding::Parameter(self.vm_value(span.clone(), param, types[i])?),
+                None => Binding::UnresolvedParameter(function.body.start),
+            };
+            self.bindings.push((param, binding));
         }
         let enclosing = std::mem::replace(&mut self.in_declaration, true);
         let body = self.expression(-1, depth + 1)?;
@@ -192,6 +199,16 @@ impl<'a> Parser<'a> {
             return Err(self.error(Error::Syntax, "unexpected token in WITH function body"));
         }
         let kind = body.0.ty;
+        let types = types.unwrap_or_else(|| {
+            self.bindings[slot..]
+                .iter()
+                .map(|(_, binding)| match binding {
+                    Binding::Parameter(reference) => reference.0.ty,
+                    Binding::UnresolvedParameter(_) => Type::Instant,
+                    _ => unreachable!("only parameters remain after parsing a function body"),
+                })
+                .collect()
+        });
         function.typed = Some((Signature::inferred(&function.params, types), body));
         self.bindings.truncate(slot);
         self.bindings.append(&mut caller);

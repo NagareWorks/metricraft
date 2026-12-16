@@ -3,7 +3,7 @@
 //! MetricsQL bindings. Grammar and visibility follow VictoriaMetrics/metricsql
 //! v0.87.6, parser.go (parseWithExpr, parseWithArgExpr, expandWithExprExt).
 //! Build the editable graph directly, before expansion or constant folding.
-use super::super::{syntax, templates::Template};
+use super::super::{syntax, templates::Template, Type};
 use super::{Expr, ParseErrorKind as Error, Parser, Result, Value};
 
 mod functions;
@@ -16,6 +16,8 @@ pub(super) enum Binding<'a> {
         direct_selector: bool,
         function: bool,
     },
+    // Created only while typing an uncalled declaration.
+    UnresolvedParameter(usize),
     Parameter(Expr),
     Function(Box<functions::Function<'a>>),
 }
@@ -33,19 +35,43 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn vm_binding(&mut self, name: &str) -> Result<Option<usize>> {
+        self.vm_binding_as(name, Type::Instant)
+    }
+
+    // Resolve the slot before choosing a default. Shadowed parameters and
+    // calls with known argument types must keep their own signatures.
+    pub(super) fn vm_binding_as(&mut self, name: &str, hint: Type) -> Result<Option<usize>> {
         if self.bindings.is_empty() {
             return Ok(None);
         }
         // Bound both the lookup and the corresponding scope check when rendering.
         self.charge(self.bindings.len().saturating_mul(name.len() + 1))?;
-        Ok(self.bindings.iter().rposition(|(key, _)| *key == name))
+        let slot = self.bindings.iter().rposition(|(key, _)| *key == name);
+        if let Some(i) = slot {
+            if let Binding::UnresolvedParameter(first) = self.bindings[i].1 {
+                let hint = if hint == Type::Instant && self.vm_direct_timestamp()? {
+                    Type::Scalar
+                } else {
+                    hint
+                };
+                let anchor = &self.tokens[first];
+                let span = anchor.start..anchor.end;
+                let value = self.vm_value(span, name, hint)?;
+                self.bindings[i].1 = Binding::Parameter(value);
+            }
+        }
+        Ok(slot)
     }
 
     // A function requiring arguments does not replace a label in a modifier
     // or the literal metric in an exact __name__ matcher.
     pub(super) fn vm_value_slot(&mut self, name: &str) -> Result<Option<usize>> {
+        self.vm_value_slot_as(name, Type::Instant)
+    }
+
+    pub(super) fn vm_value_slot_as(&mut self, name: &str, hint: Type) -> Result<Option<usize>> {
         Ok(self
-            .vm_binding(name)?
+            .vm_binding_as(name, hint)?
             .filter(|&i| !matches!(self.bindings[i].1, Binding::Function(_))))
     }
 
@@ -68,7 +94,9 @@ impl<'a> Parser<'a> {
         let (name, binding) = &self.bindings[slot];
         let reference = match binding {
             Binding::Value { reference, .. } | Binding::Parameter(reference) => reference.clone(),
-            Binding::Function(_) => unreachable!("only value slots can select a metric"),
+            Binding::UnresolvedParameter(_) | Binding::Function(_) => {
+                unreachable!("only value slots can select a metric")
+            }
         };
         let Some(filters) = filters else {
             return Ok(reference);
@@ -83,7 +111,7 @@ impl<'a> Parser<'a> {
                 reference.0.ty,
                 super::super::Type::Instant | super::super::Type::Range
             ),
-            Binding::Function(_) => false,
+            Binding::UnresolvedParameter(_) | Binding::Function(_) => false,
         };
         if !selectable {
             if syntax::selector_counts(&filters).is_some_and(|(count, empty)| count == empty) {
@@ -149,7 +177,6 @@ impl<'a> Parser<'a> {
                     }) => return Ok((*filter_list, *direct_selector)),
                     Some(Binding::Parameter(reference)) => {
                         // Record the use now. Validate the actual selector at each call.
-                        use super::super::Type;
                         return Ok((
                             reference.0.ty == Type::Instant,
                             matches!(reference.0.ty, Type::Instant | Type::Range),
@@ -242,7 +269,9 @@ impl<'a> Parser<'a> {
                 .define(value),
                 Binding::Value { value, .. } => value,
                 Binding::Function(f) => f.definition(),
-                Binding::Parameter(_) => unreachable!("parameters belong to a function scope"),
+                Binding::UnresolvedParameter(_) | Binding::Parameter(_) => {
+                    unreachable!("parameters belong to a function scope")
+                }
             };
             self.charge(name.len() + 3)?;
             definitions.push((name.to_owned(), value));

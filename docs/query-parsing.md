@@ -259,8 +259,15 @@ definition still has a body at child 0. An empty call on an ordinary value
 or parameter renders as the shared name. In `WITH () up`, child 0 is the body.
 In `WITH (f(x)=x) f`, the last `f` names a metric. Its namesake function
 remains editable. The parser checks uncalled functions after actual calls,
-starting at the last declaration. It assumes instant vectors for parameters
-without a call site. Function bodies must be valid for their inferred types.
+starting at the last declaration. Without a call site, the first use sets
+the parameter type. Matcher values and join prefixes require strings.
+Windows, steps, offsets and direct timestamps require scalars. Other
+parameters default to instant vectors. For example, in
+`WITH (f(s)=up{job=~s}, g(s)=up[s]) down`, the two parameters named `s`
+have different types. A later use must agree with the first one. The parser
+does not infer types backwards through arithmetic or a chain of uncalled
+functions. In `WITH (f(t)=up @ (end()-t)) f(60)`, the call supplies the
+scalar type that the expression inside the parentheses needs.
 Numeric functions can mix scalar and instant-vector calls. For example,
 `WITH (f(x)=x^2) f(up)+f(2)` keeps one body typed from the first call.
 The calls return an instant vector and a scalar respectively. The parser

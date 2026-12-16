@@ -498,12 +498,12 @@ impl Parser<'_> {
         let Value::Word(name) = self.tokens[self.index].value else {
             return Err(self.error(Error::Syntax, "expected a quoted string or WITH name"));
         };
-        let Some(slot) = self.vm_binding(name)? else {
+        let Some(slot) = self.vm_binding_as(name, Type::String)? else {
             return Err(self.error(Error::Validation, "unbound WITH string reference"));
         };
         let reference = match &self.bindings[slot].1 {
             Binding::Value { reference, .. } | Binding::Parameter(reference) => reference.clone(),
-            Binding::Function(_) => {
+            Binding::UnresolvedParameter(_) | Binding::Function(_) => {
                 return Err(self.error(Error::Unsupported, "function in a string expression"))
             }
         };

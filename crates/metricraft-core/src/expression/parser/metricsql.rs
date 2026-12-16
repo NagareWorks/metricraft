@@ -2,7 +2,7 @@
 //!
 //! Keep unsupported syntax explicit until it has upstream semantic witnesses;
 //! in particular, PromQL duration expressions must not be reused here.
-use super::super::syntax::Interval;
+use super::super::{syntax::Interval, Type};
 use super::{Expr, ParseError, ParseErrorKind as Error, Parser, Result, Value};
 
 impl Parser<'_> {
@@ -126,7 +126,7 @@ impl Parser<'_> {
         let Value::Word(name) = token.value else {
             unreachable!()
         };
-        let Some(slot) = self.vm_value_slot(name)? else {
+        let Some(slot) = self.vm_value_slot_as(name, Type::Scalar)? else {
             return Err(self.error(Error::Validation, "unbound WITH duration"));
         };
         self.index += 1;
@@ -197,13 +197,39 @@ impl Parser<'_> {
         Ok(text)
     }
 
+    // Called after resolving a consumed name. Accept @ t, @ t() and
+    // whole groups around either, but never one side of @ (t + 1).
+    pub(super) fn vm_direct_timestamp(&mut self) -> Result<bool> {
+        let mut left = self.index.saturating_sub(1);
+        let mut right = self.index;
+        if self.is("(") {
+            if self.tokens[right + 1].text() != ")" {
+                return Ok(false);
+            }
+            right += 2;
+        }
+        while left > 0 && self.tokens[left - 1].text() == "(" {
+            self.charge(1)?;
+            // A trailing comma still denotes a single-item group.
+            if self.tokens[right].text() == "," {
+                right += 1;
+            }
+            if self.tokens[right].text() != ")" {
+                return Ok(false);
+            }
+            left -= 1;
+            right += 1;
+        }
+        Ok(left > 0 && self.tokens[left - 1].text() == "@")
+    }
+
     fn vm_at(&mut self, start: usize, expr: Expr, depth: usize) -> Result<Expr> {
         // VM parses one operand without a rollup suffix. A following offset
         // belongs to the target, and arithmetic needs explicit parentheses.
         if let Value::Word(name) = self.tokens[self.index].value {
             if (self.is("start") || self.is("end"))
                 && self.tokens[self.index + 1].text() == "("
-                && self.vm_binding(name)?.is_none()
+                && self.vm_binding_as(name, Type::Scalar)?.is_none()
             {
                 self.index += 2;
                 self.expect(")")?;

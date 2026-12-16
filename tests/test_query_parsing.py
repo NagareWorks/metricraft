@@ -223,6 +223,42 @@ def test_empty_series_list_is_not_a_rollup_name_list():
         q.replace_at([0], Q.parse("()", "metricsql"))
 
 
+def test_alias_grouping_is_checked_without_preserving_renderer_parentheses():
+    for source in (
+        "WITH (keys=((job),zone), f(x)=sum by(x)(up)) f(keys)",
+        "WITH (x=(())) sum by(x)(up)",
+    ):
+        with pytest.raises(ParseError):
+            Q.parse(source, "metricsql")
+    for arg in ("-up", "abs(-up)", "(up)[1m]", "((up))[1m]", "(up)[5m:]", "(up,down)[1m:]"):
+        text = Q.parse(f"WITH (f(x)=x) f({arg})", "metricsql").build()
+        for _ in range(4):
+            assert Q.parse(text, "metricsql").build() == text
+
+
+def test_edited_label_lists_revalidate_forwarding_and_share_the_definition():
+    query = Q.parse(
+        "WITH (f(x)=sum by(x)(up),g(y)=f(y)) g((job,zone))", "metricsql"
+    )
+    edited = query.replace_at([2, 0], Q.parse("(service,zone)", "metricsql"))
+    assert all(edited.at_path([i]).shares_node(query.at_path([i])) for i in (0, 1))
+    assert "by (x)" in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    for bad in ('up{job="api"}', 'abs(up)', '(job,abs(up))'):
+        with pytest.raises(ValueError, match="WITH modifier"):
+            query.replace_at([2, 0], Q.parse(bad, "metricsql"))
+
+
+def test_rebuilt_join_retains_the_label_parameter_and_checks_its_scope():
+    query = Q.parse("WITH (f(x)=up + on(x) down) f(job)", "metricsql")
+    edited = query.replace_at([0, 0, 1], Q.from_metric("other"))
+    assert "on (x) other" in edited.build()
+    with pytest.raises(ValueError):
+        edited.at_path([0, 0]).build()
+    with pytest.raises(ValueError, match="WITH modifier"):
+        edited.replace_at([1, 0], Q.parse("abs(up)", "metricsql"))
+
+
 def test_series_list_arguments_share_untouched_items_and_definition():
     query = Q.parse("WITH (twice(x)=x+x) twice((up,down))", "metricsql")
     values = query.at_path([1, 0])

@@ -326,7 +326,7 @@ pub(super) fn inspect(
                         out.quoted(n)?;
                         write!(out, ",\"without\":{without},\"grouping\":")?;
                         if let Some(groups) = groups {
-                            out.strings(groups.iter().map(String::as_str))?;
+                            out.strings(groups.iter().map(super::ModifierLabel::as_str))?;
                         } else {
                             out.write_str("null")?;
                         }
@@ -343,7 +343,7 @@ pub(super) fn inspect(
                                 out.write_str("{\"kind\":")?;
                                 out.quoted(&m.0)?;
                                 out.write_str(",\"labels\":")?;
-                                out.strings(m.1.iter().map(String::as_str))?;
+                                out.strings(m.1.iter().map(super::ModifierLabel::as_str))?;
                                 out.write_char('}')?;
                             } else {
                                 out.write_str("null")?;

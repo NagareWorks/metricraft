@@ -127,6 +127,7 @@ impl Expr {
             work: 0,
             bindings: Vec::new(),
             in_with: false,
+            template_group: None,
             grouped_strings: 0,
             matcher_references: 0,
             pattern_bytes: options.build.limits.max_output_bytes,
@@ -165,6 +166,7 @@ struct Parser<'a> {
     work: usize,
     // A variable occurrence shares its typed reference, never an expanded value.
     in_with: bool,
+    template_group: Option<usize>,
     bindings: Vec<(&'a str, with::Binding<'a>)>,
     // Compare counters at WITH boundaries, before normalization discards
     // parentheses. Independent sibling expressions never share a window.

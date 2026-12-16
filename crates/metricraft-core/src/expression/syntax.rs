@@ -218,7 +218,7 @@ pub(super) fn metric_source(mut expr: &Expr) -> &Expr {
 
 // A symbol is always a shared handle, never an expanded selector. Check
 // its target when rendering so a moved use resolves in its new scope.
-fn selector_reference(reference: &Expr) -> Option<&str> {
+pub(super) fn selector_reference(reference: &Expr) -> Option<&str> {
     use super::templates::{ReferenceKind, Template};
     let Kind::Template(Template::Reference(name, _, kind)) = &reference.0.kind else {
         return None;

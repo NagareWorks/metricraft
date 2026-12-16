@@ -43,6 +43,7 @@ pub(super) enum Part<'a> {
     StringGroup,
     Quoted(&'a str),
     Label(&'a str, bool),
+    LabelParameter(&'a Expr),
     Number(f64),
     Child(&'a Expr),
     BoundAlternatives(&'a Expr, &'a str, usize),
@@ -62,11 +63,16 @@ pub(super) enum Part<'a> {
     Matcher(&'a Matcher),
 }
 
-fn labels<'a>(values: &'a [String], emit: &mut impl FnMut(Part<'a>)) {
+fn labels<'a>(values: &'a [super::ModifierLabel], emit: &mut impl FnMut(Part<'a>)) {
     for (i, value) in values.iter().enumerate() {
         if i != 0 {
             emit(Part::Text(", "));
         }
+        if let super::ModifierLabel::Parameter(reference) = value {
+            emit(Part::LabelParameter(reference));
+            continue;
+        }
+        let value = value.as_str();
         let quoted = ["inf", "nan", "without"]
             .iter()
             .any(|word| value.eq_ignore_ascii_case(word));
@@ -424,11 +430,12 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
             step,
             direct,
         } => {
-            if !direct {
+            let wrap = !direct && !matches!(child.0.kind, Kind::Parenthesized(_));
+            if wrap {
                 emit(Text("("));
             }
             emit(Child(child));
-            if !direct {
+            if wrap {
                 emit(Text(")"));
             }
             emit(Text("["));
@@ -555,7 +562,8 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
                 write!(count, "{n}").unwrap();
                 (count.0, 0)
             }
-            Part::Child(child)
+            Part::LabelParameter(child)
+            | Part::Child(child)
             | Part::InfoSelector(child)
             | Part::DurationChild(child)
             | Part::SelectorValue(child) => {
@@ -702,6 +710,10 @@ pub(super) fn build_observed(
                 out.push('(');
             }
             Part::Quoted(s) => quote(s, &mut out),
+            Part::LabelParameter(reference) => {
+                checks.label_parameter(&scopes, reference)?;
+                pending.push(Part::Child(reference));
+            }
             Part::Label(s, quoted) => {
                 if !scopes.is_empty() {
                     checks.modifier_label(s)?;

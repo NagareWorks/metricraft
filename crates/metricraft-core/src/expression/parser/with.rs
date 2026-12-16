@@ -49,10 +49,6 @@ impl<'a> Parser<'a> {
             .filter(|&i| !matches!(self.bindings[i].1, Binding::Function(_))))
     }
 
-    pub(super) fn vm_expands_name(&mut self, name: &str) -> Result<bool> {
-        Ok(self.vm_value_slot(name)?.is_some())
-    }
-
     pub(super) fn vm_reference(&mut self, start: usize, name: &str) -> Result<Option<Expr>> {
         let Some(slot) = self.vm_value_slot(name)? else {
             return Ok(None);
@@ -165,7 +161,7 @@ impl<'a> Parser<'a> {
                 let bare = self.is("{");
                 let direct = bare || matches!(self.current().value, Value::Word(_));
                 let first = self.index;
-                let mut value = self.expression(-1, depth + 1)?;
+                let mut value = self.template_argument(depth + 1)?;
                 // Grouping survives VM substitution through a forwarded argument.
                 if self.grouped_template_value(first, &value) {
                     value = self.apply(at, "parenthesize", "", "", &[value])?;

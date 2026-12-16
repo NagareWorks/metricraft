@@ -244,7 +244,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr]) -> Result<Expr> {
                 }
                 let labels = if all {
                     arity(1)?;
-                    vec!["*".into()]
+                    vec![super::ModifierLabel::Literal("*".into())]
                 } else {
                     labels(&args[1..])?
                 };
@@ -275,7 +275,11 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr]) -> Result<Expr> {
                 if let (Some((name, matching)), Some((_, grouping))) =
                     (binary.matching.as_deref(), binary.grouping.as_deref())
                 {
-                    if name == "on" && matching.iter().any(|x| grouping.contains(x)) {
+                    if name == "on"
+                        && matching
+                            .iter()
+                            .any(|x| grouping.iter().any(|y| x.overlaps(y)))
+                    {
                         return Err("on and group labels must not overlap".into());
                     }
                 }

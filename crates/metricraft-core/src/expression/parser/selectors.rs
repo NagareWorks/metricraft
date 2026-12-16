@@ -65,16 +65,33 @@ impl Parser<'_> {
                 ));
             }
             let name = self.label(true)?;
-            if self.vm_expands_name(&name)? {
-                return Err(self.error(Error::Unsupported, "WITH expansion in modifier lists"));
-            }
+            let parameter = match self.vm_value_slot(&name)? {
+                Some(slot) => match &self.bindings[slot].1 {
+                    Binding::Parameter(reference) => Some(reference.clone()),
+                    Binding::Value {
+                        reference, value, ..
+                    } if matches!(&value.0.kind,Kind::Tuple(items) if items.is_empty()) => {
+                        Some(reference.clone())
+                    }
+                    _ => {
+                        return Err(self.error(
+                            Error::Unsupported,
+                            "only WITH parameters can supply modifier labels",
+                        ))
+                    }
+                },
+                None => None,
+            };
             if !seen.insert(name.clone()) {
                 return Err(self.error(
                     Error::Unsupported,
                     "duplicate grouping labels are not supported by the AST",
                 ));
             }
-            result.push(self.apply(start, "string", &name, "", &[])?);
+            result.push(match parameter {
+                Some(reference) => reference,
+                None => self.apply(start, "string", &name, "", &[])?,
+            });
             if !self.eat(",") {
                 self.expect(")")?;
                 break;

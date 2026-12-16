@@ -52,7 +52,7 @@ enum Kind {
     Template(templates::Template),
     Range(Expr, String),
     Call(String, Vec<Expr>),
-    Aggregate(String, Vec<Expr>, Option<Vec<String>>, bool),
+    Aggregate(String, Vec<Expr>, Option<Vec<ModifierLabel>>, bool),
     Binary(Binary),
     Unary(String, Expr),
     Parenthesized(Expr),
@@ -74,8 +74,8 @@ struct Binary {
     lhs: Expr,
     rhs: Expr,
     return_bool: bool,
-    matching: Option<Arc<(String, Vec<String>)>>,
-    grouping: Option<Arc<(String, Vec<String>)>>,
+    matching: Option<Arc<(String, Vec<ModifierLabel>)>>,
+    grouping: Option<Arc<(String, Vec<ModifierLabel>)>>,
     extra: Option<Arc<BinaryExtra>>,
 }
 #[derive(Clone, Debug, Default)]
@@ -110,16 +110,46 @@ fn set_operator(op: &str) -> bool {
     matches!(op, "and" | "or" | "unless")
 }
 
-fn labels(args: &[Expr]) -> Result<Vec<String>> {
-    let mut result = Vec::new();
+// Like literal labels, parameters are modifier metadata. Retain the
+// reference handle so rebuilding an operand never turns it into a literal.
+#[derive(Clone, Debug)]
+enum ModifierLabel {
+    Literal(String),
+    Parameter(Expr),
+}
+
+impl ModifierLabel {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Literal(name) => name,
+            Self::Parameter(reference) => syntax::selector_reference(reference).unwrap(),
+        }
+    }
+    fn overlaps(&self, other: &Self) -> bool {
+        // VM expands symbolic labels at the call site. The same name
+        // can stand for an empty list on both sides of the join.
+        matches!((self,other),(Self::Literal(a),Self::Literal(b)) if a==b)
+    }
+    fn expr(&self) -> Result<Expr> {
+        match self {
+            Self::Literal(name) => Expr::apply("string", name, "", &[]),
+            Self::Parameter(reference) => Ok(reference.clone()),
+        }
+    }
+}
+
+fn labels(args: &[Expr]) -> Result<Vec<ModifierLabel>> {
+    let mut result: Vec<ModifierLabel> = Vec::new();
     for arg in args {
-        let Kind::String(label) = &arg.0.kind else {
-            return Err("label must be a string literal".into());
+        let label = match &arg.0.kind {
+            Kind::String(s) => ModifierLabel::Literal(s.clone()),
+            _ if syntax::selector_reference(arg).is_some() => ModifierLabel::Parameter(arg.clone()),
+            _ => return Err("expected a label or WITH label parameter".into()),
         };
-        if !valid_name(label) || result.contains(label) {
+        if !valid_name(label.as_str()) || result.iter().any(|v| v.as_str() == label.as_str()) {
             return Err("invalid or duplicate label".into());
         }
-        result.push(label.clone());
+        result.push(label);
     }
     Ok(result)
 }

@@ -41,6 +41,31 @@ impl<'a> TypeChecks<'a> {
         self.validate()
     }
 
+    // A one-branch declaration can inherit multiple alternatives through
+    // a computed name. Carry just that fact per lexical declaration slot.
+    pub(in crate::expression) fn computed_selector(
+        &mut self,
+        scopes: &[Scope<'a>],
+        value: &'a Expr,
+        single: bool,
+    ) -> Result<()> {
+        check_metric(value, single)?;
+        let inherited = self
+            .inherited_alternatives
+            .contains(&(value as *const Expr));
+        if inherited && single {
+            return Err("WITH metric and additional filters cannot both contain or".into());
+        }
+        if inherited || syntax::selector_counts(value).is_some_and(|(n, _)| n > 1) {
+            if let Some(Scope::Bindings(_, Some(owner))) = scopes.last() {
+                if matches!(syntax::selector_counts(owner), Some((1, _))) {
+                    self.inherited_alternatives.insert(*owner as *const Expr);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn check_arguments(
         &mut self,
         scopes: &[Scope<'a>],
@@ -343,4 +368,35 @@ fn lookup_binding<'a>(
         }
     }
     None
+}
+
+pub(in crate::expression) fn computed_name<'a>(
+    scopes: &[Scope<'a>],
+    value: &'a Expr,
+    budget: &mut regex::Budget,
+) -> Result<String> {
+    // Compare the decoded name before emitting it, including after edits.
+    // The AST continues to hold the individual terms and their references.
+    let mut name = String::new();
+    let mut stack = vec![value];
+    while let Some(term) = stack.pop() {
+        if let Kind::Binary(b) = &term.0.kind {
+            stack.extend([&b.rhs, &b.lhs]);
+        } else {
+            let target = binding(scopes, term).ok_or("unbound metric name reference")?;
+            let Target::Value(Expr(node)) = target else {
+                return Err("computed metric name cannot capture a parameter".into());
+            };
+            let Kind::String(piece) = &node.kind else {
+                return Err("computed metric name requires literal bindings".into());
+            };
+            budget.charge(
+                piece.len(),
+                piece.len(),
+                "computed metric name exceeds max_output_bytes",
+            )?;
+            name.push_str(piece);
+        }
+    }
+    Ok(name)
 }

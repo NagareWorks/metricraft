@@ -836,7 +836,14 @@ pub(super) fn emit(
             }
             Part::SelectorInside(expr) => match &expr.0.kind {
                 Kind::Selector(s) => {
-                    super::syntax::check_bound_names(s, &selector_filters, &scopes, &mut capture)?;
+                    super::syntax::check_bound_names(
+                        s,
+                        &selector_filters,
+                        &scopes,
+                        budget,
+                        &mut checks,
+                        &mut capture,
+                    )?;
                     let start = pending.len();
                     pending.push(Part::SelectorBody(s));
                     let mut nonempty = !s.name.is_empty() || s.matchers.is_some();
@@ -912,7 +919,8 @@ pub(super) fn emit(
                         | super::Extra::FilterRef(..)
                         | super::Extra::Matcher(..),
                     ) => {
-                        capture = Default::default();
+                        let (branches, _) = super::syntax::selector_counts(expr).unwrap();
+                        capture = super::syntax::FilterCapture::new(branches);
                         if let Part::BoundAlternatives(_, name, _) = part {
                             capture.fallback = Some(name);
                         }

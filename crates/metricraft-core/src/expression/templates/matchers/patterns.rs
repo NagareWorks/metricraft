@@ -17,7 +17,7 @@ pub(super) fn piece<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Result<Piece<'
             }
         }
         Some(Target::Parameter(decl, index)) => return Ok(Piece::Parameter(decl, index)),
-        _ => {}
+        None => return Err("unbound regex reference".into()),
     }
     Err("regex matcher requires a string literal or parameter".into())
 }

@@ -8,6 +8,7 @@ struct SelectorGroup<'a> {
     expr: Expr,
     exact_name: Cow<'a, str>,
     has_name_filter: bool,
+    computed_name: bool,
     symbol: Option<usize>,
 }
 
@@ -180,7 +181,9 @@ impl Parser<'_> {
             .filter(|name| !name.is_empty());
         let common = names
             .next()
-            .filter(|first| names.all(|name| name == *first));
+            .filter(|first| names.all(|name| name == *first))
+            // VM knows the common name only after substituting strings.
+            .filter(|_| !groups.iter().any(|g| g.computed_name));
         let mut alternatives = Vec::with_capacity(groups.len());
         for group in groups {
             alternatives.push(match common {
@@ -201,6 +204,7 @@ impl Parser<'_> {
     ) -> Result<SelectorGroup<'a>> {
         let mut exact_name = Cow::Borrowed(metric);
         let mut has_name_filter = !metric.is_empty();
+        let mut computed_name = false;
         let mut symbol = None;
         loop {
             let at = self.current().start;
@@ -266,6 +270,8 @@ impl Parser<'_> {
                 if self.mode == Mode::MetricsQl
                     && (concatenated || matches!(self.current().value, Value::Word(_)))
                 {
+                    has_name_filter |= label == "__name__";
+                    computed_name |= label == "__name__" && op == "=";
                     selector = self.matcher_expression(start, selector, &label, &op)?;
                 } else if let Value::String(value) = &self.current().value {
                     let value = value.clone();
@@ -304,6 +310,7 @@ impl Parser<'_> {
             expr: selector,
             exact_name,
             has_name_filter,
+            computed_name,
             symbol,
         })
     }
@@ -338,9 +345,6 @@ impl Parser<'_> {
         label: &str,
         op: &str,
     ) -> Result<Expr> {
-        if label == "__name__" {
-            return Err(self.error(Error::Unsupported, "WITH expansion in metric names"));
-        }
         let regex = matches!(op, "=~" | "!~");
         if self.tokens[self.index + 1].text() != "+" {
             let value = self.matcher_reference(regex, None)?;

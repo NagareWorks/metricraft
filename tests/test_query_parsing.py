@@ -163,6 +163,30 @@ def test_timestamp_capture_is_rejected_during_parsing_and_editing(name):
     assert source.replace_at([0, 0], Q.parse("up @ 1")).at_path([1]).shares_node(source.at_path([1]))
 
 
+def test_computed_name_filters_recheck_conflicts_and_do_not_retarget_siblings():
+    literal = Q.parse('WITH (s="up") {job="api",__name__=s}', "metricsql")
+    with pytest.raises(ValueError, match="selector"):
+        literal.replace_at([1, 1], Q.from_string("s"))
+    branches = Q.parse('WITH (m=up{job="a" or job="b"},s="m") {__name__=s,zone="us"}', "metricsql")
+    nested = Q.parse('WITH (m=up,s="m",n={__name__=s},t="n") {__name__=t,zone="us" or zone="eu"}', "metricsql")
+    with pytest.raises(ValueError, match="cannot both contain or"):
+        nested.replace_at([0], branches.at_path([0]))
+    renamed = branches.replace_at([1], Q.from_string("other"))
+    assert renamed.at_path([2]).shares_node(branches.at_path([2]))
+    assert Q.parse(renamed.build(), "metricsql").build() == renamed.build()
+    deferred = Q.parse('WITH (x=custom(up),s="up") {__name__=s}', "metricsql")
+    with pytest.raises(ValueError, match="selector"):
+        deferred.replace_at([1], Q.from_string("x"))
+    query = Q.parse('WITH (s="up") up{__name__=s}', "metricsql")
+    with pytest.raises(ValueError, match="conflicting exact metric names"):
+        query.replace_at([0], Q.from_string("down"))
+    query = Q.parse('WITH (s="api") {__name__=s or __name__="db" or zone="us"}', "metricsql")
+    changed = query.replace_at([0], Q.from_string("worker"))
+    assert changed.at_path([1]).shares_node(query.at_path([1]))
+    assert 'or zone="us"}' in changed.build()
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+
+
 def test_regex_parameters_are_checked_at_each_call_and_after_forwarding():
     query = Q.parse('WITH (f(s)=up{job=~s},g(t)=f(t)) g("a")+g("b")', "metricsql")
     for path in ([2, 0, 0], [2, 1, 0]):
@@ -847,11 +871,14 @@ def test_mixed_matchers_keep_validation_and_unique_diagnostics():
     ('{job=s,"up"}', [1]),
     ('{job=s or __name__="up"}', [1, 0]),
 ])
-def test_bound_metric_name_edits_require_literals(selector, path):
+def test_bound_metric_name_edits_validate_references_and_literals(selector, path):
     query = Q.parse('WITH (s="api") ' + selector, "metricsql")
     reference = query.at_path(path + [0, 1])
-    with pytest.raises(ValueError, match="metric name"):
-        query.replace_at(path + [1], reference)
+    bound = query.replace_at(path + [1], reference)
+    assert bound.at_path(path + [1]).shares_node(reference)
+    assert Q.parse(bound.build(), "metricsql").build() == bound.build()
+    with pytest.raises(ValueError, match="unbound"):
+        query.replace_at(path + [1], Q.reference("missing", kind="string"))
     edited = query.replace_at(path + [1], Q.from_string("down"))
     assert edited.at_path(path + [0]).shares_node(query.at_path(path + [0]))
     assert Q.parse(edited.build(), "metricsql").build() == edited.build()

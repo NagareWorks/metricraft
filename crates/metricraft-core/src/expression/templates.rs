@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod matchers;
+pub(super) use matchers::computed_name;
 mod numeric;
 
 /// Builder templates leave types open. Parsed templates keep the signature
@@ -52,6 +53,7 @@ pub(super) struct TypeChecks<'a> {
     inferred: bool,
     patterns: matchers::patterns::Patterns<'a>,
     deferred: HashSet<*const Expr>,
+    inherited_alternatives: HashSet<*const Expr>,
     dynamic_reference: Option<&'a str>,
     dynamic_call: Option<&'a str>,
     captured: Option<&'a str>,
@@ -240,19 +242,21 @@ pub(super) enum Scope<'a> {
 }
 
 // VM looks up exact metric names again after expanding a filter list.
-pub(super) fn expands_metric(scopes: &[Scope<'_>], name: &str) -> bool {
+pub(super) fn metric_binding<'a>(scopes: &[Scope<'a>], name: &str) -> Option<&'a Expr> {
     for scope in scopes.iter().rev() {
         match scope {
-            Scope::Parameters(params, _) if params.names.iter().any(|p| p == name) => return true,
+            Scope::Parameters(params, decl) if params.names.iter().any(|p| p == name) => {
+                return Some(decl)
+            }
             Scope::Bindings(values, _) => {
                 if let Some((_, value)) = values.iter().rev().find(|(key, _)| key == name) {
-                    return !matches!(&value.0.kind, Kind::Template(Template::Definition(sig, _)) if !sig.names.is_empty());
+                    return (!matches!(&value.0.kind, Kind::Template(Template::Definition(sig, _)) if !sig.names.is_empty())).then_some(value);
                 }
             }
             _ => {}
         }
     }
-    false
+    None
 }
 
 // A selector or built-in introduced by an edit must not silently change
@@ -519,6 +523,9 @@ impl Template {
                 }
                 for (name, value) in bindings {
                     checks.patterns.reset(value);
+                    checks
+                        .inherited_alternatives
+                        .remove(&(value as *const Expr));
                     checks.deferred.remove(&(value as *const Expr));
                     let function = matches!(&value.0.kind, Kind::Template(Self::Definition(sig, _))
                         if sig.types.is_some() && !sig.names.is_empty());

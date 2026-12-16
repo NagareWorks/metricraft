@@ -61,7 +61,7 @@ pub(super) enum Part<'a> {
     SelectorFilter(&'a super::Extra),
     EndSelectorFilter,
     SelectorValue(&'a Expr),
-    RestoreSelectorFilters(Vec<&'a super::Extra>, super::syntax::FilterCapture<'a>),
+    RestoreSelectorFilters,
     Matcher(&'a Matcher),
 }
 
@@ -647,7 +647,7 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
                 selector.matchers.as_ref().map_or(0, |m| m.count),
             ),
             Part::Matcher(_) => unreachable!("matcher frames are emitted only by the renderer"),
-            Part::RestoreSelectorFilters(..) => {
+            Part::RestoreSelectorFilters => {
                 unreachable!("filter frames are emitted only by the renderer")
             }
         };
@@ -709,6 +709,9 @@ pub(super) fn emit(
     let mut scopes = Vec::new();
     let mut checks = TypeChecks::default();
     let mut selector_filters = Vec::new();
+    // Keep the selector context out of every Part. Its stack only grows
+    // when a matcher contains an expression that can enter a selector.
+    let mut saved_filters = Vec::new();
     let mut capture = super::syntax::FilterCapture::default();
     while let Some(part) = pending.pop() {
         match part {
@@ -738,17 +741,19 @@ pub(super) fn emit(
             Part::SelectorValue(value) => {
                 // A string expression may itself contain WITH bindings whose
                 // selectors must not inherit the enclosing selector's filters.
-                if !matches!(value.0.kind, Kind::String(_)) {
-                    pending.push(Part::RestoreSelectorFilters(
+                let leaf = matches!(value.0.kind, Kind::String(_))
+                    || matches!(&value.0.kind, Kind::Template(Template::Reference(_, args, _)) if args.is_empty());
+                if !leaf {
+                    saved_filters.push((
                         std::mem::take(&mut selector_filters),
                         std::mem::take(&mut capture),
                     ));
+                    pending.push(Part::RestoreSelectorFilters);
                 }
                 pending.push(Part::Child(value));
             }
-            Part::RestoreSelectorFilters(filters, saved) => {
-                selector_filters = filters;
-                capture = saved;
+            Part::RestoreSelectorFilters => {
+                (selector_filters, capture) = saved_filters.pop().expect("paired selector context");
             }
             Part::Bindings(bindings, owner) => {
                 scopes.push(super::templates::Scope::Bindings(bindings, owner))
@@ -1037,6 +1042,7 @@ pub(super) fn emit(
             }
         }
     }
+    debug_assert!(saved_filters.is_empty());
     debug_assert_eq!(out.len(), cost.output_bytes);
     Ok(out)
 }

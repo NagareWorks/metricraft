@@ -5,6 +5,13 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'WITH (s="api") up{job=~s+".*",a=s}',
+    'WITH (s="api") {__name__="up",job=~s+".*",a=s or __name__="down",job=s}',
+    'WITH (s="api", f={job=~s+".*"}) up{f,a=s}',
+    'WITH (s="api", f={job=~s+".*"}) up{f,a=s or f,z=s}',
+    'WITH (s="api") up{job=s,instance=s+"-01" or job=s,instance=s+"-02"}',
+    'WITH (s="a", f(x)=up{job=x,instance=~s+x}) f("b")',
+    'WITH (s="a", m=up{job=s}) m{label=s+"b"}',
     'WITH (f(t)=up @ (t,)) down',
     'WITH (f(t)=up @ ((t,),)) down',
     'WITH (f(t)=up @ ((t()),)) down',

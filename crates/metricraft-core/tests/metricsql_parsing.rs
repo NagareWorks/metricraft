@@ -55,6 +55,20 @@ fn shadowed_aggregates_preserve_modifier_metadata() {
 }
 
 #[test]
+fn computed_matchers_restore_the_enclosing_selector_between_branches() {
+    let expr = parse(r#"WITH (s="api", f={job=~s+".*"}) up{f,a=s or f,z=s+"1"}"#);
+    let expected = r#"WITH (s = "api", f = {job=~s + ".*"}) ({__name__="up",f,a=s or __name__="up",f,z=s + "1"})"#;
+    assert_eq!(expr.complexity().output_bytes, expected.len());
+    let mut options = BuildOptions::default();
+    options.limits.max_output_bytes = expected.len();
+    assert_eq!(
+        expr.build_with_options(Mode::MetricsQl, options).unwrap(),
+        expected
+    );
+    assert_eq!(parse(expected).build(Mode::MetricsQl).unwrap(), expected);
+}
+
+#[test]
 fn empty_string_aliases_charge_each_lexical_lookup() {
     let mut bindings = r#"a0="""#.to_owned();
     for i in 0..64 {

@@ -406,6 +406,7 @@ fn resolve_slot<'a>(
 ) -> Option<Target<'a>> {
     locate_slot(
         scopes,
+        &[],
         name,
         follow_aliases,
         &mut (scopes.len(), usize::MAX),
@@ -414,10 +415,18 @@ fn resolve_slot<'a>(
     .expect("unmetered lookup cannot fail")
 }
 
+// A nested string body may point back into an earlier binding. Store just
+// the borrowed names and the lexical prefix visible at the declaration.
+struct Nested<'a> {
+    bindings: &'a [(String, Expr)],
+    outer: (usize, usize),
+}
+
 // A concatenated binding introduces several lookups. Each term sees
 // precisely the scopes and the binding prefix preceding its declaration.
 fn locate_slot<'a>(
     scopes: &[Scope<'a>],
+    nested: &[Nested<'a>],
     mut name: &'a str,
     follow_aliases: bool,
     before: &mut (usize, usize),
@@ -425,8 +434,20 @@ fn locate_slot<'a>(
 ) -> Result<Option<Target<'a>>> {
     // Each alias sees only the prefix before its own declaration.
     // Continue backwards without restarting at the caller or cloning an AST.
-    for (level, scope) in scopes[..before.0].iter().enumerate().rev() {
+    let mut cursor = *before;
+    while cursor.0 != 0 {
         charge(1)?;
+        let (level, limit) = cursor;
+        let local;
+        let scope = if level > scopes.len() {
+            let frame = &nested[level - scopes.len() - 1];
+            cursor = frame.outer;
+            local = Scope::Bindings(frame.bindings, None);
+            &local
+        } else {
+            cursor = (level - 1, usize::MAX);
+            &scopes[level - 1]
+        };
         match scope {
             Scope::Parameters(params, decl) => {
                 for (i, param) in params.names.iter().enumerate() {
@@ -437,11 +458,7 @@ fn locate_slot<'a>(
                 }
             }
             Scope::Bindings(values, _) => {
-                let end = if level + 1 == before.0 {
-                    values.len().min(before.1)
-                } else {
-                    values.len()
-                };
+                let end = values.len().min(limit);
                 for (index, (key, expr)) in values[..end].iter().enumerate().rev() {
                     charge(key.len().min(name.len()).max(1))?;
                     if key != name {
@@ -457,7 +474,7 @@ fn locate_slot<'a>(
                             name = alias
                         }
                         _ => {
-                            *before = (level + 1, index);
+                            *before = (level, index);
                             return Ok(Some(Target::Value(expr)));
                         }
                     }

@@ -5,6 +5,27 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'WITH (s=WITH (inner=up) "api") up{job=~s}',
+    'WITH (s=WITH(p="api") p) up{job=~s}',
+    'WITH (s=WITH(p="api") p+".*") up{job=~s}',
+    'WITH (s=WITH(p="api") p+".*") up{job!~s}',
+    'WITH (s=WITH(p="api") p+".*") up{job=~"^"+s+"$"}',
+    'WITH (p="api",s=WITH(p=p+".*") p) up{job=~s}',
+    'WITH (p="a",s=WITH(p=p+"b",q=p+"c") q+p) up{job=~s}',
+    'WITH (p="a",s=WITH(p=p+"b") WITH(q=p+"c") q+p) up{job=~s}',
+    'WITH (p="api",s=WITH(q=p+".*") q) WITH(p="[") up{job=~s}',
+    'WITH (p="a",s=WITH(p="b") p) up{job=~p+s+p}',
+    'WITH (s=WITH(p="[") p, t=WITH(q="a]") q) up{job=~s+t}',
+    'WITH (a="a",b=a+a,c=WITH(x="b") b+x) up{job=~c}',
+    'WITH (s=WITH(p="api") p+".*", f(x)=up{job=~x}) f(s)',
+    'WITH (f(x)=WITH(s=WITH(p=x+".*") p) up{job=~s}) f("a")',
+    'WITH (s=WITH(p="api") p+".*", f(x)=up{job=~s+x}) f("a")',
+    'WITH (s=WITH() "api") up{job=~s}',
+    'WITH (s=WITH(p()="a") p) up{job=~s}',
+    'WITH (s=WITH(p="up") p) {__name__=s}',
+    'WITH (s=WITH(p="u") p+"p") {__name__=s}',
+    'WITH (s=WITH(p="api") p, t=s) up{job=~t}',
+    'WITH (s=WITH(p="api") p) sum(mc_temperature{job=~s})',
     'WITH (s=WITH (inner=up) "api") up{job=s}',
     'WITH (inner=up,s="api") up{job=s}',
     'WITH (unrelated={__name__="a" or __name__="b"}, s="api") {__name__="a",job=s or __name__="b",job=s}',
@@ -834,6 +855,12 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (s=WITH(p="[") p) up{job=~s}',
+    'WITH(p="[",s=WITH(q=p) q) WITH(p="a") up{job=~s}',
+    'WITH(s=WITH(p="a") p+"[") up{job=~s}',
+    'WITH (s=WITH(p="[") p,f(x)=up{job=~x}) f(s)',
+    'WITH(p="[",s=WITH(p="a") p) up{job=~s+p}',
+    'WITH (s=WITH() "[") up{job!~s}',
     '{__name__="a",job=WITH (unrelated={__name__="a" or __name__="b"}) "api" or __name__="b",job=WITH (unrelated={__name__="a" or __name__="b"}) "api"}',
     'up{job=WITH (inner=up) "api"}',
     'up{job="prefix"+(WITH (inner=up) "api")}',
@@ -1226,6 +1253,7 @@ def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        ('WITH (s=WITH(p="api") p) sum(mc_temperature{job=~s})', [({}, 30)]),
         ('WITH (t=end()) sum(mc_temperature @ t)', [({}, 40)]),
         ('WITH (f(r)=mc_temperature{job=~r}) sum(f("api"))', [({}, 30)]),
         ('WITH (base=mc_temperature, m=base, f={job="api"}, g=f) sum(m{g})', [({}, 30)]),

@@ -69,6 +69,29 @@ fn computed_matchers_restore_the_enclosing_selector_between_branches() {
 }
 
 #[test]
+fn nested_string_bindings_limit_repeated_empty_bodies() {
+    let mut bindings = r#"s0=WITH (x="") x"#.to_owned();
+    for i in 0..10 {
+        bindings.push_str(&format!(",s{}=WITH(x=s{i}) x+x", i + 1));
+    }
+    let source = format!("WITH ({bindings}) up{{job=~s10}}");
+    let query = parse(&source);
+    let mut options = ParseOptions::default();
+    options.build.limits.max_output_bytes = 2048;
+    assert!(query.complexity().output_bytes < options.build.limits.max_output_bytes);
+    assert_eq!(
+        Expr::parse_with_options(&source, Mode::MetricsQl, options)
+            .unwrap_err()
+            .kind,
+        ParseErrorKind::Limit
+    );
+    assert!(query
+        .build_with_options(Mode::MetricsQl, options.build)
+        .unwrap_err()
+        .contains("max_output_bytes"));
+}
+
+#[test]
 fn empty_string_aliases_charge_each_lexical_lookup() {
     let mut bindings = r#"a0="""#.to_owned();
     for i in 0..64 {

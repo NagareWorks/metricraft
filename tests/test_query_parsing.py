@@ -163,6 +163,18 @@ def test_timestamp_capture_is_rejected_during_parsing_and_editing(name):
     assert source.replace_at([0, 0], Q.parse("up @ 1")).at_path([1]).shares_node(source.at_path([1]))
 
 
+def test_nested_pattern_edits_keep_the_original_scope_and_shared_use():
+    query = Q.parse('WITH (p="[", s=WITH(p="api") p+".*") up{job=~s}', "metricsql")
+    edited = query.replace_at([1, 0], Q.from_string("worker"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert edited.at_path([2]).shares_node(query.at_path([2]))
+    assert edited.at_path([1, 1]).shares_node(query.at_path([1, 1]))
+    assert 'p = "worker"' in edited.build() and 'p = "api"' in query.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="regex"):
+        query.replace_at([1, 0], Q.from_string("["))
+
+
 def test_timestamp_references_share_nodes_and_keep_clock_spelling():
     source = Q.parse("WITH (t=1) up @ t + down @ t", "metricsql")
     reference = source.at_path([1, 0, 1])

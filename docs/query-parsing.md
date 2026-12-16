@@ -491,6 +491,11 @@ Use literal arguments, concatenated strings or aliases. For example,
 `WITH (prefix="api", p=prefix+".*") up{job=~p}` checks the complete pattern.
 The fragments in `p` resolve where it was declared, even when an inner
 scope gives `prefix` a different value.
+A string binding can introduce a nested scope. In
+`WITH (s=WITH (p="api") p+".*") up{job=~s}` the local `p` contributes to
+the pattern `api.*`. Editing its definition revalidates the assembled
+pattern while keeping the matcher reference shared.
+
 Each lexical lookup and forwarded fragment consumes the validation budget,
 even for an empty string. During a build, this budget uses `max_output_bytes`.
 

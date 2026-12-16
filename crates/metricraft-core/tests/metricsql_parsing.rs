@@ -27,6 +27,17 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn builtins_remain_visible_during_template_definition() {
+    for source in [
+        "WITH (now(a)=now()+a) now(1)",
+        "WITH (f1(x)=ceil(x), ceil(x)=f1(x)^2) ceil(foobar)",
+    ] {
+        let text = parse(source).build(Mode::MetricsQl).unwrap();
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    }
+}
+
+#[test]
 fn bound_subqueries_keep_only_symbolic_intervals_as_children() {
     assert_eq!(parse("up[5m:1m]").children().len(), 1);
     for (source, n) in [

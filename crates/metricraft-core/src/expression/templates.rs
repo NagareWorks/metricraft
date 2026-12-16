@@ -50,6 +50,8 @@ pub(super) struct TypeChecks<'a> {
     dynamic_reference: Option<&'a str>,
     dynamic_call: Option<&'a str>,
     captured: Option<&'a str>,
+    lexical_call: Option<&'a str>,
+    reexpanded: bool,
     captured_metric: Option<&'a str>,
     computed_metric: bool,
     filtered_metric: bool,
@@ -63,24 +65,39 @@ pub(super) struct TypeChecks<'a> {
     argument_requirements: HashMap<(*const Expr, usize), matchers::Requirements>,
     earlier_params: HashSet<&'a str>,
     modifier_labels: HashSet<&'a str>,
-    bindings: HashSet<Cow<'a, str>>,
-    builtins: HashSet<&'a str>,
+    // The value stays true only when every spelling names a typed function.
+    function_only: HashMap<Cow<'a, str>, bool>,
+    // Likewise all calls must be lexical, even across nested WITH blocks.
+    lexical_only: HashMap<&'a str, bool>,
 }
 
 impl<'a> TypeChecks<'a> {
     // VM may re-expand an alias as a call argument after another binding
     // enters scope. Built-ins have already been normalized to lowercase,
     // so check both declaration orders without expanding any alias.
-    fn binding(&mut self, name: &'a str) {
+    fn binding(&mut self, name: &'a str, function: bool) {
         let key = if name.bytes().any(|b| b.is_ascii_uppercase()) {
             Cow::Owned(name.to_ascii_lowercase())
         } else {
             Cow::Borrowed(name)
         };
-        if self.builtins.contains(key.as_ref()) {
+        if let Some(&lexical) = self.lexical_only.get(key.as_ref()) {
+            self.shadow(name, function && lexical);
+        }
+        self.function_only
+            .entry(key)
+            .and_modify(|only| *only &= function)
+            .or_insert(function);
+    }
+
+    fn shadow(&mut self, name: &'a str, lexical: bool) {
+        // Re-expanding an argument can expose an earlier builtin to a
+        // later function. Aliases and earlier parameters always conflict.
+        if lexical {
+            self.lexical_call = Some(name);
+        } else {
             self.captured = Some(name);
         }
-        self.bindings.insert(key);
     }
 
     pub(super) fn parameters(&mut self, params: &'a Signature) -> Result<()> {
@@ -93,7 +110,7 @@ impl<'a> TypeChecks<'a> {
                 .iter()
                 .take(params.names.len().saturating_sub(1))
             {
-                self.binding(name);
+                self.binding(name, false);
                 self.earlier_params.insert(name);
                 if self.modifier_labels.contains(name.as_str()) {
                     self.captured = Some(name);
@@ -144,7 +161,10 @@ impl<'a> TypeChecks<'a> {
             }
         }
         if self.inferred {
-            if let Some(name) = self.captured {
+            if let Some(name) = self
+                .captured
+                .or(self.lexical_call.filter(|_| self.reexpanded))
+            {
                 return Err(format!("WITH binding would capture {name:?}"));
             }
             if let Some(name) = self.dynamic_call {
@@ -223,11 +243,16 @@ impl<'a> TypeChecks<'a> {
             return Ok(());
         }
         if call {
-            if self.bindings.contains(name) {
-                self.captured = Some(name);
+            let lexical = matches!(scopes.last(), Some(Scope::Parameters(p, _))
+                if p.types.is_some() && !p.names.is_empty());
+            self.lexical_only
+                .entry(name)
+                .and_modify(|only| *only &= lexical)
+                .or_insert(lexical);
+            if let Some(&function) = self.function_only.get(name) {
+                self.shadow(name, lexical && function);
                 self.validate()?;
             }
-            self.builtins.insert(name);
         }
         for scope in scopes.iter().rev() {
             match scope {
@@ -446,8 +471,10 @@ impl Template {
                 if scopes.is_empty() {
                     *checks = TypeChecks::default();
                 }
-                for (name, _) in bindings {
-                    checks.binding(name);
+                for (name, value) in bindings {
+                    let function = matches!(&value.0.kind, Kind::Template(Self::Definition(sig, _))
+                        if sig.types.is_some() && !sig.names.is_empty());
+                    checks.binding(name, function);
                 }
                 checks.validate()?;
             }

@@ -138,7 +138,7 @@ impl<'a> Parser<'a> {
                 signature.specialize(body, &args).ok_or_else(|| {
                     self.error(
                         Error::Unsupported,
-                        "MetricsQL WITH function requires compatible numeric argument types",
+                        "MetricsQL WITH function requires compatible argument types",
                     )
                 })?
             }

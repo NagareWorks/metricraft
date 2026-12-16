@@ -44,12 +44,13 @@ pub(super) fn is_name(op: &str) -> bool {
     )
 }
 
-// VM accepts a vector plus a string in its expression grammar. This is
+// VM accepts a numeric expression plus a string in its expression grammar. This is
 // parser-only syntax, separate from string concatenation and builder math.
 pub(super) fn vm_string_sum(lhs: &Expr, rhs: &Expr) -> Option<Expr> {
     if !matches!(
         (lhs.0.ty, rhs.0.ty),
-        (Type::String, Type::Instant) | (Type::Instant, Type::String)
+        (Type::String, Type::Instant | Type::Range | Type::Scalar)
+            | (Type::Instant | Type::Range | Type::Scalar, Type::String)
     ) {
         return None;
     }

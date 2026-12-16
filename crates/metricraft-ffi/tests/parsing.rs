@@ -104,21 +104,23 @@ fn parse_errors_have_byte_spans_and_owned_legacy_messages() {
 }
 
 #[test]
-fn numeric_template_calls_share_a_definition_through_the_existing_abi() {
-    unsafe {
-        let source = b"WITH (f(x) = x) f(up) + f(2)";
-        let mut info = McParseErrorInfo::default();
-        let expr = mc_expr_parse(source.as_ptr(), source.len(), 1, ptr::null(), &mut info);
-        assert!(!expr.is_null(), "{}", message());
-        assert_eq!(info.kind, 0);
-        let output = mc_expr_build(expr, 1);
-        assert!(!output.is_null(), "{}", message());
-        assert_eq!(
-            CStr::from_ptr(output).to_str().unwrap(),
-            "WITH (f(x) = x) ((f(up) + f(2)))"
-        );
-        mc_string_free(output);
-        mc_expr_free(expr);
+fn direct_parameter_returns_share_a_definition_through_the_existing_abi() {
+    for rhs in ["2", r#""text""#, "up[1m]"] {
+        unsafe {
+            let source = format!("WITH (f(x) = x) f(up) + f({rhs})");
+            let mut info = McParseErrorInfo::default();
+            let expr = mc_expr_parse(source.as_ptr(), source.len(), 1, ptr::null(), &mut info);
+            assert!(!expr.is_null(), "{}", message());
+            assert_eq!(info.kind, 0);
+            let output = mc_expr_build(expr, 1);
+            assert!(!output.is_null(), "{}", message());
+            assert_eq!(
+                CStr::from_ptr(output).to_str().unwrap(),
+                format!("WITH (f(x) = x) ((f(up) + f({rhs})))")
+            );
+            mc_string_free(output);
+            mc_expr_free(expr);
+        }
     }
 }
 
@@ -136,7 +138,7 @@ fn parse_arguments_limits_and_dialect_fail_without_partial_handles() {
         assert_eq!(info.kind, 0);
         assert!(mc_expr_parse(b"up".as_ptr(), 2, 99, ptr::null(), &mut info).is_null());
         assert!(message().contains("query mode"));
-        let source = br#"WITH (f(x) = x) f(up) + f("text")"#;
+        let source = br#"WITH (f(x) = abs(x)) f(up) + f("text")"#;
         assert!(mc_expr_parse(source.as_ptr(), source.len(), 1, ptr::null(), &mut info).is_null());
         assert_eq!(info.kind, 4);
         assert!(message().contains("MetricsQL WITH"));

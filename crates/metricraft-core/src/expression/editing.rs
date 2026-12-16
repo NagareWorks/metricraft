@@ -156,7 +156,7 @@ impl Expr {
                         != (binary.rhs.0.ty == super::Type::String)
                 {
                     return super::operators::vm_string_sum(&children[0], &children[1])
-                        .ok_or_else(|| "expected a vector and string".into());
+                        .ok_or_else(|| "expected a numeric expression and a string".into());
                 }
                 let mut expr = Self::apply(&binary.op, "", "", &children[..2])?;
                 if binary.return_bool {

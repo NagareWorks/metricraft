@@ -30,7 +30,7 @@ impl Expr {
             | Kind::Unary(_, c)
             | Kind::Parenthesized(c)
             | Kind::KeepNames(c)
-            | Kind::Subquery(c, ..)
+            | Kind::Subquery { child: c, .. }
             | Kind::Offset(c, _)
             | Kind::At(c, _) => vec![c.clone()],
             _ => Vec::new(),
@@ -172,7 +172,19 @@ impl Expr {
                 Ok(expr)
             }
             Kind::Range(_, window) => unary("range", window, ""),
-            Kind::Subquery(_, window, step) => unary("subquery", window, step),
+            Kind::Subquery {
+                window,
+                step,
+                direct,
+                ..
+            } => {
+                let op = if *direct && super::syntax::direct_target(&children[0]) {
+                    "selector_subquery"
+                } else {
+                    "subquery"
+                };
+                unary(op, window, step)
+            }
             Kind::Offset(_, offset) => unary("offset", offset, ""),
             Kind::At(_, time) => unary("at", time.strip_suffix("()").unwrap_or(time), ""),
             Kind::Parenthesized(_) => unary("parenthesize", "", ""),

@@ -47,7 +47,12 @@ impl Parser<'_> {
         Ok(value)
     }
 
-    pub(super) fn vm_postfix(&mut self, start: usize, mut expr: Expr) -> Result<Expr> {
+    pub(super) fn vm_postfix(
+        &mut self,
+        start: usize,
+        mut expr: Expr,
+        grouped: bool,
+    ) -> Result<Expr> {
         if self.eat("[") {
             let window = if self.is(":") {
                 String::new()
@@ -61,7 +66,14 @@ impl Parser<'_> {
                     self.vm_duration(false)?
                 };
                 self.expect("]")?;
-                expr = self.apply(start, "subquery", &window, &step, &[expr])?;
+                // Substitution into a filtered WITH metric distinguishes
+                // up[5m:] from (up)[5m:]. Preserve a direct selector target.
+                let op = if self.in_with && !grouped && super::super::syntax::direct_target(&expr) {
+                    "selector_subquery"
+                } else {
+                    "subquery"
+                };
+                expr = self.apply(start, op, &window, &step, &[expr])?;
             } else {
                 self.expect("]")?;
                 expr = self.apply(start, "range", &window, "", &[expr])?;

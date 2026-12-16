@@ -54,10 +54,8 @@ impl<'a> TypeChecks<'a> {
                 // call supplies that layer, all outer arguments must be bare.
                 let mut target = arg;
                 if !required.filters && !required.bare {
-                    while let Kind::Offset(base, _) | Kind::At(base, _) = &target.0.kind {
-                        required.bare = true;
-                        target = base;
-                    }
+                    target = syntax::metric_source(arg);
+                    required.bare = !target.shares_node(arg);
                 }
                 self.require_selector(scopes, target, required)?;
             }
@@ -97,7 +95,13 @@ impl<'a> TypeChecks<'a> {
             None => return Err("unbound WITH metric reference".into()),
         };
         if required.metric {
-            check_metric(target, required.single)?;
+            // A bare reference may itself resolve to a rolled-up binding.
+            let metric = if required.bare {
+                target
+            } else {
+                syntax::metric_source(target)
+            };
+            check_metric(metric, required.single)?;
         }
         if !required.filters {
             return Ok(());

@@ -8,6 +8,7 @@ struct SelectorGroup<'a> {
     expr: Expr,
     exact_name: Cow<'a, str>,
     has_name_filter: bool,
+    shared: bool,
     computed_name: bool,
     symbol: Option<usize>,
 }
@@ -173,7 +174,7 @@ impl Parser<'_> {
             if binding.is_none()
                 && groups
                     .iter()
-                    .any(|g| g.has_name_filter && g.symbol != Some(slot))
+                    .any(|g| (g.has_name_filter || g.shared) && g.symbol != Some(slot))
             {
                 return self.selector_alternatives(start, &groups);
             }
@@ -202,20 +203,30 @@ impl Parser<'_> {
             .filter(|_| !groups.iter().any(|g| g.computed_name));
         let mut alternatives = Vec::with_capacity(groups.len());
         let symbolic = groups.iter().any(|g| g.symbol.is_some());
+        let conditional = common.is_some()
+            && groups
+                .iter()
+                .all(|g| !g.has_name_filter || g.symbol.is_some())
+            && groups.iter().any(|g| g.shared && !g.has_name_filter);
         for group in groups {
             // No common binding exists. Restore exact name matchers that
             // were tentatively consumed as references while reading a branch.
             let literal = if group.symbol.is_some() {
                 Some(group.exact_name.as_ref())
             } else {
-                common.filter(|_| symbolic && !group.has_name_filter)
+                common.filter(|_| symbolic && !group.has_name_filter && !group.shared)
             };
             if let Some(name) = literal {
-                alternatives.push(self.vm_alternative_name(start, group.expr.clone(), name)?);
+                alternatives.push(self.vm_alternative_name(
+                    start,
+                    group.expr.clone(),
+                    name,
+                    conditional,
+                )?);
                 continue;
             }
             alternatives.push(match common {
-                Some(name) if !group.has_name_filter => {
+                Some(name) if !group.has_name_filter && !group.shared => {
                     self.literal_matcher(start, group.expr.clone(), "__name__", "=", name)?
                 }
                 _ => group.expr.clone(),
@@ -224,10 +235,16 @@ impl Parser<'_> {
         self.apply(start, "selector_or", "", "", &alternatives)
     }
 
-    fn vm_alternative_name(&mut self, start: usize, selector: Expr, name: &str) -> Result<Expr> {
+    fn vm_alternative_name(
+        &mut self,
+        start: usize,
+        selector: Expr,
+        name: &str,
+        conditional: bool,
+    ) -> Result<Expr> {
         let value = self.apply(start, "string", name, "", &[])?;
         self.charge("__name__".len() + 4)?;
-        let branch = syntax::alternative_name(&[selector, value])
+        let branch = syntax::alternative_name(&[selector, value], conditional)
             .map_err(|message| self.error(Error::Validation, message))?;
         self.checked_expr(start, self.tokens[self.index - 1].end, branch)
     }
@@ -241,6 +258,7 @@ impl Parser<'_> {
         let mut exact_name = Cow::Borrowed(metric);
         let mut has_name_filter = !metric.is_empty();
         let mut computed_name = false;
+        let mut shared = false;
         let mut symbol = None;
         loop {
             let at = self.current().start;
@@ -270,9 +288,12 @@ impl Parser<'_> {
                         Error::Unsupported,
                         at,
                         self.tokens[self.index - 1].end,
-                        "WITH filter requires a direct unnamed selector without alternatives or __name__",
+                        "WITH filter requires a direct unnamed selector without alternatives or exact __name__",
                     ));
                 };
+                // VM expands a shared list before propagating a common name.
+                // The list may gain a name matcher at a later call or edit.
+                shared = true;
                 let expr = syntax::filter_ref(&selector, reference)
                     .map_err(|message| self.error(Error::Validation, message))?;
                 self.charge(label.len() + 1)?;
@@ -312,7 +333,8 @@ impl Parser<'_> {
                         // but not after it. Keep a pending symbol ahead of
                         // any computed name whose value is not known yet.
                         if metric.is_empty() && symbol.take().is_some() {
-                            selector = self.vm_alternative_name(start, selector, &exact_name)?;
+                            selector =
+                                self.vm_alternative_name(start, selector, &exact_name, false)?;
                         }
                         computed_name = true;
                     }
@@ -326,7 +348,8 @@ impl Parser<'_> {
                             self.check_metric_name(&mut exact_name, &value)?;
                             if let Some(slot) = self.vm_value_slot(&value)? {
                                 if metric.is_empty() && computed_name {
-                                    selector = self.vm_alternative_name(start, selector, &value)?;
+                                    selector =
+                                        self.vm_alternative_name(start, selector, &value, false)?;
                                 } else {
                                     symbol = Some(slot);
                                 }
@@ -359,6 +382,7 @@ impl Parser<'_> {
             exact_name,
             has_name_filter,
             computed_name,
+            shared,
             symbol,
         })
     }

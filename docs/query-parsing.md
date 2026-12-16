@@ -329,8 +329,11 @@ assert edited.at_path([1]).shares_node(query.at_path([1]))
 assert 'job="worker"' in edited.build()
 ```
 
-Use a direct, unparenthesized selector with no `__name__` matcher or internal
-`or`. The receiving selector can use alternatives, as in
+Use an unparenthesized selector without an exact metric name or internal
+`or`. A shared filter can constrain the metric name with `=~`, `!~` or `!=`.
+For example, `WITH (f={__name__=~"http_.*"}) {f or __name__="up"}` keeps
+the regex in the first branch. VM checks the list before deciding whether
+a sibling's name applies. The receiving selector can use alternatives, as in
 `up{common,zone="eu" or common,zone="us"}`. A `filter_reference` node holds
 the source selector at child 0 and the shared symbol at child 1. Replacing a
 symbol checks the target in the new scope. A function can receive an

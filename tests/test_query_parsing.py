@@ -795,6 +795,28 @@ def test_bound_metric_revalidates_both_children_and_destination_scope():
         scoped.replace_at([1], Q.from_metric("a"))
 
 
+def test_conditional_metric_propagation_rechecks_each_filter_argument():
+    source = 'WITH (f(m,x)={x or __name__="m"},g(y,z)=f(y,z)) g(up{a="a" or a="b"},{__name__!="down"})'
+    query = Q.parse(source, "metricsql")
+    with pytest.raises(ValueError, match="cannot both contain or"):
+        query.replace_at([2, 1], Q.parse('{job="api"}'))
+    mixed = Q.parse('WITH (m=up,f={job="api"}) {__name__="m" or __name__="n" or f}', "metricsql")
+    with pytest.raises(ValueError, match="capture"):
+        mixed.replace_at([2, 1], mixed.at_path([2, 2]))
+
+
+def test_shared_name_filters_defer_propagation_until_after_substitution():
+    source = 'WITH (f={job="api"}) {f or __name__="up"}'
+    query = Q.parse(source, "metricsql")
+    regex = Q.parse('{__name__=~"http_.*"}', "metricsql")
+    changed = query.replace_at([0], regex)
+    assert changed.at_path([1]).shares_node(query.at_path([1]))
+    assert '{f or __name__="up"}' in changed.build()
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+    with pytest.raises(ValueError, match="WITH filter"):
+        changed.replace_at([0], Q.parse('{__name__="down"}', "metricsql"))
+
+
 def test_edit_shared_filter_list_or_replace_one_use():
     query = Q.parse('WITH (prod={env="prod"}, test={env="test"}) up{prod} + down{prod}', "metricsql")
     body = query.at_path([2])

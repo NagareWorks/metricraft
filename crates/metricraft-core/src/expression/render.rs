@@ -714,9 +714,12 @@ pub(super) fn emit(
         match part {
             Part::SelectorFilter(filter) => {
                 if let super::Extra::Matcher(_, label, op, value, _, origin) = filter {
+                    if label == "__name__" && *op != "=" {
+                        checks.note_name_filter(&scopes);
+                    }
                     if label == "__name__"
                         && *op == "="
-                        && *origin != super::syntax::MatcherMode::AlternativeName
+                        && !matches!(origin, super::syntax::MatcherMode::AlternativeName(_))
                     {
                         checks.metric_name(&scopes, value)?;
                     }
@@ -892,6 +895,9 @@ pub(super) fn emit(
                 }
             }
             Part::Matcher(matcher) => {
+                if matcher.op != "=" && matcher.label.as_ref() == "__name__" {
+                    checks.note_name_filter(&scopes);
+                }
                 if matcher.op == "=" && matcher.label.as_ref() == "__name__" {
                     checks.check_capture(&scopes, &matcher.value, false)?;
                 }

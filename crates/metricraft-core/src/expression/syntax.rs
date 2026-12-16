@@ -433,13 +433,96 @@ fn make_matcher(label: &str, op: &str, args: &[Expr], mode: MatcherMode) -> Resu
     ))
 }
 
-pub(super) fn bound_time(source: &Expr, reference: &Expr, offset: bool) -> Result<Expr> {
+fn duration_reference(reference: &Expr) -> Result<()> {
     use super::templates::Template;
     let valid = matches!(&reference.0.kind,Kind::Template(Template::Reference(name,_,kind))
         if !kind.is_call() && super::parser::names::valid(name,false,true));
     if !valid || reference.0.ty != Type::Scalar {
         return Err("expected a scalar WITH duration reference".into());
     }
+    Ok(())
+}
+
+// Literal window and step values stay inline. Only a binding contributes
+// another editable child, in source order after the subquery target.
+#[derive(Debug, Clone)]
+pub(super) enum Interval {
+    Literal(String),
+    Binding(Expr),
+}
+impl Interval {
+    pub(super) fn reference(&self) -> Option<&Expr> {
+        if let Self::Binding(value) = self {
+            Some(value)
+        } else {
+            None
+        }
+    }
+    pub(super) fn as_str(&self) -> &str {
+        match self {
+            Self::Literal(text) => text,
+            Self::Binding(expr) => match &expr.0.kind {
+                Kind::Template(super::templates::Template::Reference(name, ..)) => name,
+                _ => unreachable!("validated duration binding"),
+            },
+        }
+    }
+    // In VM a colon starts an identifier token. An attached step such
+    // as :1e-3 splits at the sign, leaving an incomplete exponent.
+    pub(super) fn needs_vm_separator(&self) -> bool {
+        matches!(self, Self::Literal(s) if s.contains(['+', '-']))
+    }
+    pub(super) fn part(&self) -> super::render::Part<'_> {
+        match self {
+            Self::Literal(s) => super::render::Part::Text(s),
+            Self::Binding(value) => super::render::Part::Child(value),
+        }
+    }
+}
+
+pub(super) fn subquery(
+    child: &Expr,
+    window: Interval,
+    step: Interval,
+    direct: bool,
+) -> Result<Expr> {
+    if direct && !direct_target(child) {
+        return Err("expected a direct MetricsQL subquery selector".into());
+    }
+    if !matches!(child.0.ty, Type::Instant | Type::Scalar)
+        && !matches!(child.0.kind, Kind::Extra(Extra::BoundSelector(..)))
+    {
+        return Err("subquery requires an instant vector and positive durations".into());
+    }
+    let mut vm = direct
+        || child.0.ty == Type::Scalar
+        || matches!(&window,Interval::Literal(s) if s.is_empty());
+    for duration in [&window, &step] {
+        match duration {
+            Interval::Binding(reference) => {
+                duration_reference(reference)?;
+                vm = true;
+            }
+            Interval::Literal(s) if !s.is_empty() => {
+                vm |= super::literals::mode(s, false)?.is_some()
+            }
+            _ => {}
+        }
+    }
+    Ok(Expr::new(
+        Kind::Subquery {
+            child: child.clone(),
+            window,
+            step,
+            direct,
+        },
+        Type::Range,
+        vm.then_some(Mode::MetricsQl),
+    ))
+}
+
+pub(super) fn bound_time(source: &Expr, reference: &Expr, offset: bool) -> Result<Expr> {
+    duration_reference(reference)?;
     let (node, ty) = if offset {
         if !matches!(source.0.ty, Type::Instant | Type::Range) || source.has_time_modifier("offset")
         {

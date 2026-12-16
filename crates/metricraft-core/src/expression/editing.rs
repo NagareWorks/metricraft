@@ -30,11 +30,25 @@ impl Expr {
                 children.extend(b.prefix_expr().cloned());
                 children
             }
+            Kind::Subquery {
+                child,
+                window,
+                step,
+                ..
+            } => {
+                let mut out = vec![child.clone()];
+                out.extend(
+                    [window, step]
+                        .into_iter()
+                        .filter_map(|v| v.reference())
+                        .cloned(),
+                );
+                out
+            }
             Kind::Range(c, _)
             | Kind::Unary(_, c)
             | Kind::Parenthesized(c)
             | Kind::KeepNames(c)
-            | Kind::Subquery { child: c, .. }
             | Kind::Offset(c, _)
             | Kind::At(c, _) => vec![c.clone()],
             _ => Vec::new(),
@@ -189,12 +203,18 @@ impl Expr {
                 direct,
                 ..
             } => {
-                let op = if *direct && super::syntax::direct_target(&children[0]) {
-                    "selector_subquery"
-                } else {
-                    "subquery"
+                let mut args = children[1..].iter();
+                let mut update = |value: &super::syntax::Interval| {
+                    if value.reference().is_some() {
+                        super::syntax::Interval::Binding(
+                            args.next().expect("subquery binding").clone(),
+                        )
+                    } else {
+                        value.clone()
+                    }
                 };
-                unary(op, window, step)
+                let direct = *direct && super::syntax::direct_target(&children[0]);
+                super::syntax::subquery(&children[0], update(window), update(step), direct)
             }
             Kind::Offset(_, offset) => unary("offset", offset, ""),
             Kind::At(_, time) => unary("at", time.strip_suffix("()").unwrap_or(time), ""),

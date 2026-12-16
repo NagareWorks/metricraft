@@ -288,6 +288,19 @@ def test_explicit_bound_name_shares_the_metric_and_preserves_filter_edits():
         query.replace_at([0], Q.parse("abs(up)", "metricsql"))
 
 
+def test_subquery_bound_intervals_are_children_in_source_order():
+    query = Q.parse("WITH (w=5m,s=30s) rate(up[w:s])", "metricsql")
+    edited = query.replace_at([2, 0, 2], query.at_path([2, 0, 1]))
+    assert "up[w:w]" in edited.build()
+    assert "up[w:s]" in query.build()
+    assert edited.at_path([2, 0, 0]).shares_node(query.at_path([2, 0, 0]))
+    assert edited.at_path([2, 0, 1]).shares_node(edited.at_path([2, 0, 2]))
+    with pytest.raises(ValueError, match="duration"):
+        query.replace_at([2, 0, 2], Q.from_scalar(10))
+    mixed = Q.parse("WITH (w=1m) up[5m:w]", "metricsql")
+    assert mixed.at_path([1, 1]).node_kind() == "template"
+
+
 def test_with_windows_and_offsets_reuse_the_reference_and_revalidate_replacements():
     query = Q.parse("WITH (w=5m) w + m[w] offset w", "metricsql")
     reference = query.at_path([1, 0])

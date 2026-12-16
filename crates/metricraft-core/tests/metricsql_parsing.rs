@@ -27,6 +27,43 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn bound_subqueries_keep_only_symbolic_intervals_as_children() {
+    assert_eq!(parse("up[5m:1m]").children().len(), 1);
+    for (source, n) in [
+        ("WITH (w=5m) up[:w]", 2),
+        ("WITH (w=5m) up[w:]", 2),
+        ("WITH (w=5m) up[w:w]", 3),
+        ("WITH (w=5m) up[w: 1e-3]", 2),
+        ("WITH (w=5m) up[w: 1E+3]", 2),
+    ] {
+        let query = parse(source);
+        assert_eq!(query.at_path(&[1]).unwrap().children().len(), n);
+        let text = query.build(Mode::MetricsQl).unwrap();
+        assert_eq!(
+            query.complexity_for(Mode::MetricsQl).output_bytes,
+            text.len()
+        );
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    }
+}
+
+#[test]
+fn shared_exponent_steps_count_only_the_vm_separator() {
+    let expr = Expr::apply("subquery", "5m", "1e-3", &[parse("up")]).unwrap();
+    for (mode, expected) in [
+        (Mode::PromQl, "(up)[5m:1e-3]"),
+        (Mode::MetricsQl, "(up)[5m: 1e-3]"),
+    ] {
+        let mut budget = BuildOptions::default();
+        budget.limits.max_output_bytes = expected.len();
+        assert_eq!(expr.complexity_for(mode).output_bytes, expected.len());
+        assert_eq!(expr.build_with_options(mode, budget).unwrap(), expected);
+        budget.limits.max_output_bytes -= 1;
+        assert!(expr.build_with_options(mode, budget).is_err());
+    }
+}
+
+#[test]
 fn bound_duration_windows_are_shared_children() {
     let query = parse("WITH (w=5m) m[w] offset w");
     let body = query.at_path(&[1]).unwrap();

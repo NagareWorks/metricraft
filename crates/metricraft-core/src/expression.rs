@@ -59,8 +59,8 @@ enum Kind {
     KeepNames(Expr),
     Subquery {
         child: Expr,
-        window: String,
-        step: String,
+        window: syntax::Interval,
+        step: syntax::Interval,
         direct: bool,
     },
     Offset(Expr, String),
@@ -427,38 +427,12 @@ impl Expr {
             _ if operators::is_name(op) => operators::apply(op, a, args),
             "subquery" | "selector_subquery" => {
                 arity(1)?;
-                let direct = op == "selector_subquery";
-                if direct && !syntax::direct_target(&args[0]) {
-                    return Err("expected a direct MetricsQL subquery selector".into());
-                }
-                if !matches!(args[0].0.ty, Type::Instant | Type::Scalar)
-                    && !matches!(args[0].0.kind, Kind::Extra(Extra::BoundSelector(..)))
-                {
-                    return Err("subquery requires an instant vector and positive durations".into());
-                }
-                let mode = (if a.is_empty() || args[0].0.ty == Type::Scalar {
-                    if !a.is_empty() {
-                        literals::mode(a, false)?;
-                    }
-                    Some(Mode::MetricsQl)
-                } else {
-                    literals::mode(a, false)?
-                })
-                .or(if b.is_empty() {
-                    None
-                } else {
-                    literals::mode(b, false)?
-                });
-                Ok(Self::new(
-                    Kind::Subquery {
-                        child: args[0].clone(),
-                        window: a.into(),
-                        step: b.into(),
-                        direct,
-                    },
-                    Type::Range,
-                    if direct { Some(Mode::MetricsQl) } else { mode },
-                ))
+                syntax::subquery(
+                    &args[0],
+                    syntax::Interval::Literal(a.into()),
+                    syntax::Interval::Literal(b.into()),
+                    op == "selector_subquery",
+                )
             }
             "offset" | "at" => {
                 arity(1)?;
@@ -612,11 +586,23 @@ impl Kind {
         match std::mem::replace(self, Kind::Number(0.0)) {
             Kind::Template(template) => template.detach(pending),
             Kind::Extra(extra) => extra.detach(pending),
+            Kind::Subquery {
+                child,
+                window,
+                step,
+                ..
+            } => {
+                pending.push(child);
+                for interval in [window, step] {
+                    if let syntax::Interval::Binding(value) = interval {
+                        pending.push(value);
+                    }
+                }
+            }
             Kind::Range(child, _)
             | Kind::Parenthesized(child)
             | Kind::Unary(_, child)
             | Kind::KeepNames(child)
-            | Kind::Subquery { child, .. }
             | Kind::Offset(child, _)
             | Kind::At(child, _) => pending.push(child),
             Kind::Call(_, children) | Kind::Aggregate(_, children, ..) | Kind::Tuple(children) => {

@@ -76,11 +76,21 @@ fn children<'a>(expr: &'a Expr, mut visit: impl FnMut(&'a Expr) -> Result<()>) -
                 visit(child)?;
             }
         }
+        Kind::Subquery {
+            child,
+            window,
+            step,
+            ..
+        } => {
+            visit(child)?;
+            for value in [window, step].into_iter().filter_map(|v| v.reference()) {
+                visit(value)?;
+            }
+        }
         Kind::Range(c, _)
         | Kind::Unary(_, c)
         | Kind::KeepNames(c)
         | Kind::Parenthesized(c)
-        | Kind::Subquery { child: c, .. }
         | Kind::Offset(c, _)
         | Kind::At(c, _) => visit(c)?,
         Kind::Call(_, args) | Kind::Aggregate(_, args, ..) | Kind::Tuple(args) => {
@@ -205,7 +215,10 @@ pub(super) fn inspect(
                 functions.insert(n.as_str());
                 function_count += 1;
             }
-            Kind::Range(_, w) | Kind::Subquery { window: w, .. } => {
+            Kind::Range(_, w) => {
+                ranges.insert(w.as_str());
+            }
+            Kind::Subquery { window: w, .. } => {
                 ranges.insert(w.as_str());
             }
             Kind::Binary(b) => {
@@ -354,9 +367,9 @@ pub(super) fn inspect(
                         window: w, step: s, ..
                     } => {
                         out.write_str(",\"window\":")?;
-                        out.quoted(w)?;
+                        out.quoted(w.as_str())?;
                         out.write_str(",\"step\":")?;
-                        out.quoted(s)?;
+                        out.quoted(s.as_str())?;
                     }
                     _ => {}
                 }

@@ -3,6 +3,26 @@ use super::{Expr, Kind, ReferenceKind, Result, Scope, Template, TypeChecks};
 use crate::expression::parser::regex;
 
 impl<'a> TypeChecks<'a> {
+    pub(in crate::expression) fn filter_reference(
+        &mut self,
+        scopes: &[Scope<'a>],
+        reference: &'a Expr,
+    ) -> Result<()> {
+        let target = binding(scopes, reference).ok_or("unbound WITH filter reference")?;
+        // Resolve every use in its current scope, but scan each immutable
+        // target's matcher chain at most once per outer WITH.
+        if self
+            .checked_filters
+            .insert(std::sync::Arc::as_ptr(&target.0))
+            && !crate::expression::syntax::is_filter_list(target)
+        {
+            return Err(
+                "WITH filter requires an unnamed selector without alternatives or __name__".into(),
+            );
+        }
+        Ok(())
+    }
+
     pub(in crate::expression) fn matcher_value(
         &mut self,
         scopes: &[Scope<'a>],
@@ -51,23 +71,26 @@ impl<'a> TypeChecks<'a> {
     }
 }
 
-fn literal<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Result<&'a str> {
-    let mut binding = value;
-    if let Kind::Template(Template::Reference(name, ..)) = &value.0.kind {
-        for scope in scopes.iter().rev() {
-            match scope {
-                Scope::Parameters(params) if params.names.contains(name) => break,
-                Scope::Bindings(values) => {
-                    if let Some((_, expr)) = values.iter().rev().find(|(key, _)| key == name) {
-                        binding = expr;
-                        break;
-                    }
+fn binding<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Option<&'a Expr> {
+    let Kind::Template(Template::Reference(name, ..)) = &value.0.kind else {
+        return Some(value);
+    };
+    for scope in scopes.iter().rev() {
+        match scope {
+            Scope::Parameters(params) if params.names.contains(name) => return None,
+            Scope::Bindings(values) => {
+                if let Some((_, expr)) = values.iter().rev().find(|(key, _)| key == name) {
+                    return Some(expr);
                 }
-                _ => {}
             }
+            _ => {}
         }
     }
-    let Kind::String(pattern) = &binding.0.kind else {
+    None
+}
+
+fn literal<'a>(scopes: &[Scope<'a>], value: &'a Expr) -> Result<&'a str> {
+    let Some(Kind::String(pattern)) = binding(scopes, value).map(|expr| &expr.0.kind) else {
         return Err("regex matcher requires a literal WITH binding".into());
     };
     Ok(pattern)

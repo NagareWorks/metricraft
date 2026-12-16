@@ -345,6 +345,37 @@ fn with_function_errors_keep_their_kind_and_respect_budgets() {
 }
 
 #[test]
+fn filter_lists_share_references_and_account_for_every_branch() {
+    let source = r#"WITH (f={job="api"}) up{f or zone="eu",f}"#;
+    let expr = parse(source);
+    let groups = expr.at_path(&[1]).unwrap().children();
+    assert_eq!(groups[0].node_kind(), "filter_reference");
+    assert!(groups[0].children()[1].shares_node(&groups[1].children()[1]));
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(expr.complexity().output_bytes, text.len());
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    assert!(expr.build(Mode::PromQl).is_err());
+    assert!(Expr::parse("up{f}", Mode::PromQl).is_err());
+
+    // Replacing a source by alternatives emits one reference per branch.
+    let branches = parse(r#"{zone="east" or zone="west"}"#);
+    let edited = expr
+        .replace_at(
+            &[1, 0, 0],
+            &branches,
+            Mode::MetricsQl,
+            BuildOptions::default(),
+        )
+        .unwrap();
+    let text = edited.build(Mode::MetricsQl).unwrap();
+    assert_eq!(text.matches(",f").count(), 3);
+    assert_eq!(edited.complexity().output_bytes, text.len());
+    let mut options = BuildOptions::default();
+    options.limits.max_expanded_nodes = edited.complexity().expanded_nodes - 1;
+    assert!(edited.build_with_options(Mode::MetricsQl, options).is_err());
+}
+
+#[test]
 fn matcher_bindings_keep_one_reference_and_validate_at_the_value() {
     let source = r#"WITH (s="api") up{job=s,service!=s}"#;
     let expr = parse(source);

@@ -56,7 +56,7 @@ pub(super) enum Part<'a> {
     SelectorFilter(&'a super::Extra),
     EndSelectorFilter,
     SelectorValue(&'a Expr),
-    RestoreSelectorFilters(Vec<&'a super::Extra>),
+    RestoreSelectorFilters(Vec<&'a super::Extra>, super::syntax::FilterCapture),
     Matcher(&'a Matcher),
 }
 
@@ -400,6 +400,11 @@ pub(super) fn complexity(kind: &Kind) -> Complexity {
             Part::Bindings(..) | Part::Parameters(_) | Part::EndScope | Part::EndSelectorFilter => {
                 (0, 0)
             }
+            Part::SelectorFilter(super::Extra::FilterRef(source, reference, count)) => {
+                let (_, empty) = super::syntax::selector_counts(source).unwrap();
+                let bytes = reference.0.complexity.output_bytes.saturating_mul(*count);
+                (bytes.saturating_add(count.saturating_sub(empty)), *count)
+            }
             Part::SelectorFilter(super::Extra::Matcher(source, label, op, value, count, _)) => {
                 let (_, empty) = super::syntax::selector_counts(source).unwrap();
                 let label_bytes = if identifier(label, false) {
@@ -458,7 +463,7 @@ pub(super) fn complexity(kind: &Kind) -> Complexity {
                 selector.matchers.as_ref().map_or(0, |m| m.count),
             ),
             Part::Matcher(_) => unreachable!("matcher frames are emitted only by the renderer"),
-            Part::RestoreSelectorFilters(_) => {
+            Part::RestoreSelectorFilters(..) => {
                 unreachable!("filter frames are emitted only by the renderer")
             }
         };
@@ -500,6 +505,7 @@ pub(super) fn build_observed(
     let mut checks = TypeChecks::default();
     let mut pattern_bytes = limits.max_output_bytes;
     let mut selector_filters = Vec::new();
+    let mut capture = super::syntax::FilterCapture::default();
     while let Some(part) = pending.pop() {
         match part {
             Part::SelectorFilter(filter) => {
@@ -516,6 +522,9 @@ pub(super) fn build_observed(
                         )?;
                     }
                 }
+                if let super::Extra::FilterRef(_, reference, _) = filter {
+                    checks.filter_reference(&scopes, reference)?;
+                }
                 selector_filters.push(filter);
             }
             Part::EndSelectorFilter => {
@@ -525,13 +534,17 @@ pub(super) fn build_observed(
                 // A string expression may itself contain WITH bindings whose
                 // selectors must not inherit the enclosing selector's filters.
                 if !matches!(value.0.kind, Kind::String(_)) {
-                    pending.push(Part::RestoreSelectorFilters(std::mem::take(
-                        &mut selector_filters,
-                    )));
+                    pending.push(Part::RestoreSelectorFilters(
+                        std::mem::take(&mut selector_filters),
+                        std::mem::take(&mut capture),
+                    ));
                 }
                 pending.push(Part::Child(value));
             }
-            Part::RestoreSelectorFilters(filters) => selector_filters = filters,
+            Part::RestoreSelectorFilters(filters, saved) => {
+                selector_filters = filters;
+                capture = saved;
+            }
             Part::Bindings(bindings) => scopes.push(super::templates::Scope::Bindings(bindings)),
             Part::Parameters(params) => {
                 checks.parameters(params)?;
@@ -609,7 +622,7 @@ pub(super) fn build_observed(
             }
             Part::SelectorInside(expr) => match &expr.0.kind {
                 Kind::Selector(s) => {
-                    super::syntax::check_bound_names(s, &selector_filters)?;
+                    super::syntax::check_bound_names(s, &selector_filters, &scopes, &mut capture)?;
                     let start = pending.len();
                     pending.push(Part::SelectorBody(s));
                     let mut nonempty = !s.name.is_empty() || s.matchers.is_some();
@@ -669,6 +682,13 @@ pub(super) fn build_observed(
                 match &expr.0.kind {
                     Kind::Parenthesized(_) if expr.0.ty == Type::String && !scopes.is_empty() => {
                         checks.grouped_string()?
+                    }
+                    Kind::Extra(
+                        super::Extra::Selectors(..)
+                        | super::Extra::FilterRef(..)
+                        | super::Extra::Matcher(..),
+                    ) => {
+                        capture = Default::default();
                     }
                     Kind::Template(template) => template.check(expr.0.ty, &scopes, &mut checks)?,
                     Kind::Call(name, _) | Kind::Aggregate(name, ..) => {

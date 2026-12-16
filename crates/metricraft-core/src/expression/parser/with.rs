@@ -9,7 +9,11 @@ use super::{Expr, ParseErrorKind as Error, Parser, Result, Value};
 mod functions;
 
 pub(super) enum Binding<'a> {
-    Value { reference: Expr, value: Expr },
+    Value {
+        reference: Expr,
+        value: Expr,
+        filter_list: bool,
+    },
     Parameter(Expr),
     Function(Box<functions::Function<'a>>),
 }
@@ -93,9 +97,16 @@ impl<'a> Parser<'a> {
                 self.vm_function()?
             } else {
                 self.expect("=")?;
+                // VM expands filter lists before unwrapping parentheses.
+                let bare = self.is("{");
                 let value = self.expression(-1, depth + 1)?;
+                let filter_list = bare && super::super::syntax::is_filter_list(&value);
                 let reference = self.apply(at, "reference", name, value.value_type(), &[])?;
-                Binding::Value { reference, value }
+                Binding::Value {
+                    reference,
+                    value,
+                    filter_list,
+                }
             };
             self.bindings.push((name, binding));
             if !self.eat(",") || self.is(")") {

@@ -179,6 +179,51 @@ def test_string_with_argument_preserves_substitution_after_edit():
     assert Q.parse(updated.build(), "metricsql").build() == updated.build()
 
 
+def test_edit_shared_filter_list_or_replace_one_use():
+    query = Q.parse('WITH (prod={env="prod"}, test={env="test"}) up{prod} + down{prod}', "metricsql")
+    body = query.at_path([2])
+    assert body.at_path([0, 1]).shares_node(body.at_path([1, 1]))
+    changed = query.replace_at([0], Q.parse('{env="staging"}', "metricsql"))
+    assert changed.at_path([2]).shares_node(body)
+    assert 'env="prod"' in query.build() and 'env="staging"' in changed.build()
+    other = Q.parse('WITH (test={env="test"}) up{test}', "metricsql")
+    single = query.replace_at([2, 0, 1], other.at_path([1, 1]))
+    assert single.at_path([2, 1]).shares_node(body.at_path([1]))
+    assert '",test}' in single.build() and '",prod}' in single.build()
+    assert Q.parse(single.build(), "metricsql").build() == single.build()
+    assert query.analyze()["complexity"]["matcher_count"] == 2
+
+
+def test_filter_reference_rechecks_its_destination_and_metric():
+    query = Q.parse('WITH (f={job="api"}) up{f}', "metricsql")
+    for value in ('down', '{env="a" or env="b"}', '{__name__="up"}', 'rate(up[5m])'):
+        with pytest.raises(ValueError, match="WITH filter"):
+            query.replace_at([0], Q.parse(value, "metricsql"))
+    with pytest.raises(ValueError, match="filter reference"):
+        query.replace_at([1, 1], Q.from_metric("other"))
+    with pytest.raises(ValueError, match="capture"):
+        query.replace_at([1, 0], Q.from_metric("f"))
+    other = Q.parse("WITH (f=down) up", "metricsql")
+    with pytest.raises(ValueError, match="WITH filter"):
+        other.replace_at([1], query.at_path([1]))
+    rebound = Q.parse('WITH (f={job="worker"}) up', "metricsql")
+    moved = rebound.replace_at([1], query.at_path([1]))
+    assert moved.at_path([1]).shares_node(query.at_path([1]))
+    assert Q.parse(moved.build(), "metricsql").build() == moved.build()
+
+
+@pytest.mark.parametrize(("selector", "sibling"), [
+    ('{f or zone="us"}', 1), ('{zone="us" or f}', 0),
+])
+def test_filter_list_rejects_metric_capture_from_another_branch(selector, sibling):
+    query = Q.parse('WITH (f={job="api"}) ' + selector, "metricsql")
+    for metric in (Q.from_metric("f"), Q.parse('{__name__="f"}', "metricsql")):
+        with pytest.raises(ValueError, match="capture"):
+            query.replace_at([1, sibling], metric)
+    changed = query.replace_at([1, sibling], Q.from_metric("up"))
+    assert changed.at_path([1, 1 - sibling]).shares_node(query.at_path([1, 1 - sibling]))
+
+
 def test_edit_one_bound_matcher_or_the_shared_value():
     query = Q.parse('WITH (s = "api") up{job=s, service!=s}', "metricsql")
     assert query.at_path([1, 1]).shares_node(query.at_path([1, 0, 1]))

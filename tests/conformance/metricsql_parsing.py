@@ -5,6 +5,26 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'with (now=now(), sum=sum()) now',
+    'with (now=now(), sum=sum()) now()',
+    'with (now=now(), sum=sum()) x',
+    'with (sum(a,b)=a+b) sum(c,d)',
+    'sum()',
+    'count()',
+    'sum() by (job) limit 4',
+    'WITH (f()=count()) f()',
+    'WITH (sum(a,b)=a+b) SUM(c,d)',
+    'WITH (sum(a)=a) sum(up)',
+    'WITH (sum=up) sum()',
+    'WITH (sum=sum()) sum',
+    'WITH (sum(a)=a) sum(sum(up))',
+    'WITH (sum(a)=a) sum(up)[1h:]',
+    'WITH (limit_ratio=up, LIMIT_RATIO=down) LIMIT_RATIO()',
+    'WITH (LIMIT_RATIO=down) LIMIT_RATIO()',
+    'WITH (limit_ratio=up, LIMIT_RATIO=down) limit_ratio()',
+    'WITH (SUM=up, sum=down) SUM()',
+    'WITH (LIMIT_RATIO(X)=X) LIMIT_RATIO(up)',
+    'WITH (limit_ratio(x)=x, LIMIT_RATIO(x)=x+1) LIMIT_RATIO(down)+limit_ratio(up)',
     'sum(up) limit 1or down',
     'sum(up) limit 1OR(down)',
     'sum(up) limit 08and down',
@@ -362,6 +382,12 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (sum(a)=a) sum()',
+    'WITH (sum=up) sum(down)',
+    'WITH (sum(a)=a) sum(up,down)',
+    'WITH (sum(a,b)=a+b) sum(up)',
+    'WITH (limit_ratio=up) LIMIT_RATIO()',
+    'WITH (limit_ratio(x)=x) LIMIT_RATIO(up)',
     'sum(up) limit 1if down',
     'sum(up) limit 1default down',
     'sum(up) limit 1or2 down',

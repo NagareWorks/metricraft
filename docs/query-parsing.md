@@ -418,9 +418,13 @@ validates the joined pattern after parsing and after each edit. For example,
 `WITH (s="ab") up{job=~"["+s+"]"}` matches either `a` or `b`. The total size of
 joined patterns after substitution is bounded by `max_output_bytes`.
 
-Regex aliases and parameters, dynamic metric names,
-grouping and vector matching label substitutions, durations and function
-names that conflict with aggregate syntax remain unsupported.
+When a function shadows an aggregate, an unmodified call such as
+`WITH (sum(x)=x) sum(up)` resolves to the template. The renderer escapes
+the call name to disambiguate it. Empty aggregate calls like `sum()` can be
+parsed and edited. A backend can still reject them during evaluation.
+
+Regex aliases and parameters, dynamic metric names, duration substitutions,
+and grouping or limits on overridden aggregate calls remain unsupported.
 When editing a selector with bound filters, keep `__name__` values literal.
 An explicit metric and exact name filters must agree within each `or` branch.
 Avoid grouped strings anywhere inside a `WITH` that substitutes label values.

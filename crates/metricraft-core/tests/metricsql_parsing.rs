@@ -27,6 +27,17 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn vm_empty_aggregates_are_syntax_only_and_do_not_change_the_builder() {
+    let query = parse("sum() by(job)");
+    assert!(query.children().is_empty());
+    assert_eq!(query.node_kind(), "aggregate");
+    assert!(Expr::apply("sum", "", "", &[]).is_err());
+    assert!(Expr::parse("sum()", Mode::PromQl).is_err());
+    assert!(query.build(Mode::PromQl).is_err());
+    assert!(Expr::parse("limit_ratio()", Mode::MetricsQl).is_err());
+}
+
+#[test]
 fn limit_ends_before_adjacent_word_operators() {
     for suffix in [
         "or down",

@@ -217,11 +217,16 @@ impl Parser<'_> {
                         "keyword cannot be an unquoted metric name",
                     ));
                 }
-                let aggregate = aggregation::is_name(&keyword);
+                // In VM, limit_ratio is an ordinary case-sensitive template name.
+                let aggregate = aggregation::is_name(&keyword)
+                    && (self.mode == Mode::PromQl || keyword != "limit_ratio");
                 let call = self.is("(") || aggregate && (self.is("by") || self.is("without"));
                 if call && !self.bindings.is_empty() {
-                    if !aggregate {
-                        if let Some(expr) = self.vm_template_call(start, &name, depth)? {
+                    // VM normalizes unescaped aggregate names before lookup.
+                    // A matching template takes precedence over a builtin.
+                    if self.is("(") {
+                        let target = if aggregate { &keyword } else { &name };
+                        if let Some(expr) = self.vm_template_call(start, target, depth)? {
                             return Ok(expr);
                         }
                     }
@@ -230,7 +235,19 @@ impl Parser<'_> {
                 if aggregate && call {
                     let grouping = self.grouping()?;
                     let args = self.arguments(depth, Arguments::Ordinary)?;
-                    let expr = self.apply(start, &keyword, "", "", &args)?;
+                    let expr = if self.mode == Mode::MetricsQl && args.is_empty() {
+                        // VM accepts empty aggregates at parse time. Execution
+                        // can still reject them. Keep the builder's own arity checks.
+                        self.charge(1 + keyword.len())?;
+                        let empty = Expr::new(
+                            Kind::Aggregate(keyword, Vec::new(), None, false),
+                            Type::Instant,
+                            Some(Mode::MetricsQl),
+                        );
+                        self.checked_expr(start, self.tokens[self.index - 1].end, empty)?
+                    } else {
+                        self.apply(start, &keyword, "", "", &args)?
+                    };
                     let after = self.grouping()?;
                     if grouping.is_some() && after.is_some() {
                         return Err(self.error(Error::Syntax, "duplicate aggregation grouping"));
@@ -259,7 +276,6 @@ impl Parser<'_> {
                 }
                 if self.mode == Mode::MetricsQl
                     && aggregate
-                    && keyword != "limit_ratio" // PromQL-only aggregate; an ordinary VM metric.
                     && matches!(self.current().value, Value::Word(_))
                     && !self.is("offset")
                 {

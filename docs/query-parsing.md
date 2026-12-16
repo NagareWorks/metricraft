@@ -477,6 +477,14 @@ both expose just the step at child 1.
 
 Duration bindings can also alias earlier durations, as in `WITH (w=5m, y=w) up[y]`.
 
+Put a string-valued `WITH` block in an outer binding. A matcher accepts a
+bare string reference such as `job=job_value`, so the same binding can
+serve several branches. For example, `WITH (job_value=WITH (s="api") s+"1") up{job=job_value}`
+keeps the inner scope. The builder rejects an inline `job=WITH (...) ...`
+at build time because MetricsQL cannot parse a block in that position.
+Use `Q.reference("job_value", kind="string")` in the matcher and
+`.with_(job_value=value)` on the enclosing query.
+
 The parser validates regex parameters at every call. In
 `WITH (f(a,b)=up{job=~a+b}) f("[","a]")`, the complete pattern is `[a]`.
 Use literal arguments, concatenated strings or aliases. For example,

@@ -5,6 +5,13 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'WITH (s=WITH (inner=up) "api") up{job=s}',
+    'WITH (inner=up,s="api") up{job=s}',
+    'WITH (unrelated={__name__="a" or __name__="b"}, s="api") {__name__="a",job=s or __name__="b",job=s}',
+    'WITH (job_value = WITH (unrelated = {__name__="a" or __name__="b"}) "api") ({__name__="a",job=job_value or __name__="b",job=job_value})',
+    'WITH (job_value=WITH (base="api") base+"1") up{job=job_value}',
+    'WITH (s="api") up{job="WITH (x=up) "+s}',
+    'WITH (s="api") up{job=~"api"+s}',
     'WITH (s="api") up{job=~s+".*",a=s}',
     'WITH (s="api") {__name__="up",job=~s+".*",a=s or __name__="down",job=s}',
     'WITH (s="api", f={job=~s+".*"}) up{f,a=s}',
@@ -827,6 +834,9 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    '{__name__="a",job=WITH (unrelated={__name__="a" or __name__="b"}) "api" or __name__="b",job=WITH (unrelated={__name__="a" or __name__="b"}) "api"}',
+    'up{job=WITH (inner=up) "api"}',
+    'up{job="prefix"+(WITH (inner=up) "api")}',
     'WITH (t=123) up @ t @ 3',
     'WITH (t=123) up @ t[5m]',
     'WITH (t=123) up @ t offset 1h @ t',

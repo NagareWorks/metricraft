@@ -212,9 +212,22 @@ def test_selector_alternatives_distribute_shared_filters_without_changing_branch
 def test_computed_filter_bindings_do_not_inherit_outer_selector_filters():
     a, b = Q.from_metric("a"), Q.from_metric("b")
     value = Q.from_string("api").with_(unrelated=a.or_selector(b))
-    query = a.or_selector(b).where_eq("job", value)
-    assert query.build().count('job=') == 2
-    assert query.analyze()["complexity"]["output_bytes"] == len(query.build())
+    branches = a.or_selector(b)
+    for invalid in (value, "web" + value, value + "01"):
+        with pytest.raises(ValueError, match="WITH block.*matcher value"):
+            branches.where_eq("job", invalid).build()
+
+    ref = Q.reference("job_value", kind="string")
+    query = branches.where_eq("job", ref).with_(job_value=value)
+    text = query.build()
+    assert text.count("job=") == 2
+    assert query.analyze()["complexity"]["output_bytes"] == len(text)
+    assert query.at_path([0]).shares_node(value)
+    assert Q.parse(text, "metricsql").build() == text
+    with pytest.raises(ValueError, match="WITH block.*matcher value"):
+        query.replace_at([1, 1], value)
+    assert query.build() == text
+    assert 'job="WITH (x=up) "' in a.where_eq("job", Q.from_string("WITH (x=up) ")).build()
 
 
 def test_selector_or_exponential_text_is_rejected_before_expansion():

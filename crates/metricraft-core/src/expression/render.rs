@@ -739,8 +739,8 @@ pub(super) fn emit(
                 selector_filters.pop();
             }
             Part::SelectorValue(value) => {
-                // A string expression may itself contain WITH bindings whose
-                // selectors must not inherit the enclosing selector's filters.
+                // Isolate computed values from the outer selector. The saved
+                // context also marks the matcher boundary during traversal.
                 let leaf = matches!(value.0.kind, Kind::String(_))
                     || matches!(&value.0.kind, Kind::Template(Template::Reference(_, args, _)) if args.is_empty());
                 if !leaf {
@@ -957,6 +957,9 @@ pub(super) fn emit(
                         if let Some(prefix) = binary.prefix_expr() {
                             checks.matcher_value(&scopes, prefix, false, budget)?;
                         }
+                    }
+                    Kind::Template(Template::With(..)) if !saved_filters.is_empty() => {
+                        return Err("a WITH block cannot appear inside a matcher value. Bind the string outside the selector and reference it by name".into());
                     }
                     Kind::Template(template) => {
                         template.check(expr.0.ty, &scopes, &mut checks, budget)?

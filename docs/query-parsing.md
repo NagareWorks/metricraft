@@ -363,8 +363,10 @@ An exact name cannot contradict the leading metric. A name-only alternative
 such as the first branch in `{__name__="m" or job="api"}` keeps the filters
 from the definition of `m`. Rebinding the selector updates the name in that
 branch too. To render the filters on their own, fill every name-only
-branch with at least one matcher first. Alternatives that mix
-a binding and a different literal metric name remain unsupported.
+branch with at least one matcher first. When alternatives disagree,
+VM keeps their names literal. In `WITH (m=up) {__name__="m" or __name__="n"}`,
+the first branch selects the metric named `m`. Replacing the other branch
+with the first would turn both names into a reference. Such an edit is rejected.
 
 A selector can carry a window, a subquery step, `offset` or `@`. VM adds the
 filters inside that window. The query

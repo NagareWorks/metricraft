@@ -714,7 +714,10 @@ pub(super) fn emit(
         match part {
             Part::SelectorFilter(filter) => {
                 if let super::Extra::Matcher(_, label, op, value, _, origin) = filter {
-                    if label == "__name__" && *op == "=" {
+                    if label == "__name__"
+                        && *op == "="
+                        && *origin != super::syntax::MatcherMode::AlternativeName
+                    {
                         checks.metric_name(&scopes, value)?;
                     }
                     if *origin == super::syntax::MatcherMode::Bound {

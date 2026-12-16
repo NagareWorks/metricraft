@@ -141,6 +141,10 @@ fn operand<'a>(value: &'a Expr, group: bool, position: Position, emit: &mut impl
     {
         first = child;
     }
+    // A bound selector starts with its symbol too, even before a rollup.
+    if let Kind::Extra(super::Extra::BoundSelector(reference, _)) = &first.0.kind {
+        first = reference;
+    }
     // Only a call after an operator can be mistaken for a modifier.
     // Grouping a leading fill("b") in fill("b") + "c" would prevent VM
     // from substituting the concatenation into a string parameter.
@@ -689,6 +693,9 @@ pub(super) fn build_observed(
                         | super::Extra::Matcher(..),
                     ) => {
                         capture = Default::default();
+                    }
+                    Kind::Extra(super::Extra::BoundSelector(reference, filters)) => {
+                        checks.bound_selector(&scopes, reference, filters)?;
                     }
                     Kind::Template(template) => template.check(expr.0.ty, &scopes, &mut checks)?,
                     Kind::Call(name, _) | Kind::Aggregate(name, ..) => {

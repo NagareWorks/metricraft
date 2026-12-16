@@ -288,8 +288,31 @@ Use a direct, unparenthesized selector with no `__name__` matcher or internal
 `or`. The receiving selector can use alternatives, as in
 `up{common,zone="eu" or common,zone="us"}`. A `filter_reference` node holds
 the source selector at child 0 and the shared symbol at child 1. Replacing a
-symbol checks the target in the new scope. Filter aliases, filter parameters
-and adding matchers to a bound metric such as `m{job="api"}` remain unsupported.
+symbol checks the target in the new scope. Filter aliases and filter parameters
+remain unsupported.
+
+### Filter a bound metric
+
+Keep a metric selector in a binding and add filters at each use. Replacing the
+binding changes both uses. Replacing one filter leaves the other use shared.
+
+```python
+from metricraft import QueryBuilder as Q
+
+query = Q.parse('WITH (m=up) m{job="api"} + m{job="db"}', "metricsql")
+renamed = query.replace_at([0], Q.from_metric("healthy"))
+assert renamed.at_path([1]).shares_node(query.at_path([1]))
+local = query.replace_at([1, 0, 1], Q.parse('{job="worker"}', "metricsql"))
+assert local.at_path([1, 1]).shares_node(query.at_path([1, 1]))
+```
+
+A `bound_selector` holds the reference at child 0 and the additional filters at
+child 1. Bind a direct, nonempty selector. Either side can use `or`, but only
+one side at a time. Repeated labels add constraints. An empty binding such as
+`m={}` is rejected because VM can discard the additional filters. Keep an exact
+`__name__` in the binding and apply windows and offsets at the use site, as in
+`WITH (m=requests_total) rate(m{job="api"}[5m] offset 1m)`. Filtering an alias,
+a function parameter or a binding that already has a window is unsupported.
 
 ### Edit a WITH matcher
 

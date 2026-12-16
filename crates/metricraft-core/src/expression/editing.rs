@@ -180,6 +180,9 @@ impl Expr {
             Kind::KeepNames(_) => unary("keep_metric_names", "", ""),
             Kind::Extra(extra) => match extra {
                 Extra::Selectors(..) => apply("selector_or", "", ""),
+                Extra::BoundSelector(..) => {
+                    super::syntax::bound_selector(&children[0], &children[1])
+                }
                 Extra::FilterRef(..) => super::syntax::filter_ref(&children[0], &children[1]),
                 Extra::Matcher(_, label, op, _, _, super::syntax::MatcherMode::Bound) => {
                     super::syntax::bound_matcher(label, op, &children)

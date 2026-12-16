@@ -3,7 +3,7 @@
 //! MetricsQL bindings. Grammar and visibility follow VictoriaMetrics/metricsql
 //! v0.87.6, parser.go (parseWithExpr, parseWithArgExpr, expandWithExprExt).
 //! Build the editable graph directly, before expansion or constant folding.
-use super::super::templates::Template;
+use super::super::{syntax, templates::Template};
 use super::{Expr, ParseErrorKind as Error, Parser, Result, Value};
 
 mod functions;
@@ -13,6 +13,7 @@ pub(super) enum Binding<'a> {
         reference: Expr,
         value: Expr,
         filter_list: bool,
+        direct_selector: bool,
     },
     Parameter(Expr),
     Function(Box<functions::Function<'a>>),
@@ -47,29 +48,50 @@ impl<'a> Parser<'a> {
         ))
     }
 
-    pub(super) fn vm_reference(&mut self, name: &str) -> Result<Option<Expr>> {
+    pub(super) fn vm_reference(&mut self, start: usize, name: &str) -> Result<Option<Expr>> {
         let Some(index) = self.vm_binding(name)? else {
             return Ok(None);
         };
-        match &self.bindings[index].1 {
-            Binding::Value { reference, .. } | Binding::Parameter(reference) => {
-                Ok(Some(reference.clone()))
-            }
+        let binding = &self.bindings[index].1;
+        let reference = match binding {
+            Binding::Value { reference, .. } | Binding::Parameter(reference) => reference.clone(),
             // A bare metric may share its name with a function that requires arguments.
-            Binding::Function(f) if !f.params.is_empty() => Ok(None),
-            Binding::Function(_) => Err(self.error(
-                Error::Unsupported,
-                "use () to call a zero-argument WITH function",
-            )),
+            Binding::Function(f) if !f.params.is_empty() => return Ok(None),
+            Binding::Function(_) => {
+                return Err(self.error(
+                    Error::Unsupported,
+                    "use () to call a zero-argument WITH function",
+                ))
+            }
+        };
+        if !self.is("{") {
+            return Ok(Some(reference));
         }
+        if !matches!(
+            binding,
+            Binding::Value {
+                direct_selector: true,
+                ..
+            }
+        ) {
+            return Err(self.error(
+                Error::Unsupported,
+                "WITH matchers require a direct nonempty selector binding",
+            ));
+        }
+        let filters = self.selector(self.current().start, "")?;
+        self.charge(name.len() + 1)?;
+        let expr = syntax::bound_selector(&reference, &filters)
+            .map_err(|message| self.error(Error::Validation, message))?;
+        self.checked_expr(start, self.tokens[self.index - 1].end, expr)
+            .map(Some)
     }
 
     fn vm_symbol(&self) -> Result<&'a str> {
         let Value::Word(name) = self.tokens[self.index].value else {
             return Err(self.error(Error::Syntax, "expected a WITH name"));
         };
-        let keyword = name.to_ascii_lowercase();
-        if !super::super::templates::symbol(&keyword) || matches!(keyword.as_str(), "inf" | "nan") {
+        if !super::super::templates::parsed_symbol(name) {
             return Err(self.error(Error::Unsupported, "unsupported MetricsQL WITH name"));
         }
         Ok(name)
@@ -99,13 +121,17 @@ impl<'a> Parser<'a> {
                 self.expect("=")?;
                 // VM expands filter lists before unwrapping parentheses.
                 let bare = self.is("{");
+                let direct = bare || matches!(self.current().value, Value::Word(_));
                 let value = self.expression(-1, depth + 1)?;
-                let filter_list = bare && super::super::syntax::is_filter_list(&value);
+                let filter_list = bare && syntax::is_filter_list(&value);
+                let direct_selector =
+                    direct && matches!(syntax::selector_counts(&value), Some((_, 0)));
                 let reference = self.apply(at, "reference", name, value.value_type(), &[])?;
                 Binding::Value {
                     reference,
                     value,
                     filter_list,
+                    direct_selector,
                 }
             };
             self.bindings.push((name, binding));

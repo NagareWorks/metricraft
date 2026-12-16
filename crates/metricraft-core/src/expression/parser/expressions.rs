@@ -192,10 +192,7 @@ impl Parser<'_> {
                     };
                     return self.apply(start, "call", function, "", &args);
                 }
-                if let Some(reference) = self.vm_reference(&name)? {
-                    if self.is("{") {
-                        return Err(self.error(Error::Unsupported, "WITH expansion in selectors"));
-                    }
+                if let Some(reference) = self.vm_reference(start, &name)? {
                     return Ok(reference);
                 }
                 if !super::names::valid(

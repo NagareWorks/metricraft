@@ -498,6 +498,7 @@ pub(super) fn build_observed(
     let mut pending = vec![Part::Child(root)];
     let mut scopes = Vec::new();
     let mut checks = TypeChecks::default();
+    let mut pattern_bytes = limits.max_output_bytes;
     let mut selector_filters = Vec::new();
     while let Some(part) = pending.pop() {
         match part {
@@ -507,12 +508,12 @@ pub(super) fn build_observed(
                         checks.metric_name(&scopes, value)?;
                     }
                     if *origin == super::syntax::MatcherMode::Bound {
-                        if matches!(value.0.kind, Kind::Template(_)) {
-                            checks.matcher_reference()?;
-                        }
-                        if matches!(*op, "=~" | "!~") {
-                            checks.bound_pattern(&scopes, value)?;
-                        }
+                        checks.matcher_value(
+                            &scopes,
+                            value,
+                            matches!(*op, "=~" | "!~"),
+                            &mut pattern_bytes,
+                        )?;
                     }
                 }
                 selector_filters.push(filter);

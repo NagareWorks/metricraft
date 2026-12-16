@@ -286,10 +286,25 @@ assert 'job=service,owner!=service' in updated.build()
 assert 'service = "worker"' in updated.build()
 ```
 
-Use string bindings or string parameters with `=` and `!=`. For `=~` and
-`!~`, bind the pattern directly to a quoted string, as in
-`WITH (rx = "api|worker") up{job=~rx}`. Regex aliases and parameters,
-computed matcher strings, dynamic metric names, whole filter lists,
+Use `+` to join quoted strings and string bindings. Each fragment remains
+editable. The last child of the matcher holds the string expression.
+
+```python
+from metricraft import QueryBuilder as Q
+
+query = Q.parse('WITH (s = "api") up{job=s+"-v1"}', "metricsql")
+updated = query.replace_at([1, 1, 1], Q.from_string("-v2"))
+assert 'job=s + "-v2"' in updated.build()
+assert updated.at_path([1, 1, 0]).shares_node(query.at_path([1, 1, 0]))
+```
+
+For `=` and `!=`, a fragment can also be a string parameter. For `=~` and
+`!~`, bind each named fragment directly to a quoted string. MetriCraft
+validates the joined pattern after parsing and after each edit. For example,
+`WITH (s="ab") up{job=~"["+s+"]"}` matches either `a` or `b`. The total size of
+joined patterns after substitution is bounded by `max_output_bytes`.
+
+Regex aliases and parameters, dynamic metric names, whole filter lists,
 grouping and vector matching label substitutions, durations and function
 names that conflict with aggregate syntax remain unsupported.
 When editing a selector with bound filters, keep `__name__` values literal.
@@ -347,7 +362,7 @@ Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
 Follow-up slices will add polymorphic templates, tuples/multi-input aggregations,
-computed strings and timestamps, `keep_metric_names`, aggregation limits,
+computed timestamps, `keep_metric_names`, aggregation limits,
 join prefixes/copy-all labels, fill modifiers, extended/escaped identifiers, non-decimal integer
 prefixes, scalar duration/size suffixes, placeholders and signed compound
 durations. Recognized deferred constructs raise `Unsupported`; other shapes can

@@ -1,7 +1,7 @@
 //! Selector values remain decoded data; no query fragments cross into the AST.
 use super::super::{syntax, Kind, Type};
 use super::with::Binding;
-use super::{Expr, Mode, ParseErrorKind as Error, Parser, Result, Value};
+use super::{Expr, Mode, ParseError, ParseErrorKind as Error, Parser, Result, Value};
 use std::borrow::Cow;
 
 struct SelectorGroup<'a> {
@@ -171,7 +171,13 @@ impl Parser<'_> {
                     return Err(self.error(Error::Syntax, "expected a label matcher"));
                 }
                 self.index += 1;
-                if let Value::String(value) = &self.current().value {
+                let concatenated = matches!(self.current().value, Value::String(_))
+                    && self.tokens[self.index + 1].text() == "+";
+                if self.mode == Mode::MetricsQl
+                    && (concatenated || matches!(self.current().value, Value::Word(_)))
+                {
+                    selector = self.matcher_expression(start, selector, &label, &op)?;
+                } else if let Value::String(value) = &self.current().value {
                     let value = value.clone();
                     if label == "__name__" {
                         has_name_filter = true;
@@ -190,17 +196,9 @@ impl Parser<'_> {
                     }
                     self.index += 1;
                     selector = self.literal_matcher(start, selector, &label, &op, &value)?;
-                } else if self.mode == Mode::MetricsQl {
-                    selector = self.bound_matcher(start, selector, &label, &op)?;
                 } else {
                     return Err(self.error(Error::Syntax, "expected a quoted matcher value"));
                 }
-            }
-            if self.mode == Mode::MetricsQl && self.is("+") {
-                return Err(self.error(
-                    Error::Unsupported,
-                    "MetricsQL computed strings are not implemented yet",
-                ));
             }
             if !self.eat(",") || self.is("}") {
                 break;
@@ -234,13 +232,55 @@ impl Parser<'_> {
         }
     }
 
-    fn bound_matcher(
+    // MetricsQL parseStringExpr accepts a flat sequence of literals and
+    // identifiers. Keep the '+' nodes editable and the references shared.
+    fn matcher_expression(
         &mut self,
         start: usize,
         selector: Expr,
         label: &str,
         op: &str,
     ) -> Result<Expr> {
+        if label == "__name__" {
+            return Err(self.error(Error::Unsupported, "WITH expansion in metric names"));
+        }
+        let at = self.current().start;
+        let regex = matches!(op, "=~" | "!~");
+        if self.tokens[self.index + 1].text() != "+" {
+            let value = self.matcher_reference(regex, None)?;
+            return self.checked_matcher(start, label, op, selector, value);
+        }
+        let mut pattern = regex.then(String::new);
+        let mut value = self.matcher_term(pattern.as_mut())?;
+        while self.eat("+") {
+            let rhs = self.matcher_term(pattern.as_mut())?;
+            value = self.apply(at, "+", "", "", &[value, rhs])?;
+        }
+        if let Some(pattern) = pattern {
+            // Fragments such as "[" and "ab]" are valid only together.
+            super::regex::validate(&pattern).map_err(|(kind, message)| {
+                ParseError::kind(kind, at, self.tokens[self.index - 1].end, message)
+            })?;
+        }
+        self.checked_matcher(start, label, op, selector, value)
+    }
+
+    fn matcher_term(&mut self, pattern: Option<&mut String>) -> Result<Expr> {
+        if let Value::String(value) = &self.current().value {
+            let start = self.current().start;
+            let value = value.clone();
+            if let Some(pattern) = pattern {
+                self.charge(value.len().saturating_mul(32))?;
+                super::regex::append(pattern, &value, &mut self.pattern_bytes)
+                    .map_err(|(kind, message)| self.error(kind, message))?;
+            }
+            self.index += 1;
+            return self.apply(start, "string", &value, "", &[]);
+        }
+        self.matcher_reference(pattern.is_some(), pattern)
+    }
+
+    fn matcher_reference(&mut self, regex: bool, pattern: Option<&mut String>) -> Result<Expr> {
         let Value::Word(name) = self.tokens[self.index].value else {
             return Err(self.error(
                 Error::Syntax,
@@ -250,9 +290,6 @@ impl Parser<'_> {
         let Some(slot) = self.vm_binding(name)? else {
             return Err(self.error(Error::Validation, "unbound WITH matcher value"));
         };
-        if label == "__name__" {
-            return Err(self.error(Error::Unsupported, "WITH expansion in metric names"));
-        }
         let (reference, binding) = match &self.bindings[slot].1 {
             Binding::Value { reference, value } => (reference.clone(), Some(value.clone())),
             Binding::Parameter(reference) => (reference.clone(), None),
@@ -263,19 +300,23 @@ impl Parser<'_> {
         if reference.0.ty != Type::String {
             return Err(self.error(Error::Validation, "matcher value requires a string binding"));
         }
-        if matches!(op, "=~" | "!~") {
-            let Some(Kind::String(pattern)) = binding.as_ref().map(|expr| &expr.0.kind) else {
+        if regex {
+            let Some(Kind::String(piece)) = binding.as_ref().map(|expr| &expr.0.kind) else {
                 return Err(self.error(
                     Error::Unsupported,
                     "regex matcher requires a literal WITH binding",
                 ));
             };
-            self.charge(pattern.len().saturating_mul(32))?;
-            super::regex::validate(pattern).map_err(|(kind, message)| self.error(kind, message))?;
+            self.charge(piece.len().saturating_mul(32))?;
+            match pattern {
+                Some(buffer) => super::regex::append(buffer, piece, &mut self.pattern_bytes),
+                None => super::regex::validate(piece),
+            }
+            .map_err(|(kind, message)| self.error(kind, message))?;
         }
         self.matcher_references += 1;
         self.index += 1;
-        self.checked_matcher(start, label, op, selector, reference)
+        Ok(reference)
     }
 
     fn checked_matcher(

@@ -192,6 +192,32 @@ def test_edit_one_bound_matcher_or_the_shared_value():
     assert 'job=s,service!=s' in query.build()
 
 
+def test_edit_one_matcher_fragment_keeps_the_other_terms_shared():
+    query = Q.parse('WITH (s="api") up{job=s+"-v1",env!="dev-"+s}', "metricsql")
+    changed = query.replace_at([1, 0, 1, 1], Q.from_string('-v2"} or down{job="x'))
+    assert changed.at_path([1, 1]).shares_node(query.at_path([1, 1]))
+    assert changed.at_path([1, 0, 1, 0]).shares_node(query.at_path([1, 1, 1]))
+    assert 'job=s + "-v1"' in query.build()
+    assert changed.build().count(r'\"') == 2
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+    with pytest.raises(ValueError, match="matcher value"):
+        query.replace_at([1, 1, 0], Q.from_string("prod").parenthesize())
+
+
+def test_concatenated_regex_rechecks_edits_and_destination_bindings():
+    query = Q.parse('WITH (s="api") up{job!~"("+s+")"}', "metricsql")
+    with pytest.raises(ValueError, match="regex"):
+        query.replace_at([0], Q.from_string("["))
+    with pytest.raises(ValueError, match="regex"):
+        query.replace_at([1, 1, 1], Q.from_string(""))
+    other = Q.parse('WITH (s="[") down', "metricsql")
+    with pytest.raises(ValueError, match="regex"):
+        other.replace_at([1], query.at_path([1]))
+    changed = query.replace_at([0], Q.from_string("api|worker"))
+    assert changed.at_path([1]).shares_node(query.at_path([1]))
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+
+
 def test_regex_binding_validation_survives_edits_and_rebinding():
     query = Q.parse('WITH (rx = "a.*") up{job=~rx}', "metricsql")
     for path in ([0], [1, 1]):

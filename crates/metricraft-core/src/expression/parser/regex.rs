@@ -3,6 +3,21 @@ use super::ParseErrorKind::{self, Unsupported, Validation};
 use regex_syntax::ast::{self, Ast};
 type Result = std::result::Result<(), (ParseErrorKind, &'static str)>;
 
+// A short reference can stand for a large literal. Charge each substitution
+// before extending the scratch buffer during both parsing and edited builds.
+pub(in crate::expression) fn append(
+    pattern: &mut String,
+    piece: &str,
+    remaining: &mut usize,
+) -> Result {
+    *remaining = remaining.checked_sub(piece.len()).ok_or((
+        ParseErrorKind::Limit,
+        "concatenated regex values exceed max_output_bytes",
+    ))?;
+    pattern.push_str(piece);
+    Ok(())
+}
+
 pub(in crate::expression) fn validate(pattern: &str) -> Result {
     let mut chars = pattern.chars().peekable();
     let mut quoted = false;

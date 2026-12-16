@@ -174,16 +174,10 @@ pub(super) fn matcher(label: &str, op: &str, args: &[Expr]) -> Result<Expr> {
 }
 
 pub(super) fn bound_matcher(label: &str, op: &str, args: &[Expr]) -> Result<Expr> {
-    use super::templates::{ReferenceKind, Template};
     if label == "__name__" && !matches!(args.get(1).map(|v| &v.0.kind), Some(Kind::String(_))) {
         return Err("metric name matcher requires a string literal".into());
     }
-    if !matches!(
-        args.get(1).map(|arg| &arg.0.kind),
-        Some(Kind::String(_) | Kind::Template(Template::Reference(_, _, ReferenceKind::Value)))
-    ) {
-        return Err("matcher value must be a string literal or a WITH reference".into());
-    }
+    // Inspect individual terms during rendering, after the expansion limits.
     make_matcher(label, op, args, MatcherMode::Bound)
 }
 

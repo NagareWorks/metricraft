@@ -378,6 +378,58 @@ fn matcher_bindings_keep_one_reference_and_validate_at_the_value() {
 }
 
 #[test]
+fn matcher_concatenation_preserves_terms_and_checks_the_complete_regex() {
+    let source = r#"WITH (s="ab") up{job=~"[" + s + "]",owner!=s + "-test"}"#;
+    let expr = parse(source);
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(expr.complexity().output_bytes, text.len());
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    assert!(expr
+        .at_path(&[1, 1, 0])
+        .unwrap()
+        .shares_node(&expr.at_path(&[1, 0, 1, 0, 1]).unwrap()));
+    assert!(Expr::parse(r#"up{job="a"+"b"}"#, Mode::PromQl).is_err());
+
+    let invalid = r#"WITH (s="ab") up{job=~"[" + s}"#;
+    let err = Expr::parse(invalid, Mode::MetricsQl).unwrap_err();
+    assert_eq!(err.kind, ParseErrorKind::Unsupported);
+    assert_eq!(&invalid[err.start..err.end], r#""[" + s"#);
+}
+
+#[test]
+fn regex_budget_includes_each_use_of_a_binding() {
+    let source = format!(r#"WITH (s="{}") up{{job=~s+s+s}}"#, "a".repeat(64));
+    let options = ParseOptions {
+        max_work: 5000,
+        ..Default::default()
+    };
+    assert_eq!(
+        Expr::parse_with_options(&source, Mode::MetricsQl, options)
+            .unwrap_err()
+            .kind,
+        ParseErrorKind::Limit
+    );
+    let mut build = BuildOptions::default();
+    build.limits.max_output_bytes = 128;
+    let expr = parse(&source);
+    assert!(expr.complexity().output_bytes < 128);
+    let options = ParseOptions {
+        build,
+        ..Default::default()
+    };
+    assert_eq!(
+        Expr::parse_with_options(&source, Mode::MetricsQl, options)
+            .unwrap_err()
+            .kind,
+        ParseErrorKind::Limit
+    );
+    assert!(expr
+        .build_with_options(Mode::MetricsQl, build)
+        .unwrap_err()
+        .contains("concatenated regex"));
+}
+
+#[test]
 fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
         "WITH (f(x) = x) f(up) + f(2)",
@@ -390,7 +442,7 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
         "WITH (abs = up) ABS(other)",
         "WITH (start = 123) up @ START()",
         "WITH (END = 123) up @ END()",
-        "up{job=\"a\"+\"b\"}",
+        r#"up{__name__="u"+"p"}"#,
         "abs(up) keep_metric_names",
         "up offset 1h-5m",
         "up @ (end()-1)",

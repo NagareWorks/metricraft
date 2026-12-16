@@ -5,6 +5,12 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'up{job="a"+"b"}', 'up{job="api" or job="work"+"er"}',
+    'WITH (s="api") up{job="prod-"+s,owner!=s+"-dev",app=s+s}',
+    'WITH (s="a",t=s+"pi") up{job=t+"-v1" or job=s+"pi"}',
+    'WITH (s="ab") up{job=~"["+s+"]",owner!~s+"-.*"}',
+    'WITH (f(t)=up{job="test-"+t}) f("api") + f("db")',
+    'WITH (s="outer") (WITH (s="inner") up{job=s+"x"}) + down{job="y"+s}',
     'WITH (s="api") up{job=s,env="prod",other!=s}',
     'WITH (s="api") up{job=s or job!=s}', 'WITH (s="api") {job=s,instance="b"}',
     'WITH (rx="a.*") up{job=~rx,source!~rx}',
@@ -116,6 +122,9 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'up{job="api"+}', 'up{job="api"+1}', 'up{job="api"+("db")}',
+    'up{job="api"+unknown}', 'WITH (s=1) up{job="x"+s}',
+    'WITH (s="ab") up{job=~"["+s}', 'WITH (s=("a")) up{job="x"+s}',
     'WITH (f(x,x)=x) f(1)', 'WITH (f(x)=x) f()', 'WITH (f(x)=x) f(up,down)',
     'WITH (f(x)=x + ) f(up)', 'WITH (f(x)=f(x)) f(up)', 'WITH (f(x)=g(x),g(x)=x) f(up)',
     'WITH (s=1) up{job=s}', 'WITH (s="[") up{job!~s}', 'WITH (f(s)=up{job=s}) f(1)',
@@ -156,11 +165,11 @@ UNSUPPORTED = [
     'WITH (f(x) = x) f(up) + f(2)', 'WITH (f(x) = x) up',
     'WITH () up', 'WITH (x = up) x{job="api"}',
     'WITH (x = up) {__name__="x"}', 'WITH (s = "api") {__name__=s}',
+    'WITH (f(s)=up{job=~s+"x"}) f("a")', 'WITH (s="x",t=s) up{job!~"x"+t}',
     'WITH (f(s)=up{job=~s}) f("a.*")', 'WITH (s="api",t=s) up{job!~t}',
     'WITH (start = 123) up @ START()', 'WITH (END = 123) up @ END()',
-    'up{job="api" or job="work"+"er"}',
     'a + fill_left(0) fill_right(-1) b',
-    'up{job="a"+"b"}', 'abs(up) keep_metric_names', 'sum(up) limit 1',
+    'up{__name__="u"+"p"}', 'abs(up) keep_metric_names', 'sum(up) limit 1',
     'up offset 1h-5m', 'up @ (end()-1)', '1m', '1MiB', '0x1E+2',
     '温度', 'foo.bar', r'up{"job\u0041"="x"}', 'up[$__interval]',
     'up @ +1700000000 offset 1h', 'up @ -1 offset 1h', 'up @ +1[5m]',
@@ -227,6 +236,8 @@ def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        ('WITH (s="pi") sum(mc_temperature{job="a"+s})', [({}, 30)]),
+        ('WITH (s="work") sum(mc_temperature{job=~s+"er"})', [({}, 10)]),
         ('WITH (s="api") sum(mc_temperature{job=s})', [({}, 30)]),
         ('WITH (rx="a.*") sum(mc_temperature{job!~rx})', [({}, 10)]),
         ('WITH (f(s)=mc_temperature{job!=s}) sum(f("worker"))', [({}, 30)]),

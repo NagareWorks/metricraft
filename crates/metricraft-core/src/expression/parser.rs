@@ -128,6 +128,7 @@ impl Expr {
             bindings: Vec::new(),
             grouped_strings: 0,
             matcher_references: 0,
+            pattern_bytes: options.build.limits.max_output_bytes,
         };
         let expr = parser.expression(-1, 0)?;
         if !matches!(parser.current().value, Value::End) {
@@ -167,6 +168,7 @@ struct Parser<'a> {
     // parentheses. Independent sibling expressions never share a window.
     grouped_strings: usize,
     matcher_references: usize,
+    pattern_bytes: usize,
 }
 
 impl Parser<'_> {

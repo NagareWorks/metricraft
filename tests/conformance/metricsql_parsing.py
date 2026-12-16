@@ -5,6 +5,37 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'WITH (m=up) {__name__="m" or job="api"}',
+    'WITH (m=up) {__name__="m" or __name__="m"}',
+    'WITH (m=up{zone="us"}) {__name__="m" or job="api"}',
+    'WITH (m=up{zone="us"}) m{__name__="m" or job="api"}',
+    'WITH (m=up) {job="api" or __name__="m"}',
+    'WITH (m=2) {__name__="m" or __name__="m"}',
+    'WITH (m=up{zone="us"}) {__name__="m" or __name__="m"}',
+    'WITH (m=up{x="a" or a="b"}) {__name__="m" or __name__="m"}',
+    'WITH (m=up) m{__name__="m" or job="b" or __name__="m"}',
+    'WITH (f(m)={__name__="m" or job="a"}) f(up{zone="us"})',
+    'WITH (m=up, s="api") {job=s or __name__="m"}',
+    'WITH (m=up, s={job="api"}) {s or __name__="m"}',
+    'WITH (m=up) {__name__="m" or job=~".*"}',
+    'WITH (m=up) m{job="x" or __name__="m"}',
+    'with (foo = bar) foo{__name__="foo"}',
+    'with (foo = bar) {__name__="foo", x="y"}',
+    'with (foo(bar) = bar{__name__="bar"}) foo(x)',
+    'WITH (x = up) {__name__="x"}',
+    'WITH (x=2) {__name__="x"}',
+    'WITH (x=2) x{__name__="x"}',
+    'WITH (x=2) x{}',
+    'WITH (m=up) {__name__="m",job="a" or job="b"}',
+    'WITH (m=up) {job="x",__name__="m", __name__="m"}',
+    'WITH (m=up) {job="x" or __name__="m",job="y"}',
+    'WITH (m=up, s="api") {job=s,__name__="m"}',
+    'WITH (m=up[1m]) rate({__name__="m",job="api"})',
+    'WITH (f(m)={__name__="m",env="dev"}) f(up)',
+    'WITH (x()=up) {__name__="x"}',
+    'WITH (x=up) x{__name__="x",job="api" or job="db"}',
+    'WITH (m=up) m{}',
+    'WITH (m=up) {__name__="m",__name__=~"up"}',
     'WITH (s="a", x\\-y="b", v=up{job=s}) s+x\\-y',
     'sum by (\\u2160)(up)',
     'up{"foo\\-bar"="x"}',
@@ -147,7 +178,6 @@ WITH_EXPRESSIONS = [
     'WITH (m=up) (WITH (m=down) m{job="db"}) + m{job="api"}',
     'WITH (m=up, pick(s)=m{job=s}) pick("api")',
     'WITH (fill=up) down + (fill{job="db"})',
-    'WITH (m=up) m{}',
     'WITH (f={job="api"}) up{f} + down{f}',
     'WITH (f={job="api"}) up{f,zone="eu" or zone="us",f}',
     'WITH (f={job="api"}) {f or __name__="up",job="db"}',
@@ -278,6 +308,10 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (m=down) up{__name__="m"}',
+    'WITH (a=up,b=down) a{__name__="b"}',
+    'WITH (m=up) {__name__="m",__name__="x"}',
+    'WITH (m=abs(up)) {__name__="m",job="db"}',
     'up{job="foo\\-bar"}',
     '"foo\\-bar"',
     'WITH (x\\-y="a") "p" + x\\-y',
@@ -389,11 +423,12 @@ NEGATIVE += ['up {} {} {}'.format(op, matching, name)
 NEGATIVE += ['up {} on(job) group_left(zone) {}'.format(op, name)
              for op in ('+', '*', '==') for name in ('prefix', 'PREFIX')]
 UNSUPPORTED = [
+    'WITH (m=up) {__name__="m",job="a" or __name__="n",job="b"}',
     'WITH (m={}) m{job="api"}',
     'WITH (m=up,a=m) a{job="api"}',
     'WITH (f={job="api"},g=f) up{g}', 'WITH (f={__name__=~"u.*"}) up{f}',
     'WITH (f(x) = x) f(up) + f(2)', 'WITH (f(x) = x) up',
-    'WITH (x = up) {__name__="x"}', 'WITH (s = "api") {__name__=s}',
+    'WITH (s = "api") {__name__=s}',
     'WITH (f(s)=up{job=~s+"x"}) f("a")', 'WITH (s="x",t=s) up{job!~"x"+t}',
     'WITH (f(s)=up{job=~s}) f("a.*")', 'WITH (s="api",t=s) up{job!~t}',
     'WITH (start = 123) up @ START()', 'WITH (END = 123) up @ END()',
@@ -463,6 +498,7 @@ def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        ('WITH (m=mc_temperature) sum({__name__="m",job="worker"})', [({}, 10)]),
         ('WITH (s()={job="api"}) sum(mc_temperature{s})', [({}, 30)]),
         ('WITH (m=mc_requests_total[5m]) sum(rate(m{status="500",job="api"}))', [({}, 2)]),
         ('WITH (pick(m, tags)=m{tags}) sum(pick(mc_temperature,{job="api"}))', [({}, 30)]),

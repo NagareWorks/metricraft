@@ -179,6 +179,36 @@ def test_string_with_argument_preserves_substitution_after_edit():
     assert Q.parse(updated.build(), "metricsql").build() == updated.build()
 
 
+def test_forwarded_filter_parameter_checks_the_outer_call_on_edit():
+    query = Q.parse(
+        'WITH (pick(m,s)=m{s}, wrap(x,y)=pick(x,y)) wrap(up,{job="api"})',
+        "metricsql",
+    )
+    edited = query.replace_at([2, 1], Q.parse('{job="worker"}', "metricsql"))
+    assert all(edited.at_path([i]).shares_node(query.at_path([i])) for i in (0, 1))
+    assert 'wrap(up, {job="worker"})' in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    for value in ("down", '{job="api" or job="db"}', 'abs(up)'):
+        with pytest.raises(ValueError, match="WITH filter"):
+            query.replace_at([2, 1], Q.parse(value, "metricsql"))
+    with pytest.raises(ValueError, match="WITH metric"):
+        query.replace_at([2, 0], Q.parse("abs(up)", "metricsql"))
+
+
+def test_forwarded_metric_allows_only_one_rollup_layer():
+    query = Q.parse('WITH (f(m)=m{job="api"}, g(x)=f(x offset 1m)) g(up)', "metricsql")
+    for value in ("down offset 5m", "down @ 100"):
+        with pytest.raises(ValueError, match="WITH metric"):
+            query.replace_at([2, 0], Q.parse(value, "metricsql"))
+
+
+def test_filter_and_metric_constraints_accumulate_for_a_shared_parameter():
+    query = Q.parse('WITH (both(x)=x{job="api"} + up{x}) both({zone="us"})', "metricsql")
+    for value in ("down", "{}"):
+        with pytest.raises(ValueError, match="WITH (filter|metric)"):
+            query.replace_at([1, 0], Q.parse(value, "metricsql"))
+
+
 def test_filtered_parameters_recheck_every_call_after_an_edit():
     query = Q.parse('WITH (pick(m)=m{job="api"}) pick(up) + pick(down)', "metricsql")
     edited = query.replace_at([1, 1, 0], Q.parse('other{zone="eu"}', "metricsql"))

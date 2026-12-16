@@ -122,7 +122,12 @@ impl<'a> Parser<'a> {
                 // VM expands filter lists before unwrapping parentheses.
                 let bare = self.is("{");
                 let direct = bare || matches!(self.current().value, Value::Word(_));
-                let value = self.expression(-1, depth + 1)?;
+                let first = self.index;
+                let mut value = self.expression(-1, depth + 1)?;
+                // Grouping survives VM substitution through a forwarded argument.
+                if self.grouped_template_value(first, &value) {
+                    value = self.apply(at, "parenthesize", "", "", &[value])?;
+                }
                 let filter_list = bare && syntax::is_filter_list(&value);
                 let direct_selector =
                     direct && matches!(syntax::selector_counts(&value), Some((_, 0)));

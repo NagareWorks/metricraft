@@ -147,11 +147,12 @@ impl Parser<'_> {
             if let Some(slot) = binding {
                 // Both {filters} and {"filters"} resolve the local name before
                 // considering the quoted metric shorthand.
-                let Binding::Value {
+                let (Binding::Value {
                     reference,
                     filter_list: true,
                     ..
-                } = &self.bindings[slot].1
+                }
+                | Binding::Parameter(reference)) = &self.bindings[slot].1
                 else {
                     return Err(ParseError::kind(
                         Error::Unsupported,

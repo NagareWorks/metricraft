@@ -460,9 +460,12 @@ The parser validates regex parameters at every call. In
 Use literal arguments, aliases of string literals, or concatenated arguments.
 The output budget also limits the work of forwarding pattern fragments.
 
-Dynamic metric names and grouping or limits on overridden aggregate calls
-remain unsupported.
-When editing a selector with bound filters, keep `__name__` values literal.
+An exact metric name can refer to a string binding, as in
+`WITH (s="api") {__name__=s+"_total"}`. When a branch computes its name,
+VM determines the common name after substitution. Typed scopes reject
+computed exact names that could capture a parameter. Regular expressions
+such as `WITH (r="http_.*") {__name__=~r}` can also use string parameters.
+Grouping or limits on overridden aggregate calls remain unsupported.
 An explicit metric and exact name filters must agree within each `or` branch.
 Avoid grouped strings anywhere inside a `WITH` that substitutes label values.
 VM substitutes strings before it removes parentheses, and the parser

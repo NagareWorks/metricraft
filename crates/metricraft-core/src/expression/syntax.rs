@@ -327,9 +327,6 @@ pub(super) fn matcher(label: &str, op: &str, args: &[Expr]) -> Result<Expr> {
 }
 
 pub(super) fn bound_matcher(label: &str, op: &str, args: &[Expr]) -> Result<Expr> {
-    if label == "__name__" && !matches!(args.get(1).map(|v| &v.0.kind), Some(Kind::String(_))) {
-        return Err("metric name matcher requires a string literal".into());
-    }
     // Inspect individual terms during rendering, after the expansion limits.
     make_matcher(label, op, args, MatcherMode::Bound)
 }
@@ -340,7 +337,45 @@ pub(super) fn bound_matcher(label: &str, op: &str, args: &[Expr]) -> Result<Expr
 pub(super) struct FilterCapture<'a> {
     pub(super) fallback: Option<&'a str>,
     shared: bool,
-    captured: bool,
+    opaque: bool,
+    target: Option<&'a Expr>,
+    mixed: bool,
+    bound: bool,
+    filtered: bool,
+    multiple: bool,
+    remaining: usize,
+}
+
+impl<'a> FilterCapture<'a> {
+    pub(super) fn new(branches: usize) -> Self {
+        Self {
+            multiple: branches > 1,
+            remaining: branches,
+            ..Self::default()
+        }
+    }
+
+    // VM substitutes a name only when every alternative agrees after
+    // propagation. Validate once, independently of branch order.
+    fn finish_branch(
+        &mut self,
+        scopes: &[super::templates::Scope<'a>],
+        checks: &mut super::templates::TypeChecks<'a>,
+    ) -> Result<()> {
+        self.remaining -= 1;
+        if self.shared && self.opaque {
+            return Err("WITH binding would capture the filtered metric name".into());
+        }
+        if self.remaining == 0 && self.bound && !self.mixed {
+            if let Some(value) = self.target {
+                if self.shared {
+                    return Err("WITH binding would capture the filtered metric name".into());
+                }
+                checks.computed_selector(scopes, value, self.multiple && self.filtered)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 // Both the pending filters and the persistent matcher chain run from
@@ -348,8 +383,10 @@ pub(super) struct FilterCapture<'a> {
 pub(super) fn check_bound_names<'a>(
     selector: &'a super::selector::Selector,
     filters: &[&'a Extra],
-    scopes: &[super::templates::Scope<'_>],
-    capture: &mut FilterCapture<'_>,
+    scopes: &[super::templates::Scope<'a>],
+    budget: &mut super::parser::regex::Budget,
+    checks: &mut super::templates::TypeChecks<'a>,
+    capture: &mut FilterCapture<'a>,
 ) -> Result<()> {
     let bound = filters.iter().any(|f| {
         matches!(
@@ -361,47 +398,64 @@ pub(super) fn check_bound_names<'a>(
         return Ok(());
     }
     capture.shared |= filters.iter().any(|f| matches!(f, Extra::FilterRef(..)));
-    let mut computed = false;
-    let mut next: Option<&str> = None;
-    let mut prepend = |name: &'a str| -> Result<()> {
-        if !name.is_empty() && super::templates::expands_metric(scopes, name) {
-            capture.captured = true;
+    capture.bound |= bound;
+    capture.filtered |= capture.shared;
+    let mut name_filter = false;
+    let mut exact = false;
+    use std::borrow::Cow;
+    let mut next: Option<Cow<'a, str>> = None;
+    let mut prepend = |name: Cow<'a, str>| -> Result<()> {
+        if !name.is_empty() {
+            exact = true;
+            match super::templates::metric_binding(scopes, &name) {
+                Some(target) => {
+                    let previous = capture.target.get_or_insert(target);
+                    capture.mixed |= !std::ptr::eq(*previous, target);
+                }
+                None => capture.mixed = true,
+            }
         }
-        if let Some(later) = next.filter(|_| bound) {
-            super::selector::check_exact_name(name, later)?;
+        if let Some(later) = next.as_deref().filter(|_| bound) {
+            super::selector::check_exact_name(&name, later)?;
         }
         next = Some(name);
         Ok(())
     };
     for filter in filters {
         if let Extra::Matcher(_, label, op, value, ..) = filter {
+            name_filter |= label == "__name__";
+            capture.filtered |= label != "__name__" || *op != "=";
             if label == "__name__" {
                 let Kind::String(name) = &value.0.kind else {
-                    if bound {
-                        return Err("metric name matcher requires a string literal".into());
+                    if *op == "=" {
+                        if bound {
+                            let actual = super::templates::computed_name(scopes, value, budget)?;
+                            prepend(Cow::Owned(actual))?;
+                        } else {
+                            capture.opaque = true;
+                        }
                     }
-                    computed |= *op == "=";
                     continue;
                 };
                 if *op == "=" {
-                    prepend(name)?;
+                    prepend(Cow::Borrowed(name))?;
                 }
             }
         }
     }
     let mut current = selector.matchers.as_deref();
     while let Some(matcher) = current {
+        name_filter |= matcher.label.as_ref() == "__name__";
+        capture.filtered |= matcher.label.as_ref() != "__name__" || matcher.op != "=";
         if matcher.op == "=" && matcher.label.as_ref() == "__name__" {
-            prepend(&matcher.value)?;
+            prepend(Cow::Borrowed(&matcher.value))?;
         }
         current = matcher.previous.as_deref();
     }
-    prepend(&selector.name)?;
-    capture.captured |= computed;
-    if capture.shared && capture.captured {
-        return Err("WITH binding would capture the filtered metric name".into());
-    }
-    Ok(())
+    prepend(Cow::Borrowed(&selector.name))?;
+    // A regex or negative name prevents propagation to this branch.
+    capture.mixed |= name_filter && !exact;
+    capture.finish_branch(scopes, checks)
 }
 
 fn make_matcher(label: &str, op: &str, args: &[Expr], mode: MatcherMode) -> Result<Expr> {

@@ -27,6 +27,30 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn computed_names_are_charged_before_concatenating() {
+    let source = format!(r#"WITH (s="{}") {{__name__=s+s+s}}"#, "a".repeat(96));
+    let expr = parse(&source);
+    let mut options = BuildOptions::default();
+    options.limits.max_output_bytes = expr.complexity().output_bytes;
+    assert!(expr
+        .build_with_options(Mode::MetricsQl, options)
+        .unwrap_err()
+        .contains("computed metric name"));
+    let opts = ParseOptions {
+        build: options,
+        ..Default::default()
+    };
+    assert_eq!(
+        Expr::parse_with_options(&source, Mode::MetricsQl, opts)
+            .unwrap_err()
+            .kind,
+        ParseErrorKind::Limit
+    );
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+}
+
+#[test]
 fn forwarding_patterns_consumes_the_build_budget() {
     let source = format!(
         r#"WITH (f(s)=up{{job=~s+s+s}},g(t)=f(t)+f(t)) g("{}")"#,
@@ -981,12 +1005,10 @@ fn regex_budget_includes_each_use_of_a_binding() {
 fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
         r#"WITH (x = {}) x{job="api"}"#,
-        r#"WITH (s = "api") {__name__=s}"#,
         "WITH (x = job) sum by(x) (up)",
         "WITH (abs = up) ABS(other)",
         "WITH (start = 123) up @ START()",
         "WITH (END = 123) up @ END()",
-        r#"up{__name__="u"+"p"}"#,
         "abs(up) keep_metric_names",
         "up offset 1h-5m",
         "up @ (end()-1)",

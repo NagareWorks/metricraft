@@ -25,6 +25,7 @@ fn substitution_group(value: &Expr) -> bool {
                     Extra::Duration(_)
                         | Extra::TemplateNumber(..)
                         | Extra::BoundRange(..)
+                        | Extra::At(..)
                         | Extra::BoundOffset(..)
                 )
         )
@@ -154,7 +155,7 @@ impl Parser<'_> {
         Ok((left, consumed_binary))
     }
 
-    fn atom(&mut self, minimum: i8, depth: usize) -> Result<Expr> {
+    pub(super) fn atom(&mut self, minimum: i8, depth: usize) -> Result<Expr> {
         let start = self.current().start;
         if self.eat("-") || self.eat("+") {
             let negative = self.tokens[self.index - 1].text() == "-";
@@ -314,7 +315,9 @@ impl Parser<'_> {
                         if let Some(expr) = self.vm_template_call(start, &name, depth)? {
                             return Ok(expr);
                         }
-                        self.vm_check_call(&name, &keyword)?;
+                        if !super::super::clock_name(&name) {
+                            self.vm_check_call(&name, &keyword)?;
+                        }
                     }
                 }
                 if aggregate && call {
@@ -374,12 +377,13 @@ impl Parser<'_> {
                         args.push(vector);
                         return self.apply(start, "histogram_quantiles_auto", "", "", &args);
                     }
-                    let function = if self.mode == Mode::MetricsQl {
-                        &keyword
-                    } else {
-                        &name
-                    };
-                    if self.in_declaration && !super::super::functions::known(function) {
+                    let function =
+                        if self.mode == Mode::MetricsQl && !super::super::clock_name(&name) {
+                            &keyword
+                        } else {
+                            &name
+                        };
+                    if self.in_declaration && !super::super::functions::known(&keyword) {
                         // VM checks unknown functions after substitution. Keep a
                         // structured call, and require its declaration to be unused.
                         self.charge(1 + name.len() + args.len())?;

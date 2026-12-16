@@ -163,6 +163,25 @@ def test_timestamp_capture_is_rejected_during_parsing_and_editing(name):
     assert source.replace_at([0, 0], Q.parse("up @ 1")).at_path([1]).shares_node(source.at_path([1]))
 
 
+def test_timestamp_references_share_nodes_and_keep_clock_spelling():
+    source = Q.parse("WITH (t=1) up @ t + down @ t", "metricsql")
+    reference = source.at_path([1, 0, 1])
+    assert reference.value_type() == "scalar"
+    assert reference.shares_node(source.at_path([1, 1, 1]))
+    edited = source.replace_at([1, 0, 1], Q.from_scalar(42))
+    assert edited.at_path([1, 1]).shares_node(source.at_path([1, 1]))
+    assert edited.at_path([0]).shares_node(source.at_path([0]))
+    assert "up @ (42)" in edited.build() and "up @ (t)" in source.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="value type"):
+        source.replace_at([1, 0, 1], Q.from_metric("other"))
+
+    clock = Q.parse("WITH (start=1) up @ START()", "metricsql")
+    assert "down @ START()" in clock.replace_at([1, 0], Q.from_metric("down")).build()
+    with pytest.raises(ValueError, match="capture"):
+        clock.replace_at([1], Q.parse("down @ start()", "metricsql"))
+
+
 def test_shadowed_aggregate_retains_modifier_metadata_across_argument_edits():
     query = Q.parse("WITH (sum(x)=x) sum by(job)(up) limit 5", "metricsql")
     edited = query.replace_at([1, 0], Q.from_metric("down"))

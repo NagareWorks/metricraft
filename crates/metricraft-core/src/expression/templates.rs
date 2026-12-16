@@ -83,10 +83,10 @@ pub(super) struct TypeChecks<'a> {
 
 impl<'a> TypeChecks<'a> {
     // VM may re-expand an alias as a call argument after another binding
-    // enters scope. Built-ins have already been normalized to lowercase,
+    // enters scope. Built-ins other than clocks normalize to lowercase,
     // so check both declaration orders without expanding any alias.
     fn binding(&mut self, name: &'a str, function: bool) {
-        let key = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+        let key = if !super::clock_name(name) && name.bytes().any(|b| b.is_ascii_uppercase()) {
             Cow::Owned(name.to_ascii_lowercase())
         } else {
             Cow::Borrowed(name)
@@ -288,6 +288,9 @@ impl<'a> TypeChecks<'a> {
         if call {
             let lexical = matches!(scopes.last(), Some(Scope::Parameters(p, _))
                 if p.types.is_some() && !p.names.is_empty());
+            if super::clock_name(name) && metric_binding(scopes, name).is_some() {
+                return Err(format!("WITH binding would capture {name:?}"));
+            }
             self.lexical_only
                 .entry(name)
                 .and_modify(|only| *only &= lexical)

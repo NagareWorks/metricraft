@@ -129,18 +129,16 @@ impl Extra {
                 }
                 emit(Text("]"));
             }
-            Self::At(a, b) | Self::Offset(a, b) => {
+            Self::At(a, b) => {
+                super::render::time_target(a, emit);
+                emit(Text(" @ ("));
+                emit(Child(b));
+                emit(Text(")"));
+            }
+            Self::Offset(a, b) => {
                 emit(Child(a));
-                emit(Text(if matches!(self, Self::At(..)) {
-                    " @ ("
-                } else {
-                    " offset ("
-                }));
-                emit(if matches!(self, Self::Offset(..)) {
-                    DurationChild(b)
-                } else {
-                    Child(b)
-                });
+                emit(Text(" offset ("));
+                emit(DurationChild(b));
                 emit(Text(")"));
             }
             Self::Suffix(a, name) => {
@@ -227,6 +225,7 @@ pub(super) fn direct_target(expr: &Expr) -> bool {
 pub(super) fn metric_source(mut expr: &Expr) -> &Expr {
     while let Kind::Offset(child, _)
     | Kind::At(child, _)
+    | Kind::Extra(Extra::At(child, _))
     | Kind::Extra(Extra::BoundOffset(child, _)) = &expr.0.kind
     {
         expr = child;

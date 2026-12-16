@@ -159,6 +159,10 @@ fn valid_name(s: &str) -> bool {
     !s.is_empty() && !s.chars().any(char::is_control)
 }
 
+fn clock_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("start") || name.eq_ignore_ascii_case("end")
+}
+
 fn identifier(s: &str, metric: bool) -> bool {
     // Keep modifier-looking metric names as __name__ matchers. Both dialects
     // recognize keywords without regard to case; VM also reads `prefix` after
@@ -454,6 +458,11 @@ impl Expr {
                     let value = match a {
                         "start" => "start()".into(),
                         "end" => "end()".into(),
+                        // Lowercasing a VM clock can turn it into a WITH call.
+                        _ if clock_name(a) => {
+                            mode = Some(Mode::MetricsQl);
+                            format!("{a}()")
+                        }
                         _ => {
                             let n: f64 = a.parse().map_err(|_| "invalid timestamp")?;
                             if !n.is_finite() {
@@ -486,7 +495,12 @@ impl Expr {
         }
     }
     fn call(name: &str, args: &[Expr]) -> Result<Self> {
-        let (ty, required_mode) = functions::validate(name, args)?;
+        let (ty, required_mode) = if clock_name(name) && !matches!(name, "start" | "end") {
+            let (ty, _) = functions::validate(&name.to_ascii_lowercase(), args)?;
+            (ty, Some(Mode::MetricsQl))
+        } else {
+            functions::validate(name, args)?
+        };
         Ok(Self::new(
             Kind::Call(name.into(), args.to_vec()),
             ty,
@@ -502,7 +516,10 @@ impl Expr {
                 | Extra::Selectors(..),
             ) => true,
             Kind::Extra(
-                Extra::BoundOffset(base, _) | Extra::Offset(base, _) | Extra::Suffix(base, _),
+                Extra::BoundOffset(base, _)
+                | Extra::Offset(base, _)
+                | Extra::At(base, _)
+                | Extra::Suffix(base, _),
             ) => base.time_target(),
             Kind::Selector(_) | Kind::Range(..) | Kind::Subquery { .. } => true,
             Kind::Offset(base, _) | Kind::At(base, _) => base.time_target(),

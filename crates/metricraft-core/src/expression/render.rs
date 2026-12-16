@@ -194,7 +194,9 @@ fn operand<'a>(value: &'a Expr, group: bool, position: Position, emit: &mut impl
     // Stop at an explicit group or any node that supplies its own leading token.
     let mut first = value;
     while let Kind::Extra(
-        super::Extra::BoundRange(child, _) | super::Extra::BoundOffset(child, _),
+        super::Extra::BoundRange(child, _)
+        | super::Extra::BoundOffset(child, _)
+        | super::Extra::At(child, _),
     )
     | Kind::Offset(child, _)
     | Kind::At(child, _)
@@ -271,7 +273,7 @@ pub(super) fn range_parts<'a>(child: &'a Expr, window: Part<'a>, emit: &mut impl
         Kind::Unary(..)
             | Kind::Offset(..)
             | Kind::At(..)
-            | Kind::Extra(super::Extra::BoundOffset(..))
+            | Kind::Extra(super::Extra::BoundOffset(..) | super::Extra::At(..))
     ) || matches!(child.0.kind, Kind::Number(n) if n.is_sign_negative())
         || is_with(child);
     if grouped {
@@ -286,7 +288,7 @@ pub(super) fn range_parts<'a>(child: &'a Expr, window: Part<'a>, emit: &mut impl
     emit(Text("]"));
 }
 
-pub(super) fn offset_parts<'a>(child: &'a Expr, window: Part<'a>, emit: &mut impl FnMut(Part<'a>)) {
+pub(super) fn time_target<'a>(child: &'a Expr, emit: &mut impl FnMut(Part<'a>)) {
     use Part::*;
 
     let grouped = matches!(child.0.kind, Kind::Unary(..)) || is_with(child);
@@ -297,6 +299,11 @@ pub(super) fn offset_parts<'a>(child: &'a Expr, window: Part<'a>, emit: &mut imp
     if grouped {
         emit(Text(")"));
     }
+}
+
+pub(super) fn offset_parts<'a>(child: &'a Expr, window: Part<'a>, emit: &mut impl FnMut(Part<'a>)) {
+    use Part::*;
+    time_target(child, emit);
     emit(Text(" offset "));
     emit(window);
 }
@@ -489,14 +496,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
         }
         Kind::Offset(child, window) => offset_parts(child, Text(window), &mut emit),
         Kind::At(child, value) => {
-            let grouped = matches!(child.0.kind, Kind::Unary(..)) || is_with(child);
-            if grouped {
-                emit(Text("("));
-            }
-            emit(Child(child));
-            if grouped {
-                emit(Text(")"));
-            }
+            time_target(child, &mut emit);
             emit(Text(" @ "));
             emit(Text(value));
         }

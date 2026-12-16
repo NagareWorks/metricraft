@@ -1,16 +1,33 @@
-//! Return types for numeric WITH functions that are called with several
+//! Return types for WITH functions that are called with several
 //! argument types. Compute dependencies once from the shared body.
 use super::{Expr, HashMap, HashSet, Kind, ReferenceKind, Signature, Template, Type};
 
 #[derive(Debug)]
 pub(super) struct Calls {
-    used: Vec<bool>,
-    vector: bool,
+    output: Output,
     observed: HashSet<Vec<Type>>,
 }
 
-impl Calls {
+#[derive(Debug)]
+enum Output {
+    Parameter(usize),
+    Numeric { used: Vec<bool>, vector: bool },
+}
+
+impl Output {
     fn analyze(names: &[String], body: &Expr) -> Option<Self> {
+        // A direct reference has no operators to retype. Resolve its
+        // parameter position once, then reuse it for every observed call.
+        if let Kind::Template(Template::Reference(
+            name,
+            _,
+            ReferenceKind::ParsedValue | ReferenceKind::Value,
+        )) = &body.0.kind
+        {
+            if let Some(index) = names.iter().position(|p| p == name) {
+                return Some(Self::Parameter(index));
+            }
+        }
         let indices: HashMap<_, _> = names.iter().enumerate().map(|(i, n)| (n, i)).collect();
         let mut used = vec![false; names.len()];
         let mut vector = false;
@@ -74,24 +91,30 @@ impl Calls {
                 _ => return None,
             }
         }
-        Some(Self {
-            used,
-            vector,
-            observed: HashSet::new(),
-        })
+        Some(Self::Numeric { used, vector })
     }
 
-    fn output(&self, types: &[Type]) -> Type {
-        if self.vector
-            || self
-                .used
-                .iter()
-                .zip(types)
-                .any(|(used, ty)| *used && *ty == Type::Instant)
-        {
-            Type::Instant
-        } else {
-            Type::Scalar
+    fn resolve(&self, types: &[Type]) -> Option<Type> {
+        match self {
+            Self::Parameter(i) => types.get(*i).copied(),
+            Self::Numeric { used, vector } => {
+                if !types
+                    .iter()
+                    .all(|t| matches!(t, Type::Instant | Type::Scalar))
+                {
+                    return None;
+                }
+                if *vector
+                    || used
+                        .iter()
+                        .zip(types)
+                        .any(|(used, ty)| *used && *ty == Type::Instant)
+                {
+                    Some(Type::Instant)
+                } else {
+                    Some(Type::Scalar)
+                }
+            }
         }
     }
 }
@@ -100,22 +123,18 @@ impl Signature {
     pub(in crate::expression) fn specialize(&mut self, body: &Expr, args: &[Expr]) -> Option<Type> {
         let first = self.types.as_ref()?;
         let types: Vec<_> = args.iter().map(|arg| arg.0.ty).collect();
-        if !first
-            .iter()
-            .chain(&types)
-            .all(|t| matches!(t, Type::Instant | Type::Scalar))
-        {
-            return None;
-        }
         if self.variants.is_none() {
-            let calls = Calls::analyze(&self.names, body)?;
-            if calls.output(first) != body.0.ty {
+            let output = Output::analyze(&self.names, body)?;
+            if output.resolve(first)? != body.0.ty {
                 return None;
             }
-            self.variants = Some(Box::new(calls));
+            self.variants = Some(Box::new(Calls {
+                output,
+                observed: HashSet::new(),
+            }));
         }
         let calls = self.variants.as_mut()?;
-        let result = calls.output(&types);
+        let result = calls.output.resolve(&types)?;
         calls.observed.insert(types);
         Some(result)
     }
@@ -123,20 +142,23 @@ impl Signature {
     pub(super) fn variant_result(&self, args: &[Expr]) -> Option<Type> {
         let calls = self.variants.as_ref()?;
         let types: Vec<_> = args.iter().map(|arg| arg.0.ty).collect();
-        calls
-            .observed
-            .contains(&types)
-            .then(|| calls.output(&types))
+        if !calls.observed.contains(&types) {
+            return None;
+        }
+        calls.output.resolve(&types)
     }
 
     pub(in crate::expression) fn check_edit(&self, body: &Expr) -> super::Result<()> {
         if let Some(calls) = &self.variants {
-            let revised =
-                Calls::analyze(&self.names, body).ok_or("expected numeric template body")?;
-            if calls
-                .observed
+            let revised = Output::analyze(&self.names, body)
+                .ok_or("edited body cannot preserve the call signatures")?;
+            // The first call types the shared body and is not stored among
+            // the variants. An edit must remain valid for that call too.
+            if self
+                .types
                 .iter()
-                .any(|ts| revised.output(ts) != calls.output(ts))
+                .chain(&calls.observed)
+                .any(|ts| revised.resolve(ts) != calls.output.resolve(ts))
             {
                 return Err("edited template changes a call signature".into());
             }

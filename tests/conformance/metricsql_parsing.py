@@ -5,6 +5,28 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'WITH (f(x)=x) f(up)+f("text")',
+    'WITH (f(x)=x) f(up)+f(up[1m])',
+    'WITH (f(x)=x) f("text")+f(up)',
+    'WITH (f(x)=x) f(up[1m])+f(up)',
+    'WITH (f(x)=x) f(up)+f(2)+f("text")',
+    'WITH (f(x)=x) f("text")+f(2)+f(up)',
+    'WITH (f(a,b)=a) f(up,1)+f("abc",up)',
+    'WITH (f(a,b)=b) f(1,up)+f("abc",up[1h])',
+    'WITH (f(x)=x) f(up)+rate(f(up[1m]))',
+    'WITH (f(x)=x) f(up)+f("a"+"b")',
+    'WITH (f(x)=x) f(f(up))+f(f("a"))',
+    'WITH (f(x)=x) f("a")+f("b")+f(up)',
+    'WITH (f(x)=x) f(up)+f(1)+f(down[5m])',
+    'WITH (f(a,b)=a) f(up,"other")+f("test",up[1h])',
+    '1+"text"',
+    '"text"+1',
+    'WITH(f(x)=x) f(3)+f("x")',
+    'WITH(f(x)=x) f(2)+f("a")+f(3)',
+    'WITH(f(x)=x) f("a")+f("b")+f(1)',
+    'WITH(f(x)=x) f(up[1m])+f("a")',
+    '"api"+(up[1m])',
+    'up[1m]+"api"',
     'WITH (m=up) {__name__="m",job="a" or __name__="n",job="b"}',
     'WITH (m=up) {__name__="m" or __name__="n"}',
     'WITH (m=up,n=down) {__name__="m" or __name__="n"}',
@@ -660,6 +682,7 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    '"api"+up[1m]',
     'WITH (m=up) {__name__="m" or "m"}',
     'WITH (m=up) {"m" or __name__="n"}',
     'WITH (m=up,s="") {__name__="m",__name__=s or __name__="n"}',
@@ -946,8 +969,7 @@ NEGATIVE += ['up {} {} {}'.format(op, matching, name)
 NEGATIVE += ['up {} on(job) group_left(zone) {}'.format(op, name)
              for op in ('+', '*', '==') for name in ('prefix', 'PREFIX')]
 UNSUPPORTED = [
-    'WITH (f(x)=x) f(up)+f("text")',
-    'WITH (f(x)=x) f(up)+f(up[1m])',
+    'WITH (f(x)=abs(x)) f(up)+f("s")',
     'WITH (m={}) m{job="api"}',
     'WITH (f={__name__=~"u.*"}) up{f}',
     'WITH (start = 123) up @ START()', 'WITH (END = 123) up @ END()',

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 mod matchers;
 pub(super) use matchers::computed_name;
-mod numeric;
+mod signatures;
 
 /// Builder templates leave types open. Parsed templates keep the signature
 /// of each observed call. Only the first signature types the shared body.
@@ -15,7 +15,7 @@ mod numeric;
 pub(super) struct Signature {
     names: Vec<String>,
     types: Option<Vec<Type>>,
-    variants: Option<Box<numeric::Calls>>,
+    variants: Option<Box<signatures::Calls>>,
 }
 
 impl Signature {

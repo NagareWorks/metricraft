@@ -314,6 +314,29 @@ def test_metric_edits_do_not_make_unknown_calls_reachable():
         shadowed.replace_at([1], Q.parse("abs(up)"))
 
 
+def test_parameter_returns_use_the_argument_type_and_share_the_definition():
+    query = Q.parse('WITH (f(x,y)=x) f(up,down) + f("api",up[5m])', "metricsql")
+    assert [v.value_type() for v in query.at_path([1]).children()] == ["instant", "string"]
+    changed = query.replace_at([1, 1, 0], Q.from_string("worker"))
+    assert changed.at_path([0]).shares_node(query.at_path([0]))
+    assert changed.at_path([1, 0]).shares_node(query.at_path([1, 0]))
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+    with pytest.raises(ValueError, match="signature"):
+        query.replace_at([0, 0], Q.reference("y"))
+    with pytest.raises(ValueError, match="signature"):
+        query.replace_at([0, 0], Q.from_metric("other"))
+    for calls in ('f(up,"s")+f(down,1)', 'f(down,1)+f(up,"s")'):
+        original = Q.parse("WITH (f(x,y)=x) " + calls, "metricsql")
+        with pytest.raises(ValueError, match="signature"):
+            original.replace_at([0, 0], Q.from_metric("other"))
+        assert Q.parse(original.build(), "metricsql").build() == original.build()
+    ranges = Q.parse("WITH (f(x)=x) f(up) + f(up[1m])", "metricsql")
+    assert ranges.at_path([1, 1]).value_type() == "range"
+    mixed = Q.parse('WITH (f(x)=x) f("text")+f(2)', "metricsql")
+    updated = mixed.replace_at([1, 1, 0], Q.from_scalar(3))
+    assert Q.parse(updated.build(), "metricsql").build() == updated.build()
+
+
 def test_numeric_call_sites_share_one_body_and_recheck_their_results():
     query = Q.parse("WITH (f(x)=x) f(up)+f(2)", "metricsql")
     assert [c.value_type() for c in query.at_path([1]).children()] == ["instant", "scalar"]
@@ -997,7 +1020,7 @@ def test_parsed_call_requires_a_typed_definition_after_rebinding():
 
 def test_dialect_and_experimental_features_are_explicit():
     with pytest.raises(ParseError, match="MetricsQL WITH") as failure:
-        Q.parse('WITH (f(x) = x) f(up) + f("s")', "metricsql")
+        Q.parse('WITH (f(x) = abs(x)) f(up) + f("s")', "metricsql")
     assert failure.value.kind == "unsupported"
     source = 'sort_by_label(up, "job")'
     with pytest.raises(ParseError, match="experimental_functions"):

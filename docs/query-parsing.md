@@ -265,8 +265,14 @@ Numeric functions can mix scalar and instant-vector calls. For example,
 `WITH (f(x)=x^2) f(up)+f(2)` keeps one body typed from the first call.
 The calls return an instant vector and a scalar respectively. The parser
 tracks observed argument types for arithmetic and numeric transforms such
-as `clamp`. An edit must preserve those signatures. Mixed signatures for
-string, range and selector-filter parameters remain unsupported.
+as `clamp`. An edit must preserve those signatures.
+
+When a function returns a parameter directly, the call takes the type of
+that argument. In `WITH (pick(a,b)=b) pick(1,up)+rate(pick(2,up[1m]))`,
+both calls share one body. The first returns an instant vector and the second
+returns a range vector. A direct return can also pass through strings.
+Functions that apply operators to mixed nonnumeric arguments still require
+a single compatible signature.
 
 VM checks function names after substitution. In
 `WITH (x=custom(up), y=x) down`, an unknown call can remain in the unused

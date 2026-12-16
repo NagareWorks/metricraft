@@ -182,6 +182,12 @@ fn unused_templates_are_checked_after_explicit_calls() {
 
 #[test]
 fn mixed_addition_stays_out_of_promql_and_builder_math() {
+    for source in [r#"1+"api""#, r#""api"+(up[1m])"#, r#"up[1m]+"api""#] {
+        let expr = parse(source);
+        assert!(Expr::parse(source, Mode::PromQl).is_err());
+        assert!(expr.build(Mode::PromQl).is_err());
+        assert!(Expr::apply("+", "", "", &expr.children()).is_err());
+    }
     let source = r#"up + ("a" + "b")"#;
     let query = parse(source);
     assert!(Expr::parse(source, Mode::PromQl).is_err());

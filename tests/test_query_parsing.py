@@ -216,6 +216,20 @@ def test_computed_name_filters_recheck_conflicts_and_do_not_retarget_siblings():
     assert Q.parse(changed.build(), "metricsql").build() == changed.build()
 
 
+def test_concatenated_bindings_keep_lexical_scope_and_validate_after_edits():
+    source = 'WITH (a="api", b=a+".*") WITH (a="[") up{job=~b}'
+    query = Q.parse(source, "metricsql")
+    updated = query.replace_at([0], Q.from_string("worker"))
+    assert updated.at_path([1]).shares_node(query.at_path([1]))
+    assert updated.at_path([2]).shares_node(query.at_path([2]))
+    assert Q.parse(updated.build(), "metricsql").build() == updated.build()
+    with pytest.raises(ValueError, match="regex"):
+        query.replace_at([0], Q.from_string("["))
+    metric = Q.parse('WITH (a="u", b=a+"p") up{__name__=b}', "metricsql")
+    with pytest.raises(ValueError, match="conflicting exact metric names"):
+        metric.replace_at([0], Q.from_string("d"))
+
+
 def test_regex_parameters_are_checked_at_each_call_and_after_forwarding():
     query = Q.parse('WITH (f(s)=up{job=~s},g(t)=f(t)) g("a")+g("b")', "metricsql")
     for path in ([2, 0, 0], [2, 1, 0]):

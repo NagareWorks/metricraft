@@ -55,6 +55,60 @@ fn shadowed_aggregates_preserve_modifier_metadata() {
 }
 
 #[test]
+fn empty_string_aliases_charge_each_lexical_lookup() {
+    let mut bindings = r#"a0="""#.to_owned();
+    for i in 0..64 {
+        bindings.push_str(&format!(",a{}=a{i}", i + 1));
+    }
+    bindings.push_str(",s0=a64");
+    for i in 0..9 {
+        bindings.push_str(&format!(",s{}=s{i}+s{i}", i + 1));
+    }
+    let source = format!("WITH ({bindings}) up{{job=~s9}}");
+    let expr = parse(&source);
+    let options = ParseOptions {
+        max_work: 65_536,
+        ..Default::default()
+    };
+    // The same declaration list without the repeated lookups fits.
+    Expr::parse_with_options(&source.replace("=~s9", "=~s0"), Mode::MetricsQl, options).unwrap();
+    let error = Expr::parse_with_options(&source, Mode::MetricsQl, options).unwrap_err();
+    assert_eq!(error.kind, ParseErrorKind::Limit);
+    assert!(error.message.contains("work limit"));
+    let mut build = BuildOptions::default();
+    build.limits.max_output_bytes = 32_768;
+    assert!(expr
+        .build_with_options(Mode::MetricsQl, build)
+        .unwrap_err()
+        .contains("lookup"));
+}
+
+#[test]
+fn computed_string_aliases_charge_repeated_and_empty_fragments() {
+    for first in ["", "abc"] {
+        let mut bindings = format!(r#"s0="{first}""#);
+        for i in 0..12 {
+            bindings.push_str(&format!(",s{}=s{i}+s{i}", i + 1));
+        }
+        let source = format!("WITH ({bindings}) up{{job=~s12}}");
+        let expr = parse(&source);
+        let mut options = ParseOptions::default();
+        options.build.limits.max_output_bytes = 512;
+        assert!(expr.complexity().output_bytes < 512);
+        assert_eq!(
+            Expr::parse_with_options(&source, Mode::MetricsQl, options)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Limit
+        );
+        assert!(expr
+            .build_with_options(Mode::MetricsQl, options.build)
+            .unwrap_err()
+            .contains("max_output_bytes"));
+    }
+}
+
+#[test]
 fn computed_names_are_charged_before_concatenating() {
     let source = format!(r#"WITH (s="{}") {{__name__=s+s+s}}"#, "a".repeat(96));
     let expr = parse(&source);

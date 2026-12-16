@@ -471,8 +471,12 @@ Duration bindings can also alias earlier durations, as in `WITH (w=5m, y=w) up[y
 
 The parser validates regex parameters at every call. In
 `WITH (f(a,b)=up{job=~a+b}) f("[","a]")`, the complete pattern is `[a]`.
-Use literal arguments, aliases of string literals, or concatenated arguments.
-The output budget also limits the work of forwarding pattern fragments.
+Use literal arguments, concatenated strings or aliases. For example,
+`WITH (prefix="api", p=prefix+".*") up{job=~p}` checks the complete pattern.
+The fragments in `p` resolve where it was declared, even when an inner
+scope gives `prefix` a different value.
+Each lexical lookup and forwarded fragment consumes the validation budget,
+even for an empty string. During a build, this budget uses `max_output_bytes`.
 
 An exact metric name can refer to a string binding, as in
 `WITH (s="api") {__name__=s+"_total"}`. When a branch computes its name,

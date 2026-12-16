@@ -27,6 +27,15 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn numeric_calls_keep_a_single_definition() {
+    let q = parse("WITH (f(x)=x^2) f(up)+f(2)");
+    let text = q.build(Mode::MetricsQl).unwrap();
+    assert_eq!(q.children().len(), 2);
+    assert_eq!(text.matches("f(x) =").count(), 1);
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+}
+
+#[test]
 fn unused_templates_are_checked_after_explicit_calls() {
     let expr = parse("WITH (f(x)=x,g(a)=f(2)) f");
     let text = expr.build(Mode::MetricsQl).unwrap();
@@ -888,7 +897,6 @@ fn regex_budget_includes_each_use_of_a_binding() {
 #[test]
 fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
-        "WITH (f(x) = x) f(up) + f(2)",
         r#"WITH (x = {}) x{job="api"}"#,
         r#"WITH (s = "api") {__name__=s}"#,
         r#"WITH (f(s) = up{job=~s}) f("a.*")"#,

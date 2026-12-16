@@ -261,7 +261,12 @@ In `WITH (f(x)=x) f`, the last `f` names a metric. Its namesake function
 remains editable. The parser checks uncalled functions after actual calls,
 starting at the last declaration. It assumes instant vectors for parameters
 without a call site. Function bodies must be valid for their inferred types.
-Calls with different argument types return `unsupported`.
+Numeric functions can mix scalar and instant-vector calls. For example,
+`WITH (f(x)=x^2) f(up)+f(2)` keeps one body typed from the first call.
+The calls return an instant vector and a scalar respectively. The parser
+tracks observed argument types for arithmetic and numeric transforms such
+as `clamp`. An edit must preserve those signatures. Mixed signatures for
+string, range and selector-filter parameters remain unsupported.
 VictoriaMetrics can resolve calls and modifier labels in later arguments
 against earlier parameters, including through aliases. Within one outer
 `WITH`, choose non-final parameter names distinct from modifier labels.

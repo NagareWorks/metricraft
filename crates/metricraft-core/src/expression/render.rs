@@ -662,13 +662,11 @@ pub(super) fn build(root: &Expr, mode: Mode, options: BuildOptions) -> Result<St
     build_observed(root, mode, options, |_, _| Ok(()))
 }
 
-pub(super) fn build_observed(
+pub(super) fn checked_complexity(
     root: &Expr,
     mode: Mode,
-    options: BuildOptions,
-    mut observe: impl FnMut(&Expr, usize) -> Result<()>,
-) -> Result<String> {
-    let limits = options.limits;
+    limits: BuildLimits,
+) -> Result<Complexity> {
     let cost = root.complexity_for(mode);
     if cost.output_bytes > limits.max_output_bytes {
         return Err(format!(
@@ -682,6 +680,17 @@ pub(super) fn build_observed(
             limits.max_expanded_nodes
         ));
     }
+    Ok(cost)
+}
+
+pub(super) fn build_observed(
+    root: &Expr,
+    mode: Mode,
+    options: BuildOptions,
+    mut observe: impl FnMut(&Expr, usize) -> Result<()>,
+) -> Result<String> {
+    let limits = options.limits;
+    let cost = checked_complexity(root, mode, limits)?;
     let mut out = String::new();
     out.try_reserve_exact(cost.output_bytes)
         .map_err(|_| "unable to reserve query output")?;

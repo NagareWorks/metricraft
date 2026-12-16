@@ -9,13 +9,13 @@ use std::sync::Arc;
 pub(in super::super) struct Function<'a> {
     params: Vec<&'a str>,
     body: Range<usize>,
-    typed: Option<(Arc<Signature>, Expr)>,
+    typed: Option<(Signature, Expr)>,
 }
 
 impl Function<'_> {
     pub(super) fn definition(self) -> Expr {
         let (signature, body) = self.typed.expect("all WITH bodies have been parsed");
-        signature.define(body)
+        Arc::new(signature).define(body)
     }
 }
 
@@ -118,13 +118,20 @@ impl<'a> Parser<'a> {
             ));
         }
         let kind = if let Some((signature, body)) = &function.typed {
-            if !signature.accepts(&args) {
-                return Err(self.error(
-                    Error::Unsupported,
-                    "MetricsQL WITH function requires consistent argument types",
-                ));
+            if signature.primary(&args) {
+                body.0.ty
+            } else {
+                let Binding::Function(function) = &mut self.bindings[slot].1 else {
+                    unreachable!()
+                };
+                let (signature, body) = function.typed.as_mut().unwrap();
+                signature.specialize(body, &args).ok_or_else(|| {
+                    self.error(
+                        Error::Unsupported,
+                        "MetricsQL WITH function requires compatible numeric argument types",
+                    )
+                })?
             }
-            body.0.ty
         } else {
             self.vm_type_function(slot, args.iter().map(|arg| arg.0.ty).collect(), depth)?
         };
@@ -173,7 +180,7 @@ impl<'a> Parser<'a> {
             return Err(self.error(Error::Syntax, "unexpected token in WITH function body"));
         }
         let kind = body.0.ty;
-        function.typed = Some((Arc::new(Signature::inferred(&function.params, types)), body));
+        function.typed = Some((Signature::inferred(&function.params, types), body));
         self.bindings.truncate(slot);
         self.bindings.append(&mut caller);
         self.index = resume;

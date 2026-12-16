@@ -5,6 +5,26 @@ import subprocess
 from parsing import ROOT, native
 
 WITH_EXPRESSIONS = [
+    'with (x(a, b) = a + b) x(foo, x(1, 2))',
+    'with (f(a,f,x)=clamp(x,f,a)) f(f(x,y,z),1,2)',
+    'WITH ( x2(x) = x^2, f(x, y) = x2(x) + x*y + x2(y) ) f(a, 3)',
+    'WITH (f(x) = x) f(up) + f(2)',
+    'WITH (f(x)=x) f(2) + f(up)',
+    'WITH (f(x)=x^2) f(1)+f(up)+f(down)+f(2)',
+    'WITH (f(x,y)=x) f(up,2)+f(2,up)',
+    'WITH (f(x)=abs(x)) f(2)+f(up)',
+    'WITH (f(x)=x+up) f(2)+f(up)',
+    'WITH (f(x)=x + x) f(2)+f(up)',
+    'WITH (f(x)=-x) f(2)+f(up)',
+    'WITH (f(x)=1) f(2)+f(up)',
+    'WITH (f(x)=x+5m) f(up)+f(2)',
+    'WITH (f(x)=x*1i) f(1)+f(up)',
+    'WITH (f(x)=5m) f(1)+f(up)',
+    'WITH (f(x)=x) f(010) + f(up)',
+    'WITH (f(x,y)=x^2+y) f(2,3)+f(up,1)+f(1,up)',
+    'WITH (f(x,y)=y) f(up,2)+f(2,up)',
+    'WITH (f(x)=x+1) f(up)+f(3i)',
+    'WITH (f(x)=abs(x)) f(up)+f(010)',
     'with (f1(x)=ceil(x), ceil(x)=f1(x)^2) f1(foobar)',
     'with (f(a)=a) f',
     'with (f\\q(a)=a) f\\q',
@@ -737,11 +757,12 @@ NEGATIVE += ['up {} {} {}'.format(op, matching, name)
 NEGATIVE += ['up {} on(job) group_left(zone) {}'.format(op, name)
              for op in ('+', '*', '==') for name in ('prefix', 'PREFIX')]
 UNSUPPORTED = [
+    'WITH (f(x)=x) f(up)+f("text")',
+    'WITH (f(x)=x) f(up)+f(up[1m])',
     'WITH (m=up) {__name__="m",job="a" or __name__="n",job="b"}',
     'WITH (m={}) m{job="api"}',
     'WITH (m=up,a=m) a{job="api"}',
     'WITH (f={job="api"},g=f) up{g}', 'WITH (f={__name__=~"u.*"}) up{f}',
-    'WITH (f(x) = x) f(up) + f(2)',
     'WITH (s = "api") {__name__=s}',
     'WITH (f(s)=up{job=~s+"x"}) f("a")', 'WITH (s="x",t=s) up{job!~"x"+t}',
     'WITH (f(s)=up{job=~s}) f("a.*")', 'WITH (s="api",t=s) up{job!~t}',

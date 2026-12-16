@@ -163,6 +163,37 @@ def test_timestamp_capture_is_rejected_during_parsing_and_editing(name):
     assert source.replace_at([0, 0], Q.parse("up @ 1")).at_path([1]).shares_node(source.at_path([1]))
 
 
+def test_numeric_call_sites_share_one_body_and_recheck_their_results():
+    query = Q.parse("WITH (f(x)=x) f(up)+f(2)", "metricsql")
+    assert [c.value_type() for c in query.at_path([1]).children()] == ["instant", "scalar"]
+    rebound = query.replace_at([0, 0], Q.reference("x"))
+    assert rebound.build() == query.build()
+    assert rebound.at_path([1]).shares_node(query.at_path([1]))
+    # This body would change the scalar result. Reject its cached cost
+    # before walking it to infer the incompatible signature.
+    large = Q.from_metric("down")
+    for _ in range(12):
+        large = large + large
+    with pytest.raises(ValueError, match="max_expanded_nodes"):
+        query.replace_at([0, 0], large, max_expanded_nodes=10)
+    with pytest.raises(ValueError, match="max_output_bytes"):
+        query.replace_at([0, 0], large, max_output_bytes=20)
+    with pytest.raises(ValueError, match="signature"):
+        query.replace_at([0, 0], large)
+    edited = query.replace_at([1, 0, 0], Q.from_metric("down"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert edited.at_path([1, 1]).shares_node(query.at_path([1, 1]))
+    with pytest.raises(ValueError, match="signature"):
+        query.replace_at([0, 0], Q.from_metric("down"))
+    scoped = Q.parse("WITH (f(x,y)=x) f(up,1)+f(1,up)", "metricsql")
+    other = Q.parse("WITH (f(x,y)=x) f(up,up)", "metricsql")
+    with pytest.raises(ValueError, match="signature"):
+        scoped.replace_at([1, 0], other.at_path([1]))
+    nested = Q.parse("WITH (f(x,y)=x+y) f(up,f(1,2))", "metricsql")
+    assert nested.at_path([1, 1]).value_type() == "scalar"
+    assert nested.at_path([1]).value_type() == "instant"
+
+
 def test_unused_function_body_remains_editable_and_the_same_named_metric_is_literal():
     query = Q.parse("WITH (f(x)=x+up) f", "metricsql")
     edited = query.replace_at([0, 0, 1], Q.from_metric("down"))
@@ -812,7 +843,7 @@ def test_parsed_call_requires_a_typed_definition_after_rebinding():
 
 def test_dialect_and_experimental_features_are_explicit():
     with pytest.raises(ParseError, match="MetricsQL WITH") as failure:
-        Q.parse("WITH (f(x) = x) f(up) + f(2)", "metricsql")
+        Q.parse('WITH (f(x) = x) f(up) + f("s")', "metricsql")
     assert failure.value.kind == "unsupported"
     source = 'sort_by_label(up, "job")'
     with pytest.raises(ParseError, match="experimental_functions"):

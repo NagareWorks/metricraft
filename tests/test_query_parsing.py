@@ -214,6 +214,27 @@ def test_name_only_alternatives_use_the_edited_symbol():
         assert Q.parse(text, "metricsql").build() == text
 
 
+def test_empty_series_list_is_not_a_rollup_name_list():
+    assert Q.parse("()", "metricsql").build() == "()"
+    with pytest.raises(ParseError, match="literal function names"):
+        Q.parse("aggr_over_time((), up[5m])", "metricsql")
+    q = Q.parse('aggr_over_time(("avg_over_time", "max_over_time"), up[5m])', "metricsql")
+    with pytest.raises(ValueError, match="type"):
+        q.replace_at([0], Q.parse("()", "metricsql"))
+
+
+def test_series_list_arguments_share_untouched_items_and_definition():
+    query = Q.parse("WITH (twice(x)=x+x) twice((up,down))", "metricsql")
+    values = query.at_path([1, 0])
+    assert values.value_type() == "instant"
+    assert len(values.children()) == 2
+    edited = query.replace_at([1, 0, 0], Q.from_metric("other"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert edited.at_path([1, 0, 1]).shares_node(values.at_path([1]))
+    assert "twice((other, down))" in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
 def test_explicit_bound_name_shares_the_metric_and_preserves_filter_edits():
     empty = Q.parse("WITH (m=up) m{}", "metricsql")
     changed = empty.replace_at([1, 1], Q.parse('{job="api"}', "metricsql"))

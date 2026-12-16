@@ -110,9 +110,24 @@ impl Parser<'_> {
         if self.is("{") {
             return self.selector(start, "");
         }
-        if self.eat("(") {
-            let value = self.expression(-1, depth + 1)?;
-            self.expect(")")?;
+        if self.is("(") {
+            let value = if self.mode == Mode::MetricsQl {
+                let mut items = self.arguments(depth, Arguments::Ordinary)?;
+                if items.len() != 1 {
+                    let op = if !items.is_empty() && items.iter().all(|v| v.0.ty == Type::String) {
+                        "tuple"
+                    } else {
+                        "series_tuple"
+                    };
+                    return self.apply(start, op, "", "", &items);
+                }
+                items.pop().unwrap()
+            } else {
+                self.index += 1;
+                let inner = self.expression(-1, depth + 1)?;
+                self.expect(")")?;
+                inner
+            };
             // Track syntax without hiding literals from label validation.
             if self.mode == Mode::MetricsQl && value.0.ty == Type::String {
                 self.grouped_strings += 1;

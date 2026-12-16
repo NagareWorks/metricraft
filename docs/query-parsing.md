@@ -274,6 +274,15 @@ String-valued `WITH` bodies render without parentheses so VM can substitute them
 
 Use simple names and a nonempty binding list. PromQL rejects `WITH`.
 
+### Pass a series list
+
+In MetricsQL, `(up, down)` is a union of time series. For example,
+`WITH (twice(x)=x+x) twice((up, down))` passes one argument containing
+two series expressions. The argument is a `tuple` node whose children are
+the items in source order. A single item in parentheses stays grouped.
+An empty list `()` has no children. The function names in `aggr_over_time`
+still require a string or a nonempty list of strings.
+
 ### Reuse a WITH filter list
 
 Bind an unnamed selector once and reuse its label filters across metrics.
@@ -485,7 +494,7 @@ The conformance job checks original and normalized queries against the pinned
 Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
-Follow-up slices will add polymorphic templates, tuples/multi-input aggregations,
+Follow-up slices will add polymorphic templates, multi-input aggregations,
 computed timestamps, `keep_metric_names`, aggregation limits,
 fill modifiers, non-decimal integer
 prefixes, scalar duration/size suffixes, placeholders and signed compound

@@ -444,6 +444,24 @@ fn bound_alternatives_include_repeated_names_in_render_limits() {
 }
 
 #[test]
+fn metricsql_series_lists_remain_distinct_from_grouping() {
+    for source in ["()", "(a,b)", "(a,b,)", "(up,down) or other"] {
+        let query = parse(source);
+        let text = query.build(Mode::MetricsQl).unwrap();
+        assert_eq!(query.complexity().output_bytes, text.len());
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+        assert!(Expr::parse(source, Mode::PromQl).is_err());
+    }
+    assert_eq!(parse("(up,)").build(Mode::MetricsQl).unwrap(), "up");
+    assert_eq!(parse("()").node_kind(), "tuple");
+    for source in ["aggr_over_time((),up[5m])", "aggr_over_time((a,b),up[5m])"] {
+        assert!(Expr::parse(source, Mode::MetricsQl).is_err());
+    }
+    let names = parse(r#"aggr_over_time(("avg_over_time","max_over_time"),up[5m])"#);
+    assert_eq!(names.children()[0].node_kind(), "tuple");
+}
+
+#[test]
 fn an_exact_metric_name_resolves_to_the_shared_symbol() {
     let expr = parse(r#"WITH (m=up) m + {__name__="m",job="api"}"#);
     let body = expr.at_path(&[1]).unwrap();

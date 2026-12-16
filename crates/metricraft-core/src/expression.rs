@@ -302,6 +302,22 @@ impl Expr {
                 arity(0)?;
                 Ok(Self::new(Kind::String(a.into()), Type::String, None))
             }
+            // In an expression, VM treats a parenthesized list as a union
+            // of time series. Keep builder string and scalar tuples distinct.
+            "series_tuple" => {
+                if args.len() == 1
+                    || args
+                        .iter()
+                        .any(|arg| !matches!(arg.0.ty, Type::Scalar | Type::Instant | Type::Range))
+                {
+                    return Err("expected a MetricsQL series list".into());
+                }
+                Ok(Self::new(
+                    Kind::Tuple(args.to_vec()),
+                    Type::Instant,
+                    Some(Mode::MetricsQl),
+                ))
+            }
             "tuple" => {
                 if args.is_empty()
                     || !matches!(args[0].0.ty, Type::String | Type::Scalar)

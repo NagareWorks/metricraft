@@ -54,6 +54,11 @@ fn rollups(args: &[Expr]) -> Result<(Type, Option<Mode>)> {
         return Err("aggr_over_time requires function names and a range vector".into());
     }
     let names = if let Kind::Tuple(names) = &args[0].0.kind {
+        if args[0].0.ty != Type::Tuple || names.is_empty() {
+            return Err(
+                "aggr_over_time requires a nonempty tuple of literal function names".into(),
+            );
+        }
         names.as_slice()
     } else {
         &args[..1]

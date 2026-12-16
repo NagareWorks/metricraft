@@ -100,6 +100,14 @@ pub(super) fn lex(
                 pos += 1;
                 while pos < source.len() {
                     let b = source.as_bytes()[pos];
+                    // VM numbers may touch an operator. The words and,
+                    // atan2, or, unless and offset start outside its unit
+                    // alphabet. Keep d and i attached for durations.
+                    if mode == Mode::MetricsQl
+                        && matches!(b.to_ascii_lowercase(), b'a' | b'o' | b'u')
+                    {
+                        break;
+                    }
                     if b.is_ascii_alphanumeric()
                         || matches!(b, b'.' | b'_')
                         || matches!(b, b'+' | b'-')

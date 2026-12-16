@@ -287,6 +287,17 @@ def test_explicit_bound_name_shares_the_metric_and_preserves_filter_edits():
         query.replace_at([0], Q.parse("abs(up)", "metricsql"))
 
 
+def test_aggregate_limit_preserves_exact_digits_across_with_edits():
+    query = Q.parse("WITH (m=up) sum(m) limit 9007199254740993", "metricsql")
+    replacement = Q.parse("WITH (m=up) avg(m)", "metricsql").at_path([1])
+    edited = query.replace_at([1, 0], replacement)
+    assert query.at_path([0]).shares_node(edited.at_path([0]))
+    assert "avg (m) limit 9007199254740993" in edited.build()
+    assert "sum (m) limit 9007199254740993" in query.build()
+    with pytest.raises(ValueError, match="aggregation"):
+        query.replace_at([1, 0], Q.from_metric("down"))
+
+
 def test_with_names_are_decoded_before_lookup_and_escaped_after_edits():
     source = r"WITH (m\x2dname=up) m\-name + m\x2dname"
     query = Q.parse(source, "metricsql")

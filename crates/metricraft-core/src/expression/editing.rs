@@ -216,15 +216,7 @@ impl Expr {
                 Extra::Offset(..) => apply("offset_expr", "", ""),
                 Extra::At(..) => apply("at_expr", "", ""),
                 Extra::Suffix(_, name) => unary(name, "", ""),
-                Extra::Limit(_, limit) => Self::apply(
-                    "aggregate_limit",
-                    "",
-                    "",
-                    &[
-                        children[0].clone(),
-                        Self::apply("number", &limit.to_string(), "", &[])?,
-                    ],
-                ),
+                Extra::Limit(_, limit) => super::syntax::aggregate_limit(&children[0], *limit),
             },
             Kind::Template(template) => match template {
                 Template::Reference(name, _, kind) => Ok(kind.reference(name, children, self.0.ty)),

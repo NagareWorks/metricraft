@@ -45,6 +45,7 @@ pub(super) enum Part<'a> {
     Label(&'a str, bool),
     LabelParameter(&'a Expr),
     Number(f64),
+    Integer(i64),
     Child(&'a Expr),
     BoundAlternatives(&'a Expr, &'a str, usize),
     InfoSelector(&'a Expr),
@@ -557,6 +558,7 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
                 }
                 (base, 0)
             }
+            Part::Integer(n) => (n.checked_ilog10().unwrap_or(0) as usize + 1, 0),
             Part::Number(n) => {
                 let mut count = Count(0);
                 write!(count, "{n}").unwrap();
@@ -737,6 +739,7 @@ pub(super) fn build_observed(
                     write_label(s, &mut out, mode);
                 }
             }
+            Part::Integer(n) => write!(out, "{n}").unwrap(),
             Part::Number(n) => write!(out, "{n}").unwrap(),
             Part::Selector(selector) | Part::InfoLabels(selector) => {
                 checks.check_capture(&scopes, &selector.name, false)?;

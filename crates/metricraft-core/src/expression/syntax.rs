@@ -18,7 +18,7 @@ pub(super) enum Extra {
     At(Expr, Expr),
     Offset(Expr, Expr),
     Suffix(Expr, &'static str),
-    Limit(Expr, usize),
+    Limit(Expr, i64),
 }
 
 impl Extra {
@@ -128,7 +128,7 @@ impl Extra {
             Self::Limit(a, n) => {
                 emit(Child(a));
                 emit(Text(" limit "));
-                emit(Number(*n as f64));
+                emit(Integer(*n));
             }
         }
     }
@@ -408,6 +408,19 @@ fn make_matcher(label: &str, op: &str, args: &[Expr], mode: MatcherMode) -> Resu
     ))
 }
 
+// The parser and subtree edits must keep all decimal digits. The builder
+// also accepts numeric nodes but retains its existing u32 input contract.
+pub(super) fn aggregate_limit(source: &Expr, limit: i64) -> Result<Expr> {
+    if !matches!(source.0.kind, Kind::Aggregate(..)) || limit < 0 {
+        return Err("limit requires an aggregation and a nonnegative integer".into());
+    }
+    Ok(Expr::new(
+        Kind::Extra(Extra::Limit(source.clone(), limit)),
+        Type::Instant,
+        Some(Mode::MetricsQl),
+    ))
+}
+
 pub(super) fn apply(op: &str, args: &[Expr]) -> Result<Expr> {
     let Some(source) = args.first() else {
         return Err(format!("{op} requires a source"));
@@ -504,11 +517,7 @@ pub(super) fn apply(op: &str, args: &[Expr]) -> Result<Expr> {
             if !n.is_finite() || n < 0.0 || n.fract() != 0.0 || n > u32::MAX as f64 {
                 return Err("limit must be an unsigned 32-bit integer".into());
             }
-            (
-                Extra::Limit(source.clone(), n as usize),
-                Type::Instant,
-                Mode::MetricsQl,
-            )
+            return aggregate_limit(source, n as i64);
         }
         _ => return Err(format!("invalid source or argument count for {op}")),
     };

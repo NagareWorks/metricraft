@@ -487,7 +487,7 @@ labels that require an eight-digit Unicode escape are unsupported in MetricsQL.
 
 The parser accepts selectors, ordinary strings,
 decimal/octal scalars, supported function calls (including implicit rollup windows
-and trailing commas), single-input aggregations, vector matching, and binary
+and trailing commas), single-input aggregations with optional `limit N` (a decimal integer from 0 to 9223372036854775807), vector matching, and binary
 operators including `default`, `if` and `ifnot`. Literal ranges/subqueries accept
 lowercase fractional and step-relative durations such as `[2.5m]`, `[5m:2i]`,
 `[:1m]` and `[:]`. Offsets and literal or `start()`/`end()` timestamps are supported.
@@ -503,7 +503,7 @@ Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
 Follow-up slices will add polymorphic templates, multi-input aggregations,
-computed timestamps, `keep_metric_names`, aggregation limits,
+computed timestamps, `keep_metric_names`,
 fill modifiers, non-decimal integer
 prefixes, scalar duration/size suffixes, placeholders and signed compound
 durations. Recognized deferred constructs raise `Unsupported`; other shapes can

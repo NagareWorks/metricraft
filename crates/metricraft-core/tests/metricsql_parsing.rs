@@ -27,6 +27,21 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn unknown_calls_must_remain_in_unused_declarations() {
+    let query = parse("WITH (a=custom(up), b=a) down");
+    assert!(query.at_path(&[0]).unwrap().build(Mode::MetricsQl).is_err());
+    for source in [
+        "custom(up)",
+        "WITH (a=custom(up), b=a) b",
+        "WITH (a=abs()) down",
+    ] {
+        assert!(Expr::parse(source, Mode::MetricsQl).is_err());
+    }
+    assert!(Expr::parse("custom(up)", Mode::PromQl).is_err());
+    assert!(Expr::apply("call", "custom", "", &[parse("up")]).is_err());
+}
+
+#[test]
 fn numeric_calls_keep_a_single_definition() {
     let q = parse("WITH (f(x)=x^2) f(up)+f(2)");
     let text = q.build(Mode::MetricsQl).unwrap();

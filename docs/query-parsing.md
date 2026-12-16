@@ -267,6 +267,13 @@ The calls return an instant vector and a scalar respectively. The parser
 tracks observed argument types for arithmetic and numeric transforms such
 as `clamp`. An edit must preserve those signatures. Mixed signatures for
 string, range and selector-filter parameters remain unsupported.
+
+VM checks function names after substitution. In
+`WITH (x=custom(up), y=x) down`, an unknown call can remain in the unused
+declaration. Its arguments are editable and it has a provisional instant
+vector type. Building the call by itself or changing the result to `y` fails.
+This check follows references, including arguments a function might ignore.
+Known functions still require valid arguments.
 VictoriaMetrics can resolve calls and modifier labels in later arguments
 against earlier parameters, including through aliases. Within one outer
 `WITH`, choose non-final parameter names distinct from modifier labels.

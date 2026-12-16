@@ -143,6 +143,7 @@ impl<'a> Parser<'a> {
         self.expect("with")?;
         self.expect("(")?;
         let outer = self.bindings.len();
+        let enclosing = std::mem::replace(&mut self.in_declaration, true);
         while !self.is(")") {
             let at = self.current().start;
             let name = self.vm_symbol(false)?;
@@ -190,6 +191,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect(")")?;
+        self.in_declaration = enclosing;
         let body = self.expression(-1, depth + 1)?;
         self.vm_check_unused(outer, depth)?;
         if self.grouped_strings != groups && self.matcher_references != matchers {

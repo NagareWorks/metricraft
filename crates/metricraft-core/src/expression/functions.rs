@@ -33,32 +33,13 @@ pub(super) fn experimental(name: &str) -> bool {
     )
 }
 
-pub(super) fn validate(name: &str, args: &[Expr]) -> Result<(Type, Option<Mode>)> {
-    for arg in args.iter().filter(|a| a.0.ty == Type::Range) {
-        let mut current = arg;
-        loop {
-            match &current.0.kind {
-                Kind::Extra(super::Extra::Suffix(_, modifier)) => {
-                    let allowed = matches!(name, "rate" | "increase" | "delta")
-                        || *modifier == "anchored" && matches!(name, "changes" | "resets");
-                    if !allowed {
-                        return Err(format!("{name} does not accept {modifier} range selectors"));
-                    }
-                    break;
-                }
-                Kind::Offset(base, _)
-                | Kind::At(base, _)
-                | Kind::Parenthesized(base)
-                | Kind::Extra(super::Extra::Offset(base, _)) => current = base,
-                _ => break,
-            }
-        }
-    }
-    if let Some(result) = variadic::validate(name, args) {
-        return result;
-    }
+pub(super) fn known(name: &str) -> bool {
+    fixed_signature(name).is_some() || variadic::validate(name, &[]).is_some()
+}
+
+fn fixed_signature(name: &str) -> Option<Signature> {
     use Type::*;
-    let (types, min, max, output, vm_only): Signature = match name {
+    Some(match name {
         "rate" | "irate" | "increase" | "delta" | "idelta" | "deriv" | "changes" | "resets"
         | "sum_over_time" | "avg_over_time" | "min_over_time" | "max_over_time"
         | "count_over_time" | "stddev_over_time" | "stdvar_over_time" | "last_over_time"
@@ -100,10 +81,37 @@ pub(super) fn validate(name: &str, args: &[Expr]) -> Result<(Type, Option<Mode>)
         "histogram_fraction" => (&[Scalar, Scalar, Instant], 3, 3, Instant, false),
         "quantile_over_time" => (&[Scalar, Range], 2, 2, Instant, false),
         "predict_linear" => (&[Range, Scalar], 2, 2, Instant, false),
-        _ => labels::signature(name)
-            .or_else(|| extensions::signature(name))
-            .ok_or_else(|| format!("function {name:?} is not implemented"))?,
-    };
+        _ => labels::signature(name).or_else(|| extensions::signature(name))?,
+    })
+}
+
+pub(super) fn validate(name: &str, args: &[Expr]) -> Result<(Type, Option<Mode>)> {
+    for arg in args.iter().filter(|a| a.0.ty == Type::Range) {
+        let mut current = arg;
+        loop {
+            match &current.0.kind {
+                Kind::Extra(super::Extra::Suffix(_, modifier)) => {
+                    let allowed = matches!(name, "rate" | "increase" | "delta")
+                        || *modifier == "anchored" && matches!(name, "changes" | "resets");
+                    if !allowed {
+                        return Err(format!("{name} does not accept {modifier} range selectors"));
+                    }
+                    break;
+                }
+                Kind::Offset(base, _)
+                | Kind::At(base, _)
+                | Kind::Parenthesized(base)
+                | Kind::Extra(super::Extra::Offset(base, _)) => current = base,
+                _ => break,
+            }
+        }
+    }
+    if let Some(result) = variadic::validate(name, args) {
+        return result;
+    }
+    use Type::*;
+    let (types, min, max, output, vm_only) =
+        fixed_signature(name).ok_or_else(|| format!("function {name:?} is not implemented"))?;
     if args.len() < min || args.len() > max {
         return Err(format!("invalid argument count for {name}"));
     }

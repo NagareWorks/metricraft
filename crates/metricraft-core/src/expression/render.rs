@@ -51,7 +51,7 @@ pub(super) enum Part<'a> {
     BoundAlternatives(&'a Expr, &'a str, usize),
     InfoSelector(&'a Expr),
     DurationChild(&'a Expr),
-    Bindings(&'a [(String, Expr)]),
+    Bindings(&'a [(String, Expr)], Option<&'a Expr>),
     Parameters(&'a Signature, &'a Expr),
     EndScope,
     Selector(&'a Selector),
@@ -739,7 +739,9 @@ pub(super) fn build_observed(
                 selector_filters = filters;
                 capture = saved;
             }
-            Part::Bindings(bindings) => scopes.push(super::templates::Scope::Bindings(bindings)),
+            Part::Bindings(bindings, owner) => {
+                scopes.push(super::templates::Scope::Bindings(bindings, owner))
+            }
             Part::Parameters(params, definition) => {
                 checks.parameters(params)?;
                 scopes.push(super::templates::Scope::Parameters(params, definition));

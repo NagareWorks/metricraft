@@ -401,6 +401,20 @@ def test_numeric_call_sites_share_one_body_and_recheck_their_results():
     assert nested.at_path([1]).value_type() == "instant"
 
 
+def test_uncalled_parameters_keep_one_typed_reference_per_declaration():
+    query = Q.parse("WITH (f(s)=up{job=s}+down{job=~s}, g(s)=up @ s) other", "metricsql")
+    string = query.at_path([0, 0, 0, 1])
+    assert string.value_type() == "string"
+    assert string.shares_node(query.at_path([0, 0, 1, 1]))
+    timestamp = query.at_path([1, 0, 1])
+    assert timestamp.value_type() == "scalar"
+    assert not timestamp.shares_node(string)
+    edited = query.replace_at([1, 0, 0], Q.from_metric("new_metric"))
+    assert edited.at_path([1, 0, 1]).shares_node(timestamp)
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
 def test_unused_function_body_remains_editable_and_the_same_named_metric_is_literal():
     query = Q.parse("WITH (f(x)=x+up) f", "metricsql")
     edited = query.replace_at([0, 0, 1], Q.from_metric("down"))

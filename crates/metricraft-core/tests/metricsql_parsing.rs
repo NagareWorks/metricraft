@@ -225,6 +225,31 @@ fn numeric_calls_keep_a_single_definition() {
 }
 
 #[test]
+fn unused_parameter_defaults_respect_call_types_and_shadowing() {
+    parse(r#"WITH (sum=1, f(SUM)=(up @ SUM()) + SUM{job="a"}) down"#);
+    parse(r#"WITH (f(t)=up @ \t) down"#);
+    parse("WITH (f(t)=up @ ((t,),)) down");
+    parse("WITH (f(t)=up @ (t + 1)) f(2)");
+    parse("WITH (f(t)=up @ (1 + t)) f(2)");
+    let query = parse(r#"WITH (f(s)=up{job=s}, g(s)=up[s]) down"#);
+    let text = query.build(Mode::MetricsQl).unwrap();
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    for source in [
+        "WITH (f(s)=up{job=s}) f(1)",
+        r#"WITH (f(w)=up[w]) f("5m")"#,
+        "WITH (f(t)=up @ t) f(down)",
+        "WITH (f(x)=up{job=x} + up offset x) down",
+        "WITH (f(t)=up @ (t, 2)) down",
+        "WITH (f(t)=up @ ((t+2,),)) down",
+        // Neither side of arithmetic is a direct timestamp argument.
+        "WITH (f(t)=up @ (t + 1)) down",
+        "WITH (f(t)=up @ (1 + t)) down",
+    ] {
+        assert!(Expr::parse(source, Mode::MetricsQl).is_err(), "{source}");
+    }
+}
+
+#[test]
 fn unused_templates_are_checked_after_explicit_calls() {
     let expr = parse("WITH (f(x)=x,g(a)=f(2)) f");
     let text = expr.build(Mode::MetricsQl).unwrap();

@@ -45,6 +45,7 @@ pub(super) enum Part<'a> {
     Label(&'a str, bool),
     Number(f64),
     Child(&'a Expr),
+    BoundAlternatives(&'a Expr, &'a str, usize),
     InfoSelector(&'a Expr),
     DurationChild(&'a Expr),
     Bindings(&'a [(String, Expr)]),
@@ -57,7 +58,7 @@ pub(super) enum Part<'a> {
     SelectorFilter(&'a super::Extra),
     EndSelectorFilter,
     SelectorValue(&'a Expr),
-    RestoreSelectorFilters(Vec<&'a super::Extra>, super::syntax::FilterCapture),
+    RestoreSelectorFilters(Vec<&'a super::Extra>, super::syntax::FilterCapture<'a>),
     Matcher(&'a Matcher),
 }
 
@@ -564,6 +565,17 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
                     child.0.complexity.expanded_nodes,
                 )
             }
+            Part::BoundAlternatives(child, name, empty) => {
+                let extra = "__name__="
+                    .len()
+                    .saturating_add(quote_len(name))
+                    .saturating_mul(empty);
+                vm_bytes = Some(child.0.vm_output_bytes.saturating_add(extra));
+                (
+                    child.0.complexity.output_bytes.saturating_add(extra),
+                    child.0.complexity.expanded_nodes,
+                )
+            }
             Part::SelectorInside(expr) => match &expr.0.kind {
                 Kind::Selector(s) => (
                     s.body_bytes(),
@@ -761,6 +773,13 @@ pub(super) fn build_observed(
                     let start = pending.len();
                     pending.push(Part::SelectorBody(s));
                     let mut nonempty = !s.name.is_empty() || s.matchers.is_some();
+                    if !nonempty && selector_filters.is_empty() {
+                        let name = capture
+                            .fallback
+                            .ok_or("empty selector alternative requires a WITH metric reference")?;
+                        out.push_str("__name__=");
+                        quote(name, &mut out);
+                    }
                     for filter in selector_filters.iter().rev() {
                         if nonempty {
                             pending.push(Part::Text(","));
@@ -807,7 +826,10 @@ pub(super) fn build_observed(
                 out.push_str(matcher.op);
                 quote(&matcher.value, &mut out);
             }
-            Part::Child(expr) | Part::InfoSelector(expr) | Part::DurationChild(expr) => {
+            Part::Child(expr)
+            | Part::BoundAlternatives(expr, ..)
+            | Part::InfoSelector(expr)
+            | Part::DurationChild(expr) => {
                 let in_info = matches!(part, Part::InfoSelector(_));
                 let in_duration = matches!(part, Part::DurationChild(_));
                 if in_duration {
@@ -824,6 +846,9 @@ pub(super) fn build_observed(
                         | super::Extra::Matcher(..),
                     ) => {
                         capture = Default::default();
+                        if let Part::BoundAlternatives(_, name, _) = part {
+                            capture.fallback = Some(name);
+                        }
                     }
                     Kind::Extra(super::Extra::BoundSelector(reference, filters)) => {
                         checks.bound_selector(&scopes, reference, filters)?;

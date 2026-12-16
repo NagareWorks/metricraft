@@ -79,7 +79,14 @@ impl Extra {
             }
             Self::BoundSelector(reference, filters) => {
                 emit(Child(reference));
-                emit(Child(filters));
+                // VM keeps a name-only branch when the binding supplies
+                // matchers. Spell it with the current symbol after an edit.
+                match &filters.0.kind {
+                    Kind::Extra(Self::Selectors(_, _, empty)) if *empty > 0 => emit(
+                        BoundAlternatives(filters, selector_reference(reference).unwrap(), *empty),
+                    ),
+                    _ => emit(Child(filters)),
+                }
             }
             Self::Range(a, b) => {
                 emit(Child(a));
@@ -305,7 +312,8 @@ pub(super) fn bound_matcher(label: &str, op: &str, args: &[Expr]) -> Result<Expr
 // VM propagates exact metric names across OR alternatives before it
 // expands shared filters. Accumulate both facts in either branch order.
 #[derive(Default)]
-pub(super) struct FilterCapture {
+pub(super) struct FilterCapture<'a> {
+    pub(super) fallback: Option<&'a str>,
     shared: bool,
     captured: bool,
 }
@@ -316,7 +324,7 @@ pub(super) fn check_bound_names<'a>(
     selector: &'a super::selector::Selector,
     filters: &[&'a Extra],
     scopes: &[super::templates::Scope<'_>],
-    capture: &mut FilterCapture,
+    capture: &mut FilterCapture<'_>,
 ) -> Result<()> {
     let bound = filters.iter().any(|f| {
         matches!(

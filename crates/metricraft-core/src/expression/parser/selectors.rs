@@ -8,6 +8,7 @@ struct SelectorGroup<'a> {
     expr: Expr,
     exact_name: Cow<'a, str>,
     has_name_filter: bool,
+    symbol: Option<usize>,
 }
 
 impl Parser<'_> {
@@ -83,19 +84,32 @@ impl Parser<'_> {
     }
 
     pub(super) fn selector(&mut self, start: usize, metric: &str) -> Result<Expr> {
+        self.selector_for(start, metric, None)
+    }
+
+    pub(super) fn selector_for(
+        &mut self,
+        start: usize,
+        metric: &str,
+        binding: Option<usize>,
+    ) -> Result<Expr> {
+        let literal = if binding.is_some() { "" } else { metric };
         let base = self.apply(
             start,
-            if metric.is_empty() {
+            if literal.is_empty() {
                 "selector"
             } else {
                 "metric"
             },
-            metric,
+            literal,
             "",
             &[],
         )?;
         if !self.eat("{") || self.eat("}") {
-            return Ok(base);
+            return match binding {
+                Some(slot) => self.vm_selection(start, slot, Some(base)),
+                None => Ok(base),
+            };
         }
         let mut group = self.selector_group(start, metric, base.clone())?;
         let mut groups = Vec::new();
@@ -107,9 +121,32 @@ impl Parser<'_> {
         }
         self.expect("}")?;
         if groups.is_empty() {
-            return Ok(group.expr);
+            return match binding.or(group.symbol) {
+                Some(slot) => {
+                    let empty = syntax::selector_counts(&group.expr) == Some((1, 1));
+                    self.vm_selection(start, slot, (!empty).then_some(group.expr))
+                }
+                None => Ok(group.expr),
+            };
         }
         groups.push(group);
+        // VM substitutes a common metric once, after propagating its
+        // name to alternatives that do not constrain __name__.
+        if let Some(slot) = binding.or_else(|| groups.iter().find_map(|g| g.symbol)) {
+            if binding.is_none()
+                && groups
+                    .iter()
+                    .any(|g| g.has_name_filter && g.symbol != Some(slot))
+            {
+                return Err(self.error(
+                    Error::Unsupported,
+                    "mixed literal and bound WITH metric alternatives",
+                ));
+            }
+            let alternatives: Vec<_> = groups.into_iter().map(|g| g.expr).collect();
+            let filters = self.apply(start, "selector_or", "", "", &alternatives)?;
+            return self.vm_selection(start, slot, Some(filters));
+        }
         self.selector_alternatives(start, &groups)
     }
 
@@ -147,6 +184,7 @@ impl Parser<'_> {
     ) -> Result<SelectorGroup<'a>> {
         let mut exact_name = Cow::Borrowed(metric);
         let mut has_name_filter = !metric.is_empty();
+        let mut symbol = None;
         loop {
             let at = self.current().start;
             let quoted = matches!(
@@ -214,14 +252,15 @@ impl Parser<'_> {
                     selector = self.matcher_expression(start, selector, &label, &op)?;
                 } else if let Value::String(value) = &self.current().value {
                     let value = value.clone();
+                    let mut symbolic = false;
                     if label == "__name__" {
                         has_name_filter = true;
                         if op == "=" {
-                            if self.vm_expands_name(&value)? {
-                                return Err(self
-                                    .error(Error::Unsupported, "WITH expansion in metric names"));
-                            }
                             self.check_metric_name(&mut exact_name, &value)?;
+                            if let Some(slot) = self.vm_value_slot(&value)? {
+                                symbol = Some(slot);
+                                symbolic = true;
+                            }
                         }
                     }
                     if matches!(op.as_str(), "=~" | "!~") {
@@ -230,7 +269,9 @@ impl Parser<'_> {
                             .map_err(|(kind, message)| self.error(kind, message))?;
                     }
                     self.index += 1;
-                    selector = self.literal_matcher(start, selector, &label, &op, &value)?;
+                    if !symbolic {
+                        selector = self.literal_matcher(start, selector, &label, &op, &value)?;
+                    }
                 } else {
                     if let Value::QuotedIdent(error) = &self.current().value {
                         return Err(*error.clone());
@@ -246,6 +287,7 @@ impl Parser<'_> {
             expr: selector,
             exact_name,
             has_name_filter,
+            symbol,
         })
     }
 

@@ -434,6 +434,29 @@ fn grouping_label_escape_budgets_are_dialect_specific() {
 }
 
 #[test]
+fn bound_alternatives_include_repeated_names_in_render_limits() {
+    let expr =
+        parse(r#"WITH (指标=up{zone="us"}) {__name__="指标" or job="api" or __name__="指标"}"#);
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(text.matches("__name__=").count(), 2);
+    assert_eq!(text.len(), expr.complexity().output_bytes);
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+}
+
+#[test]
+fn an_exact_metric_name_resolves_to_the_shared_symbol() {
+    let expr = parse(r#"WITH (m=up) m + {__name__="m",job="api"}"#);
+    let body = expr.at_path(&[1]).unwrap();
+    assert!(body
+        .at_path(&[0])
+        .unwrap()
+        .shares_node(&body.at_path(&[1, 0]).unwrap()));
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(text.len(), expr.complexity().output_bytes);
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+}
+
+#[test]
 fn decoded_names_have_stable_escapes_and_exact_output_sizes() {
     for source in [
         r#"WITH (a\x2db(m\ name)=m\ name) a\-b(up)"#,
@@ -655,7 +678,6 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
         "WITH (f(x) = x) f(up) + f(2)",
         "WITH (f(x) = x) up",
         r#"WITH (x = {}) x{job="api"}"#,
-        "WITH (x = up) {__name__=\"x\"}",
         r#"WITH (s = "api") {__name__=s}"#,
         r#"WITH (f(s) = up{job=~s}) f("a.*")"#,
         "WITH (x = job) sum by(x) (up)",

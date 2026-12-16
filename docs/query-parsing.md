@@ -320,6 +320,15 @@ one side at a time. Repeated labels add constraints. An empty binding such as
 `m={}` is rejected because VM can discard the additional filters. Keep an exact
 `__name__` in the binding. Filtering an alias is unsupported.
 
+An exact `__name__` can also name a binding. For example, the parser reads
+`WITH (m=up) {__name__="m",job="api"}` as `WITH (m=up) m{job="api"}`.
+An exact name cannot contradict the leading metric. A name-only alternative
+such as the first branch in `{__name__="m" or job="api"}` keeps the filters
+from the definition of `m`. Rebinding the selector updates the name in that
+branch too. To render the filters on their own, fill every name-only
+branch with at least one matcher first. Alternatives that mix
+a binding and a different literal metric name remain unsupported.
+
 A selector can carry a window, a subquery step, `offset` or `@`. VM adds the
 filters inside that window. The query
 `WITH (m=requests_total[5m]) rate(m{job="api"})` computes the five-minute rate

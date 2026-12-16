@@ -20,9 +20,6 @@ impl<'a> TypeChecks<'a> {
         filters: &'a Expr,
     ) -> Result<()> {
         let (count, empty) = syntax::selector_counts(filters).unwrap();
-        if count > 1 && empty > 0 {
-            return Err("WITH metric requires nonempty alternatives".into());
-        }
         if !syntax::valid_filters(filters, true) {
             return Err(
                 "WITH metric requires unnamed additional filters without exact __name__".into(),
@@ -30,7 +27,7 @@ impl<'a> TypeChecks<'a> {
         }
         let required = Requirements {
             metric: true,
-            single: count > 1,
+            single: count > 1 && empty < count,
             ..Requirements::default()
         };
         self.require_selector(scopes, reference, required)?;

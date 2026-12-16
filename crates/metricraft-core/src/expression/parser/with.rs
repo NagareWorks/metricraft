@@ -43,43 +43,65 @@ impl<'a> Parser<'a> {
 
     // A function requiring arguments does not replace a label in a modifier
     // or the literal metric in an exact __name__ matcher.
-    pub(super) fn vm_expands_name(&mut self, name: &str) -> Result<bool> {
+    pub(super) fn vm_value_slot(&mut self, name: &str) -> Result<Option<usize>> {
         Ok(self
             .vm_binding(name)?
-            .is_some_and(|index| !matches!(&self.bindings[index].1, Binding::Function(_))))
+            .filter(|&i| !matches!(self.bindings[i].1, Binding::Function(_))))
+    }
+
+    pub(super) fn vm_expands_name(&mut self, name: &str) -> Result<bool> {
+        Ok(self.vm_value_slot(name)?.is_some())
     }
 
     pub(super) fn vm_reference(&mut self, start: usize, name: &str) -> Result<Option<Expr>> {
-        let Some(index) = self.vm_binding(name)? else {
+        let Some(slot) = self.vm_value_slot(name)? else {
             return Ok(None);
         };
-        let binding = &self.bindings[index].1;
+        if self.is("{") {
+            return self.selector_for(start, name, Some(slot)).map(Some);
+        }
+        self.vm_selection(start, slot, None).map(Some)
+    }
+
+    pub(super) fn vm_selection(
+        &mut self,
+        start: usize,
+        slot: usize,
+        filters: Option<Expr>,
+    ) -> Result<Expr> {
+        let (name, binding) = &self.bindings[slot];
         let reference = match binding {
             Binding::Value { reference, .. } | Binding::Parameter(reference) => reference.clone(),
-            // A bare metric may share its name with a function that requires arguments.
-            Binding::Function(_) => return Ok(None),
+            Binding::Function(_) => unreachable!("only value slots can select a metric"),
         };
-        if !self.is("{") {
-            return Ok(Some(reference));
-        }
-        if !matches!(
-            binding,
+        let Some(filters) = filters else {
+            return Ok(reference);
+        };
+        // Keep the existing editable filters child of m{} on selectors.
+        // A scalar or computed binding has no additional filters to edit.
+        let selectable = match binding {
             Binding::Value {
-                direct_selector: true,
-                ..
-            } | Binding::Parameter(_)
-        ) {
+                direct_selector, ..
+            } => *direct_selector,
+            Binding::Parameter(_) => matches!(
+                reference.0.ty,
+                super::super::Type::Instant | super::super::Type::Range
+            ),
+            Binding::Function(_) => false,
+        };
+        if !selectable {
+            if syntax::selector_counts(&filters).is_some_and(|(count, empty)| count == empty) {
+                return Ok(reference);
+            }
             return Err(self.error(
                 Error::Unsupported,
                 "WITH matchers require a direct nonempty selector binding",
             ));
         }
-        let filters = self.selector(self.current().start, "")?;
         self.charge(name.len() + 1)?;
         let expr = syntax::bound_selector(&reference, &filters)
             .map_err(|message| self.error(Error::Validation, message))?;
         self.checked_expr(start, self.tokens[self.index - 1].end, expr)
-            .map(Some)
     }
 
     pub(super) fn vm_value(&mut self, at: usize, name: &str, value: &Expr) -> Result<Expr> {

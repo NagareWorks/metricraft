@@ -188,6 +188,48 @@ def test_builder_copy_all_retains_literal_prefix_metadata_across_edits():
     assert Q.parse(edited.build(), "metricsql").build() == edited.build()
 
 
+def test_detached_name_only_alternatives_require_a_bound_symbol():
+    source = 'WITH (m=up) {job="api" or __name__="m"}'
+    query = Q.parse(source, "metricsql")
+    filters = query.at_path([1, 1])
+    with pytest.raises(ValueError, match="empty selector alternative"):
+        filters.build("metricsql")
+    with pytest.raises(ValueError, match="empty selector alternative"):
+        query.replace_at([1], filters)
+    assert filters.at_path([1]).build("metricsql") == "{}"
+    filled = filters.replace_at([1], Q.parse('{zone="us"}', "metricsql"))
+    assert filled.build("metricsql") == '{job="api" or zone="us"}'
+
+
+def test_name_only_alternatives_use_the_edited_symbol():
+    source = 'WITH (m=up{zone="us"}, n=down) {__name__="m" or job="api"}'
+    query = Q.parse(source, "metricsql")
+    rebound = query.replace_at([2, 0], Q.reference("n"))
+    assert 'n{__name__="n" or job="api"}' in rebound.build()
+    assert rebound.at_path([2, 1]).shares_node(query.at_path([2, 1]))
+    filled = query.replace_at([2, 1, 0], Q.parse('{region="eu"}', "metricsql"))
+    assert 'm{region="eu" or job="api"}' in filled.build()
+    assert 'm{__name__="m" or job="api"}' in query.build()
+    for text in (query.build(), rebound.build(), filled.build()):
+        assert Q.parse(text, "metricsql").build() == text
+
+
+def test_explicit_bound_name_shares_the_metric_and_preserves_filter_edits():
+    empty = Q.parse("WITH (m=up) m{}", "metricsql")
+    changed = empty.replace_at([1, 1], Q.parse('{job="api"}', "metricsql"))
+    assert 'm{job="api"}' in changed.build()
+    assert empty.at_path([1, 0]).shares_node(changed.at_path([1, 0]))
+    source = 'WITH (m=up) {__name__="m"} + {job="api",__name__="m"}'
+    query = Q.parse(source, "metricsql")
+    assert query.at_path([1, 0]).shares_node(query.at_path([1, 1, 0]))
+    edited = query.replace_at([1, 1, 1], Q.parse('{job="db"}', "metricsql"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert 'm{job="db"}' in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError):
+        query.replace_at([0], Q.parse("abs(up)", "metricsql"))
+
+
 def test_with_names_are_decoded_before_lookup_and_escaped_after_edits():
     source = r"WITH (m\x2dname=up) m\-name + m\x2dname"
     query = Q.parse(source, "metricsql")

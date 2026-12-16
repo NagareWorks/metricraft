@@ -287,6 +287,16 @@ def test_explicit_bound_name_shares_the_metric_and_preserves_filter_edits():
         query.replace_at([0], Q.parse("abs(up)", "metricsql"))
 
 
+def test_step_duration_literals_preserve_units_and_share_the_unchanged_body():
+    query = Q.parse("WITH (w=2.5i) w + 1m", "metricsql")
+    assert query.at_path([0]).node_kind() == "duration"
+    edited = query.replace_at([0], Q.parse("5ms", "metricsql"))
+    assert edited.at_path([1]).shares_node(query.at_path([1]))
+    assert "2.5i" in query.build()
+    assert "5ms" in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
 def test_aggregate_template_calls_keep_the_definition_after_an_edit():
     query = Q.parse("WITH (sum(a,b)=a+b) SUM(c,d)", "metricsql")
     edited = query.replace_at([1, 0], Q.from_metric("up"))

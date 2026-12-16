@@ -495,7 +495,9 @@ and trailing commas), single-input aggregations with optional `limit N` (a decim
 operators including `default`, `if` and `ifnot`. Literal ranges/subqueries accept
 lowercase fractional and step-relative durations such as `[2.5m]`, `[5m:2i]`,
 `[:1m]` and `[:]`. Offsets and literal or `start()`/`end()` timestamps are supported.
-Literal durations stay metadata; they do not allocate numeric expression trees.
+Literal rollup durations stay metadata. A scalar such as `2.5i` in a WITH
+value, argument or arithmetic expression is a duration leaf. Its step
+multiplier stays intact until the backend evaluates the query.
 MetricsQL function names are case-insensitive; normalization preserves the case
 of metric names, labels and string values.
 
@@ -509,7 +511,7 @@ independently calculated values. These checks are separate from unit tests.
 Follow-up slices will add polymorphic templates, multi-input aggregations,
 computed timestamps, `keep_metric_names`,
 fill modifiers, non-decimal integer
-prefixes, scalar duration/size suffixes, placeholders and signed compound
+prefixes, size suffixes, placeholders and signed compound
 durations. Recognized deferred constructs raise `Unsupported`; other shapes can
 fail syntax or existing AST validation. In particular, zero windows/steps,
 duplicate grouping labels and some implicit type conversions remain subject to

@@ -178,6 +178,14 @@ impl Parser<'_> {
                 self.index += 1;
                 self.apply(start, "string", &value, "", &[])
             }
+            Value::Number(value)
+                if self.mode == Mode::MetricsQl
+                    && (value.ends_with(['m', 's', 'h', 'd', 'w', 'y'])
+                        // Keep numeric size suffixes such as Ki and Mi out of the duration grammar.
+                        || matches!(value.as_bytes(), [.., b'0'..=b'9' | b'.', b'i'])) =>
+            {
+                self.vm_duration_scalar(start)
+            }
             Value::Number(value) => {
                 let value = (*value).to_owned();
                 self.index += 1;

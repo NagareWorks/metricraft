@@ -215,6 +215,7 @@ impl Expr {
                 Extra::Subquery(..) => apply("subquery_expr", "", ""),
                 Extra::Offset(..) => apply("offset_expr", "", ""),
                 Extra::At(..) => apply("at_expr", "", ""),
+                Extra::Duration(_) => Err("duration literals have no expression children".into()),
                 Extra::Suffix(_, name) => unary(name, "", ""),
                 Extra::Limit(_, limit) => super::syntax::aggregate_limit(&children[0], *limit),
             },

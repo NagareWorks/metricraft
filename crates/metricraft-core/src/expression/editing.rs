@@ -264,7 +264,7 @@ impl Expr {
                 Extra::Range(..) => apply("range_expr", "", ""),
                 Extra::Subquery(..) => apply("subquery_expr", "", ""),
                 Extra::Offset(..) => apply("offset_expr", "", ""),
-                Extra::At(..) => apply("at_expr", "", ""),
+                Extra::At(..) => Self::apply_with_mode("at_expr", "", "", &children, syntax_mode),
                 Extra::Duration(_) | Extra::TemplateNumber(..) => {
                     Err("literal has no expression children".into())
                 }

@@ -22,6 +22,12 @@ pub(in super::super) fn vm_duration_literal(text: &str) -> bool {
         && super::numbers::number(text).is_ok_and(f64::is_finite)
 }
 
+// A trailing m can also be a multiplier (.5m, 1_000m).
+pub(super) fn vm_duration_token(text: &str) -> bool {
+    text.as_bytes().last().is_some_and(u8::is_ascii_alphabetic)
+        && super::lexer::vm_duration_end(text.as_bytes(), 0).is_ok_and(|end| end == text.len())
+}
+
 impl Parser<'_> {
     pub(super) fn vm_rollup_start(&self) -> bool {
         self.is("[") || self.is("offset") || self.is("@")
@@ -217,19 +223,30 @@ impl Parser<'_> {
         Ok(text)
     }
 
-    // Called after resolving a consumed name. Accept @ t, @ t() and
-    // whole groups around either, but never one side of @ (t + 1).
+    // A direct timestamp can also be an empty call or selector. Nonempty
+    // matchers require a series, including after a unary plus.
     pub(super) fn vm_direct_timestamp(&mut self) -> Result<bool> {
         let mut left = self.index.saturating_sub(1);
         let mut right = self.index;
-        if self.is("(") {
-            if self.tokens[right + 1].text() != ")" {
+        if self.is("(") || self.is("{") {
+            let closer = if self.is("(") { ")" } else { "}" };
+            if self.tokens[right + 1].text() != closer {
                 return Ok(false);
             }
             right += 2;
         }
-        while left > 0 && self.tokens[left - 1].text() == "(" {
+        while left > 0 && matches!(self.tokens[left - 1].text(), "(" | "+") {
             self.charge(1)?;
+            // Unary plus disappears when rendering. A suffix consumed by
+            // that plus makes the reference an inner operand instead.
+            if self.tokens[left - 1].text() == "+" {
+                let next = self.tokens[right].text();
+                if matches!(next, "@" | "[") || next.eq_ignore_ascii_case("offset") {
+                    return Ok(false);
+                }
+                left -= 1;
+                continue;
+            }
             // A trailing comma still denotes a single-item group.
             if self.tokens[right].text() == "," {
                 right += 1;
@@ -259,23 +276,39 @@ impl Parser<'_> {
                 return self.apply(start, "at", name, "", &[expr]);
             }
         }
-        if self.is("(") || matches!(self.current().value, Value::Word(_) | Value::Escaped(_)) {
-            if depth + 1 >= self.options.max_depth {
-                return Err(self.error(Error::Limit, "parse depth limit exceeded"));
-            }
-            let timestamp = self.atom(depth + 1)?;
-            return self.apply(start, "at_expr", "", "", &[expr, timestamp]);
-        }
+        // Keep plain timestamps as metadata, including a single sign. A
+        // signed operand with a suffix needs an editable inner expression.
         let signed = self.is("+") || self.is("-");
-        let value = self.signed_number()?;
-        if signed && self.vm_rollup_start() {
-            // In VM a sign consumes a full single expression, including
-            // its rollup tail. That tail belongs inside the @ expression.
-            return Err(self.error(
-                Error::Unsupported,
-                "rollups inside signed MetricsQL @ timestamps are not implemented yet",
-            ));
+        let index = self.index + usize::from(signed);
+        let token = &self.tokens[index];
+        if (matches!(token.value, Value::Number(text) if !vm_duration_token(text))
+            || token.text().eq_ignore_ascii_case("inf")
+            || token.text().eq_ignore_ascii_case("nan"))
+            && (!signed
+                || !matches!(self.tokens[index + 1].text(), "@" | "[")
+                    && !self.tokens[index + 1].text().eq_ignore_ascii_case("offset"))
+        {
+            let value = self.signed_number()?;
+            return self.apply(start, "at", &value.to_string(), "", &[expr]);
         }
-        self.apply(start, "at", &value.to_string(), "", &[expr])
+        if depth + 1 >= self.options.max_depth {
+            return Err(self.error(Error::Limit, "parse depth limit exceeded"));
+        }
+        let timestamp = if signed {
+            let sign = self.current().start;
+            let negative = self.is("-");
+            self.index += 1;
+            // VM reads a full single expression after a sign, including
+            // its own rollup, but even exponentiation stays outside the @.
+            let operand = self.expression(i8::MAX, depth + 1)?;
+            if negative {
+                self.apply(sign, "negate", "", "", &[operand])?
+            } else {
+                operand
+            }
+        } else {
+            self.atom(depth + 1)?
+        };
+        self.apply(start, "at_expr", "", "", &[expr, timestamp])
     }
 }

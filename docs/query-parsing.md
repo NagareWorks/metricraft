@@ -265,13 +265,14 @@ In `WITH (f(x)=x) f`, the last `f` names a metric. Its namesake function
 remains editable. The parser checks uncalled functions after actual calls,
 starting at the last declaration. Without a call site, the first use sets
 the parameter type. Matcher values and join prefixes require strings.
-Windows, steps, offsets and direct timestamps require scalars. Other
+Windows, steps and offsets require scalars. Direct timestamp arguments
+default to scalars when there is no call site. Other
 parameters default to instant vectors. For example, in
 `WITH (f(s)=up{job=~s}, g(s)=up[s]) down`, the two parameters named `s`
 have different types. A later use must agree with the first one. The parser
 does not infer types backwards through arithmetic or a chain of uncalled
 functions. In `WITH (f(t)=up @ (end()-t)) f(60)`, the call supplies the
-scalar type that the expression inside the parentheses needs.
+scalar type for the arithmetic inside the parentheses.
 Numeric functions can mix scalar and instant-vector calls. For example,
 `WITH (f(x)=x^2) f(up)+f(2)` keeps one body typed from the first call.
 The calls return an instant vector and a scalar respectively. The parser
@@ -586,12 +587,22 @@ from 0 to 9223372036854775807), vector matching, and binary
 operators including `default`, `if` and `ifnot`. Literal ranges/subqueries accept
 fractional and step-relative durations such as `[2.5m]`, `[5m:2i]`,
 `[:1m]` and `[:]`. Offsets and literal or `start()`/`end()` timestamps are supported.
-MetricsQL also accepts a scalar WITH reference, a template call or a grouped
-scalar expression after `@`. In `WITH (lag=60) up @ (end()-lag)`, the second
+MetricsQL also accepts a WITH reference, a template call or a grouped
+numeric expression after `@`. In `WITH (lag=60) up @ (end()-lag)`, the second
 child of the time modifier is an editable expression. Put arithmetic inside
 the parentheses. In `up @ (end()) + 1` the addition applies to the series.
 Clock names resolve against exact WITH names first. In
 `WITH (start=123) up @ START()` the uppercase call remains a built-in.
+
+**Unreleased.** A sign after `@` makes the timestamp consume its own rollup.
+In `up @ +100 offset 1h` the offset belongs to `100`. The renderer writes
+`up @ (100 offset 1h)`. In `up @ 100 offset 1h` the offset shifts the samples
+of `up`. Arithmetic, including `^`, stays outside unless grouped.
+`up @ -1` keeps its literal as metadata. In `up @ -1 offset 1h` the
+timestamp is child 1, and `replace_at([1, 0, 0], Q.from_scalar(2))` changes
+the inner number while sharing `up`. VM checks that a numeric timestamp
+expression returns exactly one series with a non-NaN value at execution.
+Nested ranges require grouping, as in `(up[5m])[1m]`.
 
 Aggregates such as `sum(up, down)` take multiple vector inputs. Each input
 is an editable child. Parameterized aggregates retain their own signatures.
@@ -636,8 +647,7 @@ The conformance job checks original and normalized queries against the pinned
 Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
-Remaining limits include signed timestamps followed by rollup modifiers,
-hexadecimal integer prefixes, size suffixes,
+Remaining limits include hexadecimal integer prefixes, size suffixes
 and placeholders. Recognized deferred constructs
 raise `Unsupported`. Other shapes can
 fail syntax or existing AST validation. In particular, duplicate grouping labels and some implicit type conversions remain subject to

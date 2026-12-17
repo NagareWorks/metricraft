@@ -268,19 +268,25 @@ fn unused_parameter_defaults_respect_call_types_and_shadowing() {
     parse("WITH (f(t)=up @ ((t,),)) down");
     parse("WITH (f(t)=up @ (t + 1)) f(2)");
     parse("WITH (f(t)=up @ (1 + t)) f(2)");
+    // Numeric series are legal timestamps. VM checks cardinality at execution.
+    for text in [
+        "WITH (f(t)=up @ t) f(down)",
+        "WITH (f(t)=up @ (t, 2)) down",
+        "WITH (f(t)=up @ ((t+2,),)) down",
+        "WITH (f(t)=up @ (t + 1)) down",
+        "WITH (f(t)=up @ (1 + t)) down",
+    ] {
+        let rendered = parse(text).build(Mode::MetricsQl).unwrap();
+        assert_eq!(parse(&rendered).build(Mode::MetricsQl).unwrap(), rendered);
+    }
     let query = parse(r#"WITH (f(s)=up{job=s}, g(s)=up[s]) down"#);
     let text = query.build(Mode::MetricsQl).unwrap();
     assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
     for source in [
         "WITH (f(s)=up{job=s}) f(1)",
         r#"WITH (f(w)=up[w]) f("5m")"#,
-        "WITH (f(t)=up @ t) f(down)",
         "WITH (f(x)=up{job=x} + up offset x) down",
-        "WITH (f(t)=up @ (t, 2)) down",
-        "WITH (f(t)=up @ ((t+2,),)) down",
-        // Neither side of arithmetic is a direct timestamp argument.
-        "WITH (f(t)=up @ (t + 1)) down",
-        "WITH (f(t)=up @ (1 + t)) down",
+        r#"WITH (f(t)=up @ t) f("now")"#,
     ] {
         assert!(Expr::parse(source, Mode::MetricsQl).is_err(), "{source}");
     }
@@ -1152,7 +1158,7 @@ fn regex_budget_includes_each_use_of_a_binding() {
 }
 
 #[test]
-fn timestamp_operands_obey_depth_and_scalar_limits() {
+fn timestamp_operands_obey_depth_and_numeric_limits() {
     let options = ParseOptions {
         max_depth: 3,
         ..Default::default()
@@ -1160,13 +1166,27 @@ fn timestamp_operands_obey_depth_and_scalar_limits() {
     let error =
         Expr::parse_with_options("WITH (t=1) up @ (((t)))", Mode::MetricsQl, options).unwrap_err();
     assert_eq!(error.kind, ParseErrorKind::Limit);
-    for text in ["WITH (t=up) up @ t", r#"WITH (t="now") up @ t"#] {
+    let signed =
+        Expr::parse_with_options("up @ +1 @ +2 @ +3[5m]", Mode::MetricsQl, options).unwrap_err();
+    assert_eq!(signed.kind, ParseErrorKind::Limit);
+    for text in [r#"up @ "now""#, r#"WITH (t="now") up @ t"#] {
         assert_eq!(
             Expr::parse(text, Mode::MetricsQl).unwrap_err().kind,
             ParseErrorKind::Validation
         );
     }
     assert!(Expr::parse("up @ (end()-1)", Mode::PromQl).is_err());
+    assert!(Expr::apply("offset", "1m", "", &[parse("1")]).is_err());
+    assert!(Expr::apply("at_expr", "", "", &[parse("up"), parse("down")]).is_err());
+    for text in [
+        "up @ +1700000000 offset 1h",
+        "up @ -1 offset 1h",
+        "up @ +1[5m]",
+    ] {
+        let tree = parse(text);
+        assert_eq!(tree.children().len(), 2);
+        assert!(tree.build(Mode::PromQl).is_err());
+    }
 }
 
 #[test]
@@ -1244,9 +1264,6 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
         "0x1E+2",
         "WITH (f(\"a\u{f0000}\")=up) f(up)",
         "up[$__interval]",
-        "up @ +1700000000 offset 1h",
-        "up @ -1 offset 1h",
-        "up @ +1[5m]",
     ] {
         assert_eq!(
             Expr::parse(source, Mode::MetricsQl).unwrap_err().kind,

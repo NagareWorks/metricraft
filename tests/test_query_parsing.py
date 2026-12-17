@@ -264,6 +264,41 @@ def test_nested_pattern_edits_keep_the_original_scope_and_shared_use():
         query.replace_at([1, 0], Q.from_string("["))
 
 
+def test_signed_timestamps_keep_rollups_inside_the_operand():
+    saved = Q.parse("up @ -1 offset 1h", "metricsql")
+    assert saved.node_kind() == "at_expression"
+    assert saved.at_path([1, 0]).node_kind() == "offset"
+    edited = saved.replace_at([1, 0, 0], Q.from_scalar(2))
+    assert edited.at_path([0]).shares_node(saved.at_path([0]))
+    assert saved.build() == "up @ (-(1 offset 1h))"
+    assert edited.build() == "up @ (-(2 offset 1h))"
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    inner = Q.parse("up @ +1[5m]", "metricsql")
+    assert inner.replace_at([1, 0], Q.from_scalar(-2)).build() == "up @ ((-2)[5m])"
+    assert Q.parse("up @ 1 offset 1h", "metricsql").node_kind() == "offset"
+    assert Q.parse("up @ -1 ^ 2", "metricsql").node_kind() == "binary"
+    literal = Q.parse("up @ -1", "metricsql")
+    assert literal.node_kind() == "at" and len(literal.children()) == 1
+    outer = literal.offset("1h")
+    assert outer.build("metricsql") == "up offset 1h @ -1"
+    assert outer.build("promql") == "up @ -1 offset 1h"
+    with pytest.raises(ValueError, match="max_expanded_nodes"):
+        outer.build("metricsql", max_expanded_nodes=2)
+    unused = Q.parse("WITH (f(t)=up @ +t) down", "metricsql")
+    for query in (unused, Q.parse(unused.build(), "metricsql")):
+        assert query.at_path([0, 0, 1]).value_type() == "scalar"
+    filtered = Q.parse('WITH (f(t)=up @ +t{job="api"}) down', "metricsql")
+    for query in (filtered, Q.parse(filtered.build(), "metricsql")):
+        assert query.at_path([0, 0, 1, 0]).value_type() == "instant"
+    empty = Q.parse("WITH (f(t)=up @ t{} + (down offset t)) down", "metricsql")
+    for query in (empty, Q.parse(empty.build(), "metricsql")):
+        timestamp = query.at_path([0, 0, 0, 1])
+        assert timestamp.value_type() == "scalar"
+        assert timestamp.shares_node(query.at_path([0, 0, 1, 1]))
+    when = Q.parse("up @ vector(30)", "metricsql")
+    assert when.replace_at([1, 0], Q.from_scalar(40)).build() == "up @ (vector(40))"
+
+
 def test_timestamp_references_share_nodes_and_keep_clock_spelling():
     source = Q.parse("WITH (t=1) up @ t + down @ t", "metricsql")
     reference = source.at_path([1, 0, 1])

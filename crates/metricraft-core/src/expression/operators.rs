@@ -44,13 +44,6 @@ pub(super) fn is_name(op: &str) -> bool {
     )
 }
 
-// VM evaluates a string as a series of NaNs outside string addition
-// and comparison. Only the parser and edits of parsed operations opt in.
-fn operand(ty: Type, parsed: Option<Mode>) -> bool {
-    matches!(ty, Type::Scalar | Type::Instant | Type::Range)
-        || ty == Type::String && parsed == Some(Mode::MetricsQl)
-}
-
 impl Binary {
     pub(super) fn concatenation(&self) -> bool {
         self.op == "+" && self.lhs.0.ty == Type::String && self.rhs.0.ty == Type::String
@@ -97,7 +90,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
         }
         "negate" | "positive" => {
             arity(1)?;
-            if !operand(args[0].0.ty, parsed) {
+            if !args[0].0.ty.series_input(parsed) {
                 return Err("unary operands must be scalar or instant vector".into());
             }
             Ok(Expr::new(
@@ -139,7 +132,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
             if args
                 .iter()
                 .enumerate()
-                .any(|(i, e)| !(operand(e.0.ty, parsed) || i == 1 && tuple_match))
+                .any(|(i, e)| !(e.0.ty.series_input(parsed) || i == 1 && tuple_match))
             {
                 return Err("binary operands must be scalar or instant vector".into());
             }
@@ -238,8 +231,8 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
             } else {
                 if binary.lhs.0.ty != Type::Instant || binary.rhs.0.ty != Type::Instant {
                     if required == Some(Mode::PromQl)
-                        || !operand(binary.lhs.0.ty, parsed)
-                        || !operand(binary.rhs.0.ty, parsed)
+                        || !binary.lhs.0.ty.series_input(parsed)
+                        || !binary.rhs.0.ty.series_input(parsed)
                     {
                         return Err("vector matching requires two instant vectors".into());
                     }

@@ -1493,6 +1493,31 @@ def test_name_only_alternatives_use_the_edited_symbol():
         assert Q.parse(text, "metricsql").build() == text
 
 
+@pytest.mark.parametrize(("source", "path", "sibling"), [
+    ('sum("s",up) by(job) limit 2', [0, 0], [0, 1]),
+    ('count_values("v","s")', [1], [0]),
+    ('topk("s",up)', [0], [1]),
+    ('quantiles("q",0.5,"s")', [2], [1]),
+    ('quantiles("q","s",up)', [1], [2]),
+])
+def test_aggregate_string_series_edits_preserve_other_arguments(source, path, sibling):
+    query = Q.parse(source, "metricsql")
+    assert query.at_path(path).value_type() == "string"
+    edited = query.replace_at(path, Q.from_string("new"))
+    assert edited.at_path(sibling).shares_node(query.at_path(sibling))
+    assert edited.build() == query.build().replace('"s"', '"new"')
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
+def test_vm_string_series_keep_aggregate_roles_and_arity():
+    for source in ('count_values(1,"s")', 'topk(2,"s",up)', 'topk_avg(2,"s",3)',
+                   'quantiles(1,0.5,"s")', 'outliers_iqr("s",up)'):
+        with pytest.raises(ParseError):
+            Q.parse(source, "metricsql")
+    with pytest.raises(ValueError):
+        Q.from_string("s").sum()
+
+
 def test_empty_series_list_is_not_a_rollup_name_list():
     assert Q.parse("()", "metricsql").build() == "()"
     with pytest.raises(ParseError, match="literal function names"):

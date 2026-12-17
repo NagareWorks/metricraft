@@ -143,7 +143,7 @@ impl Expr {
             Kind::Tuple(_) if self.0.ty == super::Type::Instant => apply("series_tuple", "", ""),
             Kind::Tuple(_) => apply("tuple", "", ""),
             Kind::Aggregate(name, _, grouping, without) => {
-                let mut expr = apply(name, "", "")?;
+                let mut expr = Self::apply_with_mode(name, "", "", &children, Some(syntax_mode))?;
                 if let Some(labels) = grouping {
                     let mut args = vec![expr];
                     for label in labels {

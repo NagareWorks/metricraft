@@ -34,6 +34,16 @@ enum Type {
     Range,
     Tuple,
 }
+
+impl Type {
+    // VM evaluates strings as series of NaNs in numeric positions. Keep
+    // implicit conversion local to parsing and edits of parsed operations.
+    fn series_input(self, parsed: Option<Mode>) -> bool {
+        matches!(self, Self::Scalar | Self::Instant | Self::Range)
+            || self == Self::String && parsed == Some(Mode::MetricsQl)
+    }
+}
+
 #[derive(Clone)]
 pub struct Expr(Arc<Node>);
 #[derive(Debug)]
@@ -324,7 +334,7 @@ impl Expr {
                 if !args.first().is_some_and(|arg| arg.0.ty == Type::String) {
                     return Err("histogram_quantiles requires a label first".into());
                 }
-                functions::variadic::quantiles("histogram_quantiles", args)?;
+                functions::variadic::quantiles("histogram_quantiles", args, None)?;
                 let common = args.len() <= 12
                     && args.last().is_some_and(|a| a.0.ty == Type::Instant)
                     && args[1..args.len() - 1]
@@ -458,7 +468,7 @@ impl Expr {
                     mode,
                 ))
             }
-            _ if aggregation::is_name(op) => aggregation::construct(op, args),
+            _ if aggregation::is_name(op) => aggregation::construct(op, args, parsed),
             "by" | "without" => {
                 if args.is_empty() {
                     return Err("grouping requires an aggregation".into());

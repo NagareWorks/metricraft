@@ -8,10 +8,17 @@ pub(super) struct Calls {
     observed: HashSet<Vec<Type>>,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct Usage {
+    transformed: bool,
+    numeric: bool,
+    contributes: bool,
+}
+
 #[derive(Debug)]
 enum Output {
     Parameter(usize),
-    Numeric { used: Vec<bool>, vector: bool },
+    Numeric { used: Vec<Usage>, vector: bool },
 }
 
 impl Output {
@@ -29,12 +36,12 @@ impl Output {
             }
         }
         let indices: HashMap<_, _> = names.iter().enumerate().map(|(i, n)| (n, i)).collect();
-        let mut used = vec![false; names.len()];
+        let mut used = vec![Usage::default(); names.len()];
         let mut vector = false;
-        let mut pending = vec![body];
+        let mut pending = vec![(body, true)];
         let mut seen = HashSet::new();
-        while let Some(expr) = pending.pop() {
-            if !seen.insert(std::sync::Arc::as_ptr(&expr.0)) {
+        while let Some((expr, contributes)) = pending.pop() {
+            if !seen.insert((std::sync::Arc::as_ptr(&expr.0), contributes)) {
                 continue;
             }
             if !matches!(expr.0.ty, Type::Instant | Type::Scalar) {
@@ -45,9 +52,9 @@ impl Output {
                 | Kind::Extra(
                     super::super::Extra::Duration(_) | super::super::Extra::TemplateNumber(..),
                 ) => {}
-                Kind::Selector(_) => vector = true,
+                Kind::Selector(_) => vector |= contributes,
                 Kind::Unary(_, arg) | Kind::Parenthesized(arg) | Kind::KeepNames(arg) => {
-                    pending.push(arg)
+                    pending.push((arg, contributes))
                 }
                 Kind::Template(Template::Reference(
                     name,
@@ -55,9 +62,10 @@ impl Output {
                     ReferenceKind::ParsedValue | ReferenceKind::Value,
                 )) => {
                     if let Some(&index) = indices.get(name) {
-                        used[index] = true
+                        used[index].numeric = true;
+                        used[index].contributes |= contributes;
                     } else {
-                        vector |= expr.0.ty == Type::Instant;
+                        vector |= contributes && expr.0.ty == Type::Instant;
                     }
                 }
                 Kind::Binary(b)
@@ -66,29 +74,36 @@ impl Output {
                         && b.extra.is_none()
                         && matches!(b.op.as_str(), "+" | "-" | "*" | "/" | "%" | "^" | "atan2") =>
                 {
-                    pending.extend([&b.lhs, &b.rhs]);
+                    pending.extend([(&b.lhs, contributes), (&b.rhs, contributes)]);
                 }
-                // These VM transforms accept numbers and series in all slots
-                // and produce a vector regardless of which input is a scalar.
+                Kind::Call(name, args) if super::super::functions::vm_unary_transform(name) => {
+                    // Each transform has a fixed result type. A direct parameter
+                    // may carry VM string samples or a range, but using it in
+                    // arithmetic elsewhere still requires a numeric argument.
+                    vector |= contributes && name != "scalar";
+                    let mut arg = &args[0];
+                    while let Kind::Parenthesized(inner) = &arg.0.kind {
+                        arg = inner;
+                    }
+                    match &arg.0.kind {
+                        Kind::Template(Template::Reference(
+                            name,
+                            _,
+                            ReferenceKind::ParsedValue | ReferenceKind::Value,
+                        )) => {
+                            if let Some(&index) = indices.get(name) {
+                                used[index].transformed = true;
+                            }
+                        }
+                        Kind::String(_) | Kind::ByteString(_) => {}
+                        _ => pending.push((arg, false)),
+                    }
+                }
                 Kind::Call(name, args)
-                    if matches!(
-                        name.as_str(),
-                        "clamp"
-                            | "clamp_min"
-                            | "clamp_max"
-                            | "abs"
-                            | "ceil"
-                            | "floor"
-                            | "sqrt"
-                            | "round"
-                            | "exp"
-                            | "ln"
-                            | "log2"
-                            | "log10"
-                    ) =>
+                    if matches!(name.as_str(), "clamp" | "clamp_min" | "clamp_max" | "round") =>
                 {
-                    vector = true;
-                    pending.extend(args);
+                    vector |= contributes;
+                    pending.extend(args.iter().map(|arg| (arg, false)));
                 }
                 _ => return None,
             }
@@ -100,9 +115,13 @@ impl Output {
         match self {
             Self::Parameter(i) => types.get(*i).copied(),
             Self::Numeric { used, vector } => {
-                if !types
-                    .iter()
-                    .all(|t| matches!(t, Type::Instant | Type::Scalar))
+                if types.len() != used.len()
+                    || !used.iter().zip(types).all(|(usage, ty)| {
+                        matches!(ty, Type::Instant | Type::Scalar)
+                            || (usage.transformed
+                                && !usage.numeric
+                                && matches!(ty, Type::String | Type::Range))
+                    })
                 {
                     return None;
                 }
@@ -110,7 +129,7 @@ impl Output {
                     || used
                         .iter()
                         .zip(types)
-                        .any(|(used, ty)| *used && *ty == Type::Instant)
+                        .any(|(usage, ty)| usage.contributes && *ty == Type::Instant)
                 {
                     Some(Type::Instant)
                 } else {

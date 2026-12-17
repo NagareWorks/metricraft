@@ -37,6 +37,38 @@ pub(super) fn known(name: &str) -> bool {
     fixed_signature(name).is_some() || variadic::validate(name, &[]).is_some()
 }
 
+// VM represents a string expression as a series of NaNs. These unary
+// transforms operate on that series. scalar() parses the text instead.
+pub(super) fn vm_unary_transform(name: &str) -> bool {
+    matches!(
+        name,
+        "abs"
+            | "acos"
+            | "acosh"
+            | "asin"
+            | "asinh"
+            | "atan"
+            | "atanh"
+            | "ceil"
+            | "cos"
+            | "cosh"
+            | "deg"
+            | "exp"
+            | "floor"
+            | "ln"
+            | "log2"
+            | "log10"
+            | "rad"
+            | "sin"
+            | "sinh"
+            | "sqrt"
+            | "tan"
+            | "tanh"
+            | "sgn"
+            | "scalar"
+    )
+}
+
 fn fixed_signature(name: &str) -> Option<Signature> {
     use Type::*;
     Some(match name {
@@ -64,15 +96,15 @@ fn fixed_signature(name: &str) -> Option<Signature> {
         "start" | "end" | "step" | "range" => (&[], 0, 0, Scalar, false),
         "start_timestamp" => (&[Instant], 1, 1, Instant, false),
         "min_of" | "max_of" => (&[Scalar, Scalar], 2, 2, Scalar, false),
-        "abs" | "absent" | "ceil" | "floor" | "sqrt" | "exp" | "ln" | "log2" | "log10" | "sgn"
-        | "sort" | "sort_desc" | "timestamp" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan"
-        | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "deg" | "rad"
-        | "histogram_avg" | "histogram_count" | "histogram_sum" | "histogram_stddev"
-        | "histogram_stdvar" => (&[Instant], 1, 1, Instant, false),
+        "scalar" => (&[Instant], 1, 1, Scalar, false),
+        _ if vm_unary_transform(name) => (&[Instant], 1, 1, Instant, false),
+        "absent" | "sort" | "sort_desc" | "timestamp" | "histogram_avg" | "histogram_count"
+        | "histogram_sum" | "histogram_stddev" | "histogram_stdvar" => {
+            (&[Instant], 1, 1, Instant, false)
+        }
         "day_of_month" | "day_of_week" | "day_of_year" | "days_in_month" | "hour" | "minute"
         | "month" | "year" => (&[Instant], 0, 1, Instant, false),
         "time" | "pi" => (&[], 0, 0, Scalar, false),
-        "scalar" => (&[Instant], 1, 1, Scalar, false),
         "vector" => (&[Scalar], 1, 1, Instant, false),
         "clamp" => (&[Instant, Scalar, Scalar], 3, 3, Instant, false),
         "clamp_min" | "clamp_max" => (&[Instant, Scalar], 2, 2, Instant, false),
@@ -85,7 +117,11 @@ fn fixed_signature(name: &str) -> Option<Signature> {
     })
 }
 
-pub(super) fn validate(name: &str, args: &[Expr]) -> Result<(Type, Option<Mode>)> {
+pub(super) fn validate(
+    name: &str,
+    args: &[Expr],
+    parsed: Option<Mode>,
+) -> Result<(Type, Option<Mode>)> {
     for arg in args.iter().filter(|a| a.0.ty == Type::Range) {
         let mut current = arg;
         loop {
@@ -115,14 +151,16 @@ pub(super) fn validate(name: &str, args: &[Expr]) -> Result<(Type, Option<Mode>)
     if args.len() < min || args.len() > max {
         return Err(format!("invalid argument count for {name}"));
     }
-    let mut implicit_range = name == "histogram_quantile" && args.len() == 3;
+    let mut implicit_conversion = name == "histogram_quantile" && args.len() == 3;
     for (i, arg) in args.iter().enumerate() {
         let expected = types[i.min(types.len() - 1)];
-        if expected != arg.0.ty
+        if parsed == Some(Mode::MetricsQl) && arg.0.ty == String && vm_unary_transform(name) {
+            implicit_conversion = true;
+        } else if expected != arg.0.ty
             && matches!(expected, Scalar | Instant | Range)
             && matches!(arg.0.ty, Scalar | Instant | Range)
         {
-            implicit_range = true;
+            implicit_conversion = true;
         } else if arg.0.ty != expected {
             return Err(format!("{name} argument {} requires {expected:?}", i + 1));
         }
@@ -144,7 +182,7 @@ pub(super) fn validate(name: &str, args: &[Expr]) -> Result<(Type, Option<Mode>)
             | "range"
             | "integral"
     ) || matches!(name, "sort_by_label" | "sort_by_label_desc") && args.len() == 1;
-    if implicit_range && prom_only {
+    if implicit_conversion && prom_only {
         return Err(format!("{name} requires an explicit range vector"));
     }
     match name {
@@ -201,7 +239,7 @@ pub(super) fn validate(name: &str, args: &[Expr]) -> Result<(Type, Option<Mode>)
         output,
         if prom_only {
             Some(Mode::PromQl)
-        } else if vm_only || implicit_range {
+        } else if vm_only || implicit_conversion {
             Some(Mode::MetricsQl)
         } else {
             None

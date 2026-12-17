@@ -828,6 +828,46 @@ def test_parameter_returns_use_the_argument_type_and_share_the_definition():
     assert Q.parse(updated.build(), "metricsql").build() == updated.build()
 
 
+def test_vm_unary_transform_string_conversion_stays_local_to_the_dialect():
+    original = Q.parse('abs("s")', "metricsql")
+    assert original.replace_at([0], Q.from_string("t")).build() == 'abs("t")'
+    assert original.build() == 'abs("s")'
+    with pytest.raises(ValueError, match="MetricsQL"):
+        original.build("promql")
+    with pytest.raises(ValueError, match="requires Instant"):
+        Q.from_string("s").abs()
+    for source in ('abs()', 'abs("s","t")'):
+        with pytest.raises(ParseError):
+            Q.parse(source, "metricsql")
+
+
+@pytest.mark.parametrize("other", ["up", "up[1m]", "1"])
+def test_vm_transform_calls_share_a_body_across_argument_types(other):
+    for left, right in [(other, '"s"'), ('"s"', other)]:
+        query = Q.parse(f"WITH (f(x)=abs(x)) f({left})+f({right})", "metricsql")
+        index = int(left == other)
+        edited = query.replace_at([1, index, 0], Q.from_string("t"))
+        assert edited.at_path([0]).shares_node(query.at_path([0]))
+        assert edited.at_path([1, 1 - index]).shares_node(query.at_path([1, 1 - index]))
+        assert 'f("t")' in edited.build() and 'f("s")' in query.build()
+        assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    original = Q.parse(f'WITH (f(x)=abs(x)) f({other})+f("s")', "metricsql")
+    argument = original.at_path([0, 0, 0])
+    revised = original.replace_at([0, 0], argument.ceil())
+    assert revised.at_path([1]).shares_node(original.at_path([1]))
+    assert "ceil(x)" in revised.build()
+
+
+def test_vm_transform_edits_check_every_use_of_the_same_reference():
+    query = Q.parse('WITH (f(x)=abs(x)) f(up)+f("s")', "metricsql")
+    x = Q.reference("x")
+    for body in (x.abs() + x, x + x.abs()):
+        with pytest.raises(ValueError, match="signature"):
+            query.replace_at([0, 0], body)
+    nested = Q.parse('WITH (f(x)=scalar(abs(x))) f("s")+f(up)', "metricsql")
+    assert [c.value_type() for c in nested.at_path([1]).children()] == ["scalar", "scalar"]
+
+
 def test_numeric_call_sites_share_one_body_and_recheck_their_results():
     query = Q.parse("WITH (f(x)=x) f(up)+f(2)", "metricsql")
     assert [c.value_type() for c in query.at_path([1]).children()] == ["instant", "scalar"]
@@ -1622,9 +1662,6 @@ def test_parsed_call_requires_a_typed_definition_after_rebinding():
 
 
 def test_dialect_and_experimental_features_are_explicit():
-    with pytest.raises(ParseError, match="MetricsQL WITH") as failure:
-        Q.parse('WITH (f(x) = abs(x)) f(up) + f("s")', "metricsql")
-    assert failure.value.kind == "unsupported"
     source = 'sort_by_label(up, "job")'
     with pytest.raises(ParseError, match="experimental_functions"):
         Q.parse(source)

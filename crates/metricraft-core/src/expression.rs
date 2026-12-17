@@ -538,16 +538,16 @@ impl Expr {
                     Some(Mode::MetricsQl),
                 ))
             }
-            "call" => Self::call(a, args),
-            _ => Self::call(op, args),
+            "call" => Self::call(a, args, parsed),
+            _ => Self::call(op, args, parsed),
         }
     }
-    fn call(name: &str, args: &[Expr]) -> Result<Self> {
+    fn call(name: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Self> {
         let (ty, required_mode) = if clock_name(name) && !matches!(name, "start" | "end") {
-            let (ty, _) = functions::validate(&name.to_ascii_lowercase(), args)?;
+            let (ty, _) = functions::validate(&name.to_ascii_lowercase(), args, parsed)?;
             (ty, Some(Mode::MetricsQl))
         } else {
-            functions::validate(name, args)?
+            functions::validate(name, args, parsed)?
         };
         Ok(Self::new(
             Kind::Call(name.into(), args.to_vec()),

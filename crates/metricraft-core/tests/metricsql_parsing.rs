@@ -1208,6 +1208,18 @@ fn keep_names_binds_before_operator_balancing_and_respects_parentheses() {
     for (source, expected) in [
         ("abs(up) KEEP_METRIC_NAMES", "abs(up) keep_metric_names"),
         (
+            "a + (-b) keep_metric_names",
+            "(a + (-(b)) keep_metric_names)",
+        ),
+        ("a + -b keep_metric_names", "(a + -(b)) keep_metric_names"),
+        ("(1 + 2) keep_metric_names", "(1 + 2) keep_metric_names"),
+        ("start() keep_metric_names", "start() keep_metric_names"),
+        ("end() keep_metric_names", "end() keep_metric_names"),
+        (
+            "a + b @ end() keep_metric_names",
+            "(a + b @ (end() keep_metric_names))",
+        ),
+        (
             "a + b keep_metric_names * c",
             "(a + (b * c)) keep_metric_names",
         ),
@@ -1307,9 +1319,6 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
         "WITH (x = job) sum by(x) (up)",
         "WITH (abs = up) ABS(other)",
         "WITH (f(x)=abs(x)) a + f(up) keep_metric_names",
-        "a + b @ end() keep_metric_names",
-        "start() keep_metric_names",
-        "end() keep_metric_names",
         "ru(free, total) keep_metric_names",
         "WITH (f(\"a\u{f0000}\")=up) f(up)",
     ] {

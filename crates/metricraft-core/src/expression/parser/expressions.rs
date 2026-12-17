@@ -275,22 +275,15 @@ impl Parser<'_> {
                     return self.apply(start, op, "", "", &items);
                 }
                 let item = items.pop().unwrap();
-                // Only a binary operator at this exact level owns the suffix.
-                // Extra parentheses can redirect it to an enclosing operator.
-                if top == TopLevel::Binary
+                // VM lowers unary minus to 0 - operand at this level. Extra
+                // parentheses can redirect the suffix to an outer operator.
+                let operation = top == TopLevel::Binary
+                    || top == TopLevel::Negation && matches!(item.0.kind, Kind::Unary(..));
+                if operation
                     && self.eat("keep_metric_names")
                     && !matches!(item.0.kind, Kind::KeepNames(_))
                 {
                     return self.apply(start, "keep_metric_names", "", "", &[item]);
-                }
-                if top == TopLevel::Negation
-                    && self.is("keep_metric_names")
-                    && matches!(item.0.kind, Kind::Unary(..))
-                {
-                    return Err(self.error(
-                        Error::Unsupported,
-                        "keep_metric_names on a unary expression",
-                    ));
                 }
                 item
             } else {

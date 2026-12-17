@@ -522,16 +522,18 @@ impl Expr {
             }
             "keep_metric_names" => {
                 arity(1)?;
-                if !matches!(args[0].0.kind, Kind::Call(..) | Kind::Binary(..))
-                    || args[0].0.ty != Type::Instant
-                {
+                let target = &args[0].0;
+                let vm = parsed == Some(Mode::MetricsQl);
+                let operation = matches!(target.kind, Kind::Call(..) | Kind::Binary(..))
+                    || vm && matches!(&target.kind, Kind::Unary(sign, _) if sign == "-");
+                if !operation || !(target.ty == Type::Instant || vm && target.ty == Type::Scalar) {
                     return Err(
                         "keep_metric_names requires a vector function or binary operation".into(),
                     );
                 }
                 Ok(Self::new(
                     Kind::KeepNames(args[0].clone()),
-                    Type::Instant,
+                    target.ty,
                     Some(Mode::MetricsQl),
                 ))
             }

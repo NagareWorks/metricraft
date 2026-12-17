@@ -1,24 +1,38 @@
 //! Return types for WITH functions that are called with several
 //! argument types. Compute dependencies once from the shared body.
 use super::{Expr, HashMap, HashSet, Kind, ReferenceKind, Signature, Template, Type};
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub(super) struct Calls {
     output: Output,
-    observed: HashSet<Vec<Type>>,
+    observed: Arc<HashSet<Vec<Type>>>,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Usage {
-    transformed: bool,
-    numeric: bool,
+    input: bool,
+    arithmetic: bool,
     contributes: bool,
 }
 
-#[derive(Debug)]
+// A fixed-output function stops return-type propagation, but an
+// operator inside its argument still consumes its operands as arithmetic.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Role {
+    Result,
+    Operand,
+    Input,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 enum Output {
     Parameter(usize),
-    Numeric { used: Vec<Usage>, vector: bool },
+    Series {
+        used: Vec<Usage>,
+        vector: bool,
+        additive: bool,
+    },
 }
 
 impl Output {
@@ -29,7 +43,7 @@ impl Output {
             name,
             _,
             ReferenceKind::ParsedValue | ReferenceKind::Value,
-        )) = &body.0.kind
+        )) = &body.ungrouped().0.kind
         {
             if let Some(index) = names.iter().position(|p| p == name) {
                 return Some(Self::Parameter(index));
@@ -38,34 +52,46 @@ impl Output {
         let indices: HashMap<_, _> = names.iter().enumerate().map(|(i, n)| (n, i)).collect();
         let mut used = vec![Usage::default(); names.len()];
         let mut vector = false;
-        let mut pending = vec![(body, true)];
+        let mut additive = true;
+        let mut pending = vec![(body, Role::Result)];
         let mut seen = HashSet::new();
-        while let Some((expr, contributes)) = pending.pop() {
-            if !seen.insert((std::sync::Arc::as_ptr(&expr.0), contributes)) {
+        while let Some((expr, role)) = pending.pop() {
+            if !seen.insert((Arc::as_ptr(&expr.0), role)) {
                 continue;
             }
-            if !matches!(expr.0.ty, Type::Instant | Type::Scalar) {
-                return None;
-            }
+            let contributes = role == Role::Result;
+            let operand = if contributes {
+                Role::Result
+            } else {
+                Role::Operand
+            };
             match &expr.0.kind {
                 Kind::Number(_)
                 | Kind::Extra(
                     super::super::Extra::Duration(_) | super::super::Extra::TemplateNumber(..),
-                ) => {}
-                Kind::Selector(_) => vector |= contributes,
-                Kind::Unary(_, arg) | Kind::Parenthesized(arg) | Kind::KeepNames(arg) => {
-                    pending.push((arg, contributes))
+                ) => additive &= !contributes,
+                Kind::Selector(_) => {
+                    vector |= contributes;
+                    additive &= !contributes;
                 }
+                Kind::String(_) | Kind::ByteString(_) if role == Role::Input => {}
+                Kind::Unary(_, arg) => {
+                    additive &= !contributes;
+                    pending.push((arg, operand));
+                }
+                Kind::Parenthesized(arg) | Kind::KeepNames(arg) => pending.push((arg, role)),
                 Kind::Template(Template::Reference(
                     name,
                     _,
                     ReferenceKind::ParsedValue | ReferenceKind::Value,
                 )) => {
                     if let Some(&index) = indices.get(name) {
-                        used[index].numeric = true;
+                        used[index].input |= role == Role::Input;
+                        used[index].arithmetic |= role != Role::Input;
                         used[index].contributes |= contributes;
                     } else {
-                        vector |= contributes && expr.0.ty == Type::Instant;
+                        vector |= contributes && expr.0.ty != Type::Scalar;
+                        additive &= !contributes || expr.0.ty == Type::String;
                     }
                 }
                 Kind::Binary(b)
@@ -74,7 +100,38 @@ impl Output {
                         && b.extra.is_none()
                         && matches!(b.op.as_str(), "+" | "-" | "*" | "/" | "%" | "^" | "atan2") =>
                 {
-                    pending.extend([(&b.lhs, contributes), (&b.rhs, contributes)]);
+                    additive &= !contributes || b.op == "+";
+                    pending.extend([(&b.lhs, operand), (&b.rhs, operand)]);
+                }
+                Kind::Aggregate(name, args, ..) => {
+                    // Labels are not series arguments. Retain only literal
+                    // labels when checking shared parameter uses.
+                    let literal = |arg: &Expr| {
+                        matches!(
+                            arg.ungrouped().0.kind,
+                            Kind::String(_) | Kind::ByteString(_)
+                        )
+                    };
+                    let args = match name.as_str() {
+                        "count_values" | "quantiles" if !args.is_empty() => {
+                            if !literal(&args[0]) {
+                                return None;
+                            }
+                            &args[1..]
+                        }
+                        _ if args.len() == 3
+                            && (name.starts_with("topk_") || name.starts_with("bottomk_")) =>
+                        {
+                            if !literal(&args[2]) {
+                                return None;
+                            }
+                            &args[..2]
+                        }
+                        _ => &args[..],
+                    };
+                    vector |= contributes;
+                    additive &= !contributes;
+                    pending.extend(args.iter().map(|arg| (arg, Role::Input)));
                 }
                 Kind::Call(name, args) => {
                     let folded;
@@ -84,68 +141,72 @@ impl Output {
                     } else {
                         name.as_str()
                     };
-                    if matches!(keyword, "clamp" | "clamp_min" | "clamp_max" | "round") {
-                        vector |= contributes;
-                        pending.extend(args.iter().map(|arg| (arg, false)));
-                        continue;
-                    }
-                    if !super::super::functions::vm_unary_transform(keyword) {
+                    if !super::super::functions::series_arguments(keyword) {
                         return None;
                     }
-                    // Each transform has a fixed result type. A direct parameter
-                    // may carry VM string samples or a range, but using it in
-                    // arithmetic elsewhere still requires a numeric argument.
-                    vector |= contributes && keyword != "scalar";
-                    let mut arg = &args[0];
-                    while let Kind::Parenthesized(inner) = &arg.0.kind {
-                        arg = inner;
-                    }
-                    match &arg.0.kind {
-                        Kind::Template(Template::Reference(
-                            name,
-                            _,
-                            ReferenceKind::ParsedValue | ReferenceKind::Value,
-                        )) => {
-                            if let Some(&index) = indices.get(name) {
-                                used[index].transformed = true;
-                            }
-                        }
-                        Kind::String(_) | Kind::ByteString(_) => {}
-                        _ => pending.push((arg, false)),
-                    }
+                    vector |= contributes && expr.0.ty == Type::Instant;
+                    additive &= !contributes;
+                    pending.extend(args.iter().map(|arg| (arg, Role::Input)));
                 }
                 _ => return None,
             }
         }
-        Some(Self::Numeric { used, vector })
+        Some(Self::Series {
+            used,
+            vector,
+            additive,
+        })
     }
 
     fn resolve(&self, types: &[Type]) -> Option<Type> {
         match self {
             Self::Parameter(i) => types.get(*i).copied(),
-            Self::Numeric { used, vector } => {
-                if types.len() != used.len()
-                    || !used.iter().zip(types).all(|(usage, ty)| {
-                        matches!(ty, Type::Instant | Type::Scalar)
-                            || (usage.transformed
-                                && !usage.numeric
-                                && matches!(ty, Type::String | Type::Range))
-                    })
-                {
+            Self::Series {
+                used,
+                vector,
+                additive,
+            } => {
+                if types.len() != used.len() {
                     return None;
                 }
-                if *vector
-                    || used
-                        .iter()
-                        .zip(types)
-                        .any(|(usage, ty)| usage.contributes && *ty == Type::Instant)
-                {
-                    Some(Type::Instant)
-                } else {
-                    Some(Type::Scalar)
+                let mut scalar = !vector;
+                let mut string = *additive;
+                for (usage, ty) in used.iter().zip(types) {
+                    if usage.contributes {
+                        scalar &= *ty == Type::Scalar;
+                        string &= *ty == Type::String;
+                    }
                 }
+                Some(if string {
+                    Type::String
+                } else if scalar {
+                    Type::Scalar
+                } else {
+                    Type::Instant
+                })
             }
         }
+    }
+
+    // An edit cannot start consuming a previously forwarded range,
+    // string or list in arithmetic, even if its output stays a vector.
+    fn preserves(&self, original: &Self, types: &[Type]) -> bool {
+        if self.resolve(types) != original.resolve(types) {
+            return false;
+        }
+        let Self::Series { used, .. } = self else {
+            return true;
+        };
+        // A transform may read a different input and leave other parameters
+        // unused. Keep rejecting a constant replacing a mixed passthrough.
+        let dependent = used.iter().any(|u| u.input || u.arithmetic);
+        types.iter().enumerate().all(|(i, ty)| {
+            matches!(ty, Type::Instant | Type::Scalar)
+                || match original {
+                    Self::Parameter(_) => dependent && !used[i].arithmetic,
+                    Self::Series { used: prior, .. } => !used[i].arithmetic || prior[i].arithmetic,
+                }
+        })
     }
 }
 
@@ -160,12 +221,12 @@ impl Signature {
             }
             self.variants = Some(Box::new(Calls {
                 output,
-                observed: HashSet::new(),
+                observed: Arc::default(),
             }));
         }
         let calls = self.variants.as_mut()?;
         let result = calls.output.resolve(&types)?;
-        calls.observed.insert(types);
+        Arc::make_mut(&mut calls.observed).insert(types);
         Some(result)
     }
 
@@ -178,21 +239,34 @@ impl Signature {
         calls.output.resolve(&types)
     }
 
-    pub(in crate::expression) fn check_edit(&self, body: &Expr) -> super::Result<()> {
+    pub(in crate::expression) fn redefine(self: &Arc<Self>, body: Expr) -> super::Result<Expr> {
         if let Some(calls) = &self.variants {
-            let revised = Output::analyze(&self.names, body)
+            let revised = Output::analyze(&self.names, &body)
                 .ok_or("edited body cannot preserve the call signatures")?;
             // The first call types the shared body and is not stored among
             // the variants. An edit must remain valid for that call too.
             if self
                 .types
                 .iter()
-                .chain(&calls.observed)
-                .any(|ts| revised.resolve(ts) != calls.output.resolve(ts))
+                .chain(calls.observed.iter())
+                .any(|ts| !revised.preserves(&calls.output, ts))
             {
                 return Err("edited template changes a call signature".into());
             }
+            if revised != calls.output {
+                // Subsequent edits must see this body's uses. Share all
+                // observed signatures and the decoded parameter names.
+                return Ok(Arc::new(Self {
+                    names: Arc::clone(&self.names),
+                    types: self.types.clone(),
+                    variants: Some(Box::new(Calls {
+                        output: revised,
+                        observed: Arc::clone(&calls.observed),
+                    })),
+                })
+                .define(body));
+            }
         }
-        Ok(())
+        Ok(self.define(body))
     }
 }

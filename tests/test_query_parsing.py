@@ -1330,6 +1330,60 @@ def test_vm_transform_edits_check_every_use_of_the_same_reference():
     assert [c.value_type() for c in nested.at_path([1]).children()] == ["scalar", "scalar"]
 
 
+@pytest.mark.parametrize(("body", "args", "types"), [
+    ("x+1", ("up[1m]", "2"), ("instant", "scalar")),
+    ("x*2", ('"s"', "3"), ("instant", "scalar")),
+    ("x+x", ('"s"', "up"), ("string", "instant")),
+    ("sum(x)", ("up[5m]", "2"), ("instant", "instant")),
+    ("abs(x)+x", ("up", '"s"'), ("instant", "instant")),
+    ("up", ('"s"', "up"), ("instant", "instant")),
+])
+def test_mixed_series_calls_resolve_in_both_orders(body, args, types):
+    for a, b in ((0, 1), (1, 0)):
+        source = f"WITH(f(x)={body}) f({args[a]}) + f({args[b]})"
+        tree = Q.parse(source, "metricsql")
+        assert [c.value_type() for c in tree.at_path([1]).children()] == [types[a], types[b]]
+        rebuilt = Q.parse(tree.build(), "metricsql")
+        assert rebuilt.build() == tree.build()
+
+
+def test_mixed_addition_edits_recheck_non_primary_return_types():
+    tree = Q.parse('WITH(f(x)=x+x) f(up)+f("s")', "metricsql")
+    edited = tree.replace_at([1, 1, 0], Q.from_string("t"))
+    assert edited.at_path([0]).shares_node(tree.at_path([0]))
+    assert edited.at_path([1, 0]).shares_node(tree.at_path([1, 0]))
+    assert Q.parse(edited.build(), "metricsql").at_path([1, 1]).value_type() == "string"
+    with pytest.raises(ValueError, match="signature"):
+        tree.replace_at([0, 0], Q.from_metric("other"))
+    with pytest.raises(ValueError, match="signature"):
+        tree.replace_at([0, 0], Q.reference("x") * 2)
+
+
+def test_mixed_definition_edits_use_the_latest_argument_roles():
+    source = Q.parse('WITH(f(x)=x*2) f(up)+f("s")', "metricsql")
+    x = Q.reference("x")
+    transformed = source.replace_at([0, 0], x.abs())
+    assert transformed.at_path([1]).shares_node(source.at_path([1]))
+    for tree in (transformed, Q.parse(transformed.build(), "metricsql")):
+        with pytest.raises(ValueError, match="signature"):
+            tree.replace_at([0, 0], x.abs() + x)
+    # A different branch still has the original arithmetic contract.
+    assert source.replace_at([0, 0], x.abs() + x).at_path([1]).shares_node(source.at_path([1]))
+
+
+@pytest.mark.parametrize("text", [
+    'WITH(f(a,b)=a) f(up,down)+f(up,"s")',
+    'WITH(f(a,b,c)=a) f(up,down,up)+f(up,down,"s")',
+    'WITH(f(a,b,c)=a) f(up,down,"s")+f(up,down,up)',
+])
+def test_forwarded_result_can_become_a_compatible_series_transform(text):
+    source = Q.parse(text, "metricsql")
+    revised = source.replace_at([0, 0], Q.reference("b").abs())
+    assert revised.at_path([1]).shares_node(source.at_path([1]))
+    assert Q.parse(revised.build(), "metricsql").build() == revised.build()
+    assert revised.replace_at([0, 0], Q.reference("a")).build() == source.build()
+
+
 def test_numeric_call_sites_share_one_body_and_recheck_their_results():
     query = Q.parse("WITH (f(x)=x) f(up)+f(2)", "metricsql")
     assert [c.value_type() for c in query.at_path([1]).children()] == ["instant", "scalar"]

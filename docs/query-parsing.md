@@ -362,8 +362,13 @@ When a function returns a parameter directly, the call takes the type of
 that argument. In `WITH (pick(a,b)=b) pick(1,up)+rate(pick(2,up[1m]))`,
 both calls share one body. The first returns an instant vector and the second
 returns a range vector. A direct return can also pass through strings.
-Functions that apply operators to mixed nonnumeric arguments still require
-a single compatible signature.
+
+**Unreleased.** In `WITH(f(x)=x+x) f(up)+f("s")` the calls return an
+instant vector and a string. In `WITH(f(x)=x+1) f(up[5m])+f(2)` the results
+are an instant vector and a scalar. A series aggregate such as `sum(x)`
+returns an instant vector in both calls. The parser derives these types
+from the same shared body. Replacing `x+x` with `x*2` in the first example
+fails because the string call would change its result type.
 
 VM checks function names after substitution. In
 `WITH (x=custom(up), y=x) down`, an unknown call can remain in the unused

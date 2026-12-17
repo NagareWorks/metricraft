@@ -113,11 +113,10 @@ impl Expr {
                 }
             }
             for (parent, index) in parents.into_iter().rev() {
-                if let Kind::Template(Template::Definition(signature, _)) = &parent.0.kind {
+                if matches!(&parent.0.kind, Kind::Template(Template::Definition(..))) {
                     // Reject oversized bodies using cached costs before
                     // inspecting dependencies, even for edits deep inside one.
                     super::render::checked_complexity(&result, mode, options.limits)?;
-                    signature.check_edit(&result)?;
                 }
                 result = parent.rebuild_child(index, result)?;
             }
@@ -314,7 +313,7 @@ impl Expr {
                 Template::Reference(name, _, kind) => {
                     Ok(kind.clone().reference(name, children, self.0.ty))
                 }
-                Template::Definition(signature, _) => Ok(signature.define(children[0].clone())),
+                Template::Definition(signature, _) => signature.redefine(children[0].clone()),
                 Template::With(bindings, _) => {
                     let body = children.pop().unwrap();
                     let values = bindings

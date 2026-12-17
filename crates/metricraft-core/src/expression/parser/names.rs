@@ -40,13 +40,12 @@ pub(super) fn vm_word(
     source: &str,
     at: usize,
     colon: bool,
-    quoted: bool,
 ) -> Result<(usize, Option<String>), super::ParseError> {
     let mut decoded = None;
     let mut pos = at;
     let mut literal = at;
     while let Some(c) = source[pos..].chars().next() {
-        if (quoted && c != '\\') || continuation(c, true) || c == ':' && colon {
+        if continuation(c, true) || c == ':' && colon {
             pos += c.len_utf8();
             continue;
         }
@@ -57,9 +56,6 @@ pub(super) fn vm_word(
             || super::ParseError::new(pos, pos + 1, "invalid MetricsQL identifier escape");
         let tail = &source[pos + 1..];
         let (value, size) = vm_escape(tail).ok_or_else(invalid)?;
-        if quoted && (value.is_control() || value == char::REPLACEMENT_CHARACTER) {
-            return Err(invalid());
-        }
         let name = decoded.get_or_insert_with(String::new);
         name.push_str(&source[literal..pos]);
         name.push(value);
@@ -104,6 +100,12 @@ pub(super) fn vm_quoted_modifier(raw: &str) -> Option<String> {
     } else if first != ':' && !start(first, true) {
         return None;
     }
+    Some(vm_unescape(raw))
+}
+
+// Selector labels and quoted metric shorthand use unescapeIdent without
+// the modifier list's prefix check. An empty quoted label is valid here.
+pub(super) fn vm_unescape(raw: &str) -> String {
     let mut text = String::with_capacity(raw.len());
     let mut rest = raw;
     while let Some((head, tail)) = rest.split_once('\\') {
@@ -117,5 +119,5 @@ pub(super) fn vm_quoted_modifier(raw: &str) -> Option<String> {
         }
     }
     text.push_str(rest);
-    Some(text)
+    text
 }

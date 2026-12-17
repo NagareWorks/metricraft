@@ -809,26 +809,34 @@ fn direct_subqueries_keep_modifier_named_rhs_unambiguous() {
 }
 
 #[test]
-fn replacement_character_in_vm_selector_labels_and_symbols_is_rejected() {
+fn replacement_characters_distinguish_identifier_and_string_escapes() {
     for source in [
         r#"{"a温度�na&e"="a\"<<<<<<<\""}"#,
         r#"WITH (s="a") up{"a�b"=s}"#,
-        r#"WITH (f("a�b")=up) f(up)"#,
         r#"up{"a�b"="x" or job="api"}"#,
         r#"up{a\ud800="x"}"#,
     ] {
-        assert!(Expr::parse(source, Mode::MetricsQl).is_err(), "{source}");
+        let expr = parse(source);
+        let text = expr.build(Mode::MetricsQl).unwrap();
+        assert_eq!(
+            text.len(),
+            expr.complexity_for(Mode::MetricsQl).output_bytes
+        );
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
     }
+    assert!(Expr::parse(r#"WITH (f("a�b")=up) f(up)"#, Mode::MetricsQl).is_err());
     let value = parse(r#"up{job="a�b"}"#).build(Mode::MetricsQl).unwrap();
     assert_eq!(parse(&value).build(Mode::MetricsQl).unwrap(), value);
     let prom = r#"up{"a\ufffdb"="x"}"#;
     let expr = Expr::parse(prom, Mode::PromQl).unwrap();
     assert_eq!(expr.build(Mode::PromQl).unwrap(), prom);
-    // Existing builder output is independent of the VM input grammar.
-    assert_eq!(expr.build(Mode::MetricsQl).unwrap(), prom);
+    let vm = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(vm, r#"up{"a�b"="x"}"#);
+    assert_eq!(parse(&vm).build(Mode::PromQl).unwrap(), prom);
     let metric = Expr::apply("metric", "\u{fffd}", "", &[]).unwrap();
     let built = Expr::apply("=", "\u{fffd}", "\u{fffd}", &[metric]).unwrap();
-    assert!(built.build(Mode::MetricsQl).is_ok());
+    let rendered = built.build(Mode::MetricsQl).unwrap();
+    assert_eq!(parse(&rendered).build(Mode::MetricsQl).unwrap(), rendered);
 }
 
 #[test]

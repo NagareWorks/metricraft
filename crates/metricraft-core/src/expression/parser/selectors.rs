@@ -18,9 +18,6 @@ impl Parser<'_> {
         let extended = self.mode == Mode::PromQl
             && self.options.build.syntax_features & super::names::FEATURE != 0;
         let value = match &self.current().value {
-            Value::Escaped(value) if !grouping && value.contains(char::REPLACEMENT_CHARACTER) => {
-                return Err(self.error(Error::Unsupported, "U+FFFD in a MetricsQL selector label"));
-            }
             Value::Escaped(value) => value.clone(),
             Value::Word(value) if self.mode == Mode::MetricsQl => (*value).to_owned(),
             Value::Word(value) if super::names::valid(value, grouping && !extended, extended) => {
@@ -39,16 +36,7 @@ impl Parser<'_> {
                         self.error(Error::Syntax, "invalid quoted MetricsQL modifier label")
                     })?
                 } else {
-                    if raw.contains(char::REPLACEMENT_CHARACTER) {
-                        return Err(
-                            self.error(Error::Unsupported, "U+FFFD in a MetricsQL identifier")
-                        );
-                    }
-                    if raw.is_empty() {
-                        return Err(self.error(Error::Syntax, "invalid quoted MetricsQL label"));
-                    }
-                    let (_, decoded) = super::names::vm_word(&self.source[..end], at, true, true)?;
-                    decoded.unwrap_or_else(|| raw.to_owned())
+                    super::names::vm_unescape(raw)
                 }
             }
             Value::String(value) => value.clone(),
@@ -476,7 +464,7 @@ impl Parser<'_> {
             self.charge(label.len() + value.len() + 2)?;
             let end = self.tokens[self.index - 1].end;
             let next = base
-                .with_value(label, op, value)
+                .with_fields(label.as_bytes(), op, value)
                 .map_err(|message| ParseError::kind(Error::Validation, start, end, message))?;
             return self.checked_expr(
                 start,

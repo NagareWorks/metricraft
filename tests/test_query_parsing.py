@@ -256,12 +256,8 @@ def test_quoted_promql_labels_survive_edits_without_relaxing_builders(source):
     text = edited.build("promql")
     assert Q.parse(text).build("promql") == text
     assert edited.analyze()["complexity"]["output_bytes"] == len(text)
-    if node.children():
-        vm = edited.build("metricsql")
-        assert Q.parse(vm, "metricsql").build("promql") == text
-    else:
-        with pytest.raises(ValueError):
-            edited.build("metricsql")
+    vm = edited.build("metricsql")
+    assert Q.parse(vm, "metricsql").build("promql") == text
     with pytest.raises(ValueError):
         Q.from_metric("up").where_eq("", "api")
     with pytest.raises(ValueError):
@@ -298,6 +294,35 @@ def test_vm_modifier_limits_use_the_rendered_identifier_size(source):
     with pytest.raises(ParseError) as error:
         Q.parse(text, "metricsql", max_output_bytes=size - 1)
     assert error.value.kind == "limit"
+
+
+def test_vm_selector_identifiers_are_distinct_from_string_escapes():
+    leaf = Q.parse(r'up{"\ufffd"="x","�"="y",""="z","a\x0ab"="\ufffd"}', "metricsql")
+    fields = {m["label"]: m["value"] for m in json.loads(leaf.to_debug_json())["matchers"]}
+    assert fields == {r"\ufffd": "x", "�": "y", "": "z", "a\nb": "�"}
+    assert leaf.analyze()["metrics"]["unique_labels"] == 4
+    edited = (leaf + leaf).replace_at([0], leaf.where_eq("zone", "eu"))
+    assert edited.at_path([1]).shares_node(leaf)
+    for mode in ("metricsql", "promql"):
+        text = edited.build(mode)
+        size = len(text.encode())
+        assert Q.parse(text, mode, max_output_bytes=size).build(mode) == text
+        with pytest.raises(ValueError, match="max_output_bytes"):
+            edited.build(mode, max_output_bytes=size - 1)
+    for name in ("", "\n"):
+        with pytest.raises(ValueError):
+            Q.from_metric("up").where_eq(name, Q.from_string("api"))
+
+
+def test_vm_bound_selector_labels_keep_their_own_encoding_after_edits():
+    query = Q.parse(r'WITH (s="api") up{"a\x09"=s or "�"=s}', "metricsql")
+    edited = query.replace_at([0], Q.from_string("worker"))
+    assert edited.at_path([1]).shares_node(query.at_path([1]))
+    text = edited.build()
+    assert r'"a\u0009"=s' in text and '"�"=s' in text
+    assert Q.parse(text, "metricsql", max_output_bytes=len(text.encode())).build() == text
+    with pytest.raises(ValueError, match="max_output_bytes"):
+        edited.build(max_output_bytes=len(text.encode()) - 1)
 
 
 def test_parsed_query_composes_and_owns_its_source():

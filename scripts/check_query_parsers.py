@@ -14,7 +14,7 @@ from cases import cases, experimental_cases
 from migration import parser_cases
 from extensions import cases as extension_cases, FEATURES
 from parsing import check as check_native_parser
-from metricsql_parsing import check as check_metricsql_parser
+from metricsql_parsing import check as check_metricsql_parser, check_generated
 
 
 def main():
@@ -36,7 +36,7 @@ def main():
         for name, text, mode in generated
         if mode == "promql"
     ]
-    metricsql = [text for _, text, mode in generated if mode == "metricsql"]
+    metricsql = [(name, text) for name, text, mode in generated if mode == "metricsql"]
     env = os.environ.copy()
     env.setdefault("GOCACHE", str(target.parent / "go-cache"))
     env.setdefault("GOMODCACHE", str(target.parent / "go-mod"))
@@ -53,14 +53,7 @@ def main():
         )
         check_native_parser(generated, Path(directory))
         check_metricsql_parser(env)
-    subprocess.run(
-        ["go", "run", "-mod=readonly", "."],
-        cwd=ROOT / "tests/conformance/metricsql",
-        input=json.dumps(metricsql),
-        text=True,
-        env=env,
-        check=True,
-    )
+        check_generated(metricsql, env)
     print(
         "Upstream parser conformance passed: {} PromQL, {} MetricsQL cases.".format(
             len(prometheus), len(metricsql)

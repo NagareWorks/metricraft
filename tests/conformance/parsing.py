@@ -1,11 +1,15 @@
-"""Native parser witnesses checked by the pinned promtool, outside unit tests."""
+"""Cross-check the public Python parser, Rust core and pinned upstream tools."""
 import json
 import os
 from pathlib import Path
 import subprocess
 
+from metricraft import ParseError, QueryBuilder as Q
+from extensions import FEATURES
+
 ROOT = Path(__file__).resolve().parents[2]
-FLAGS = "--enable-feature=promql-experimental-functions,promql-duration-expr,promql-binop-fill-modifiers"
+PROMQL_FEATURES = ("promql-experimental-functions",) + FEATURES
+FLAGS = "--enable-feature=" + ",".join(PROMQL_FEATURES)
 POSITIVE = [
     'up offset (1h) + 2', '(up offset (1h)) + 2',
     'up offset -(2)^2 + 1', 'up offset --2^2 + 1',
@@ -96,6 +100,34 @@ UNSUPPORTED = [
 ]
 
 
+def _public_result(source, row, mode, features):
+    """Compare the ABI-backed builder to one Rust result, including byte offsets."""
+    reference = bytes.fromhex(row[-1]).decode()
+    try:
+        tree = Q.parse(source, mode, features=features)
+    except ParseError as error:
+        if row[0] != "err":
+            raise AssertionError((source, error, reference)) from error
+        actual = (error.kind, error.start, error.end)
+        expected = (row[1].lower(), int(row[2]), int(row[3]))
+        if actual != expected:
+            raise AssertionError((source, actual, expected)) from error
+        return "err", row[1], reference
+
+    if row[0] != "ok" or not isinstance(tree, Q) or not tree.node_kind() or not tree.value_type():
+        raise AssertionError((source, row, reference))
+    text = tree.build(mode, features=features)
+    if text != reference:
+        raise AssertionError((source, text, reference))
+    reopened = Q.parse(text, mode, features=features)
+    if reopened.build(mode, features=features) != text:
+        raise AssertionError(("unstable roundtrip", source, text))
+    for index, child in enumerate(tree.children()):
+        if not child.shares_node(tree.at_path([index])):
+            raise AssertionError(("child identity differs", source, index))
+    return "ok", None, text
+
+
 def native(texts, utf8_names=False, mode="promql"):
     """Hex framing also covers embedded newlines and non-ASCII string data."""
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
@@ -110,7 +142,11 @@ def native(texts, utf8_names=False, mode="promql"):
     rows = [line.split("\t") for line in process.stdout.splitlines()]
     if len(rows) != len(texts):
         raise AssertionError("native parser response count differs")
-    return [(row[0], row[1] if row[0] == "err" else None, bytes.fromhex(row[-1]).decode()) for row in rows]
+    # Match the Rust bridge's PromQL flags. Exercise default MetricsQL settings.
+    features = PROMQL_FEATURES + ("promql-extended-range-selectors",) if mode == "promql" else ()
+    if utf8_names:
+        features += ("promql-unquoted-utf8-names",)
+    return [_public_result(source, row, mode, features) for source, row in zip(texts, rows)]
 
 
 def check_rules(texts, path, valid, utf8_names=False):
@@ -146,7 +182,7 @@ def check(generated, directory):
     check_rules(accepted + UNSUPPORTED, directory / "parsed-rules.json", True)
     check_names(directory)
     check_results(directory)
-    print("Native PromQL parsing: {} generated roundtrips, {} extra valid, {} invalid, {} unsupported witnesses.".format(len(originals), len(POSITIVE), len(NEGATIVE), len(UNSUPPORTED)))
+    print("Rust and Python PromQL parsing: {} generated roundtrips, {} extra valid, {} invalid, {} unsupported witnesses.".format(len(originals), len(POSITIVE), len(NEGATIVE), len(UNSUPPORTED)))
 
 
 def check_names(directory):

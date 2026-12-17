@@ -101,7 +101,7 @@ pub(super) fn validate(name: &str, args: &[Expr]) -> Result<(Type, Option<Mode>)
                 Kind::Offset(base, _)
                 | Kind::At(base, _)
                 | Kind::Parenthesized(base)
-                | Kind::Extra(super::Extra::Offset(base, _)) => current = base,
+                | Kind::Extra(super::Extra::Offset(base, ..)) => current = base,
                 _ => break,
             }
         }

@@ -488,11 +488,13 @@ impl Expr {
                     return Err(format!("{op} is already set"));
                 }
                 let kind = if op == "offset" {
-                    mode = mode.or(literals::mode(
-                        a.strip_prefix('-').unwrap_or(a),
-                        true,
-                        syntax_mode,
-                    )?);
+                    let unsigned = a.strip_prefix('-').unwrap_or(a);
+                    mode = if mode.is_none() && parsed == Some(Mode::PromQl) && unsigned == "NaN" {
+                        // Converting NaN to a numeric duration loses the input.
+                        Some(Mode::PromQl)
+                    } else {
+                        mode.or(literals::mode(unsigned, true, syntax_mode)?)
+                    };
                     Kind::Offset(args[0].clone(), a.into())
                 } else {
                     let value = match a {
@@ -557,7 +559,7 @@ impl Expr {
             ) => true,
             Kind::Extra(
                 Extra::BoundOffset(base, _)
-                | Extra::Offset(base, _)
+                | Extra::Offset(base, ..)
                 | Extra::At(base, _)
                 | Extra::Suffix(base, _),
             ) => base.time_target(),
@@ -570,7 +572,7 @@ impl Expr {
         match &self.0.kind {
             Kind::Offset(base, _) => op == "offset" || base.has_time_modifier(op),
             Kind::At(base, _) => op == "at" || base.has_time_modifier(op),
-            Kind::Extra(Extra::BoundOffset(base, _) | Extra::Offset(base, _)) => {
+            Kind::Extra(Extra::BoundOffset(base, _) | Extra::Offset(base, ..)) => {
                 op == "offset" || base.has_time_modifier(op)
             }
             Kind::Extra(Extra::At(base, _)) => op == "at" || base.has_time_modifier(op),

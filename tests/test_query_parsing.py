@@ -34,6 +34,37 @@ def test_promql_zero_offset_only_normalizes_when_needed():
         Q.parse("up anchored").build("metricsql")
 
 
+def test_promql_literal_nan_offset_stays_literal_after_an_edit():
+    original = Q.parse("up offset -nan")
+    assert original.node_kind() == "offset"
+    changed = original.replace_at([0], Q.from_metric("down"), "promql")
+    assert changed.build("promql") == "down offset -NaN"
+    assert original.build("promql") == "up offset -NaN"
+    with pytest.raises(ValueError):
+        changed.build("metricsql")
+    with pytest.raises(ValueError):
+        Q.from_metric("up").offset("NaN")
+    with pytest.raises(ValueError):
+        original.replace_at([0], Q.parse("sum(up)"), "promql")
+
+
+def test_promql_nan_in_arithmetic_is_scoped_to_parsed_offsets():
+    features = ("promql-duration-expr",)
+    with pytest.raises(ParseError):
+        Q.parse("up offset (NaN)")
+    original = Q.parse("up offset ((NaN)^0)", features=features)
+    assert original.node_kind() == "offset_expression"
+    changed = original.replace_at([0], Q.from_metric("down"), "promql", features=features)
+    assert changed.at_path([1]).shares_node(original.at_path([1]))
+    text = changed.build("promql", features=features)
+    assert Q.parse(text, features=features).build("promql", features=features) == text
+    window = Q.parse("up[step()]", features=features)
+    with pytest.raises(ValueError):
+        window.replace_at([1], original.at_path([1]), "promql", features=features)
+    with pytest.raises(ValueError):
+        Q.from_metric("up").offset(original.at_path([1])).build("promql", features=features)
+
+
 def test_parsed_query_composes_and_owns_its_source():
     source = 'rate(requests_total{job="api"}[5m])'
     parsed = Q.parse(source)

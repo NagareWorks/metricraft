@@ -943,13 +943,27 @@ fn an_exact_metric_name_resolves_to_the_shared_symbol() {
 
 #[test]
 fn decoded_names_have_stable_escapes_and_exact_output_sizes() {
+    // The VM identifier decoder maps E9 to U+00E9. PromQL keeps one byte.
+    let source = r#"up{"caf\xe9"="x"}"#;
+    for (mode, expected) in [
+        (Mode::MetricsQl, r#"up{"café"="x"}"#),
+        (Mode::PromQl, r#"up{"\x63\x61\x66\xe9"="x"}"#),
+    ] {
+        let expr = Expr::parse(source, mode).unwrap();
+        assert_eq!(expr.build(mode).unwrap(), expected);
+        assert_eq!(expr.complexity_for(mode).output_bytes, expected.len());
+        assert_eq!(
+            Expr::parse(expected, mode).unwrap().build(mode).unwrap(),
+            expected
+        );
+    }
+
     for source in [
         r#"WITH (a\x2db(m\ name)=m\ name) a\-b(up)"#,
         r#"WITH (f\,x={job="api"}) up{f\,x}"#,
         r#"WITH (标签={job="api"}) 温度{标签}"#,
         r#"WITH (on=up) down + (on[5m:])"#,
         "foo.bar",
-        r#"up{"caf\xe9"="x"}"#,
         r#"WITH (sum(x)=x) \sum(up)"#,
         r#"WITH (a\u200bb=up) a\u200bb"#,
         r#"WITH (s="a",x\-y="b") "p"+(s+x\-y)"#,

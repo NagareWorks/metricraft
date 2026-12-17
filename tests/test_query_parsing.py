@@ -172,6 +172,57 @@ def test_byte_matcher_rechecks_dialect_after_adding_filters():
             Q.parse(source, "metricsql")
 
 
+@pytest.mark.parametrize("source", [r'up{job=~".*\xff"}', r'up{"区"=~".*\xff",zone="a"}'])
+def test_quoted_promql_byte_regex_error_points_to_value(source):
+    with pytest.raises(ParseError) as error:
+        Q.parse(source)
+    assert error.value.kind == "validation"
+    assert source.encode()[error.value.start:error.value.end] == rb'".*\xff"'
+
+
+def test_quoted_promql_label_bytes_keep_identity_and_sharing():
+    source = r'up{"\377"="\xfe","\xfe"="a",""="b",job="api"}'
+    text = source.replace(r"\377", r"\xff")
+    leaf = Q.parse(source)
+    assert leaf.build("promql", max_output_bytes=len(text)) == text
+    assert Q.parse(text).build("promql") == text
+    assert Q.parse(r'{"\377"}').build("promql") == r'{__name__="\xff"}'
+    matchers = json.loads(leaf.to_debug_json())["matchers"]
+    assert any(m.get("label_hex") == "ff" and m["value_hex"] == "fe" for m in matchers)
+    metrics = leaf.analyze()["metrics"]
+    assert metrics["unique_labels"] == 4
+    assert metrics["label_names_hex"] == ["fe", "ff"]
+    assert metrics["label_names"] == ["", "job"]
+    original = leaf + leaf
+    edited = original.replace_at([1], leaf.where_eq("zone", "eu"), "promql")
+    assert edited.at_path([0]).shares_node(leaf)
+    assert edited.analyze()["complexity"]["matcher_count"] == 5
+    assert edited.at_path([1]).build("promql") == text[:-1] + ',zone="eu"}'
+    with pytest.raises(ParseError) as error:
+        Q.parse(source, max_output_bytes=len(text) - 1)
+    assert error.value.kind == "limit"
+    with pytest.raises(ValueError):
+        edited.build("metricsql")
+
+
+@pytest.mark.parametrize("source", [
+    r'sum by ("\x00")(up)', r'up + on("\n") other', r'up{"\t"!="api"}', r'up{""="api"}',
+])
+def test_quoted_promql_labels_survive_edits_without_relaxing_builders(source):
+    node = Q.parse(source)
+    edited = (node.replace_at([0], Q.from_metric("healthy"), "promql")
+              if node.children() else node.where_eq("zone", "eu"))
+    text = edited.build("promql")
+    assert Q.parse(text).build("promql") == text
+    assert edited.analyze()["complexity"]["output_bytes"] == len(text)
+    with pytest.raises(ValueError):
+        edited.build("metricsql")
+    with pytest.raises(ValueError):
+        Q.from_metric("up").where_eq("", "api")
+    with pytest.raises(ValueError):
+        Q.from_metric("up").sum().by("\n")
+
+
 def test_parsed_query_composes_and_owns_its_source():
     source = 'rate(requests_total{job="api"}[5m])'
     parsed = Q.parse(source)

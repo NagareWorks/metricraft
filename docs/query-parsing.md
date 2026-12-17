@@ -214,6 +214,15 @@ matches the empty label. A pattern such as `".*\xff"` requires RE2 and fails.
 MetricsQL needs UTF-8 for regex patterns and the SDK currently requires it
 for exact metric names in that mode.
 
+**Unreleased.** PromQL selector labels can be empty or contain escaped
+bytes. For example, `up{"\xff"="api"}` has a byte-valued label name.
+`{"\xff"}` is shorthand for `{__name__="\xff"}`. Inspect these fields
+as `label_hex` or `value_hex` in `to_debug_json()`. `analyze()` counts
+all distinct labels, listing non-UTF-8 names separately in `label_names_hex`.
+Grouping and vector matching require nonempty UTF-8 names. Quoted control
+characters such as `sum by ("\x00")(up)` survive edits. The existing
+builder methods keep their stricter label checks.
+
 **Unreleased.** RE2 treats `a{01}` as literal text and `\12` as an octal
 escape. An empty quoted block can change which operator a quantifier
 modifies. For example, `a+\Q\E?` matches the empty string, while `a+?`

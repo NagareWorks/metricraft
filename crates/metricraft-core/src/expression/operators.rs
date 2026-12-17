@@ -276,7 +276,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
                     arity(1)?;
                     vec![super::ModifierLabel::Literal("*".into())]
                 } else {
-                    labels(&args[1..], parsed.is_some())?
+                    labels(&args[1..], parsed)?
                 };
                 if matches!(op, "on" | "ignoring") {
                     if binary.matching.is_some() {

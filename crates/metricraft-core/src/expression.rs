@@ -155,7 +155,7 @@ impl ModifierLabel {
     }
 }
 
-fn labels(args: &[Expr], allow_repeats: bool) -> Result<Vec<ModifierLabel>> {
+fn labels(args: &[Expr], parsed: Option<Mode>) -> Result<Vec<ModifierLabel>> {
     let mut result: Vec<ModifierLabel> = Vec::new();
     for arg in args {
         let label = match &arg.0.kind {
@@ -163,8 +163,10 @@ fn labels(args: &[Expr], allow_repeats: bool) -> Result<Vec<ModifierLabel>> {
             _ if syntax::selector_reference(arg).is_some() => ModifierLabel::Parameter(arg.clone()),
             _ => return Err("expected a label or WITH label parameter".into()),
         };
-        if !valid_name(label.as_str())
-            || !allow_repeats && result.iter().any(|v| v.as_str() == label.as_str())
+        let name = label.as_str();
+        if name.is_empty()
+            || parsed != Some(Mode::PromQl) && !valid_name(name)
+            || parsed.is_none() && result.iter().any(|v| v.as_str() == name)
         {
             return Err("invalid or duplicate label".into());
         }
@@ -457,7 +459,7 @@ impl Expr {
                 if grouping.is_some() {
                     return Err("aggregation already has grouping; derive by/without from the ungrouped expression".into());
                 }
-                let labels = labels(&args[1..], parsed.is_some())?;
+                let labels = labels(&args[1..], parsed)?;
                 Ok(Self::new(
                     Kind::Aggregate(name.clone(), child.clone(), Some(labels), op == "without"),
                     Type::Instant,

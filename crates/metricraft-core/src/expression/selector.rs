@@ -20,7 +20,7 @@ pub(super) struct Selector {
 #[derive(Debug)]
 pub(super) struct Matcher {
     pub previous: Option<Arc<Matcher>>,
-    pub label: Box<str>,
+    pub label: Box<[u8]>,
     pub op: &'static str,
     pub value: Box<[u8]>,
     pub bytes: usize,
@@ -45,6 +45,10 @@ impl Selector {
         if !valid_name(label) {
             return Err("invalid label name".into());
         }
+        self.with_fields(label.as_bytes(), op, value)
+    }
+
+    pub fn with_fields(&self, label: &[u8], op: &str, value: &[u8]) -> Result<Self> {
         let op = match op {
             "=" => "=",
             "!=" => "!=",
@@ -80,11 +84,11 @@ impl Selector {
         };
         let excludes_empty =
             own_excludes_empty || self.matchers.as_ref().is_some_and(|m| m.excludes_empty);
-        let bytes = (if identifier(label, false) {
-            label.len()
-        } else {
-            quote_len(label)
-        })
+        let bytes = match std::str::from_utf8(label) {
+            Ok(name) if identifier(name, false) => name.len(),
+            Ok(name) => quote_len(name),
+            Err(_) => super::render::byte_string_len(label),
+        }
         .saturating_add(op.len())
         .saturating_add(text.map_or_else(|| super::render::byte_string_len(value), quote_len));
         let (bytes, count) = match &self.matchers {
@@ -104,7 +108,7 @@ impl Selector {
                 bytes,
                 count,
                 excludes_empty,
-                has_name_filter: label == "__name__" || self.has_name_filter(),
+                has_name_filter: label == b"__name__" || self.has_name_filter(),
             })),
         })
     }

@@ -1313,6 +1313,16 @@ fn vm_integers_and_multipliers_are_numeric_leaves() {
 }
 
 #[test]
+fn exact_name_bytes_are_preserved_in_every_alternative() {
+    let expr = parse(r#"{__name__="\xff" or job="api"}"#);
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(text, r#"{__name__="\xff" or job="api",__name__="\xff"}"#);
+    assert_eq!(expr.complexity().output_bytes, text.len());
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    assert!(Expr::parse(r#"{__name__="\xfe",__name__="\xff"}"#, Mode::MetricsQl).is_err());
+}
+
+#[test]
 fn vm_unary_transforms_retain_mixed_argument_types() {
     for source in [
         r#"abs("s")"#,

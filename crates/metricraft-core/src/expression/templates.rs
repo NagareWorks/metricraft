@@ -163,6 +163,10 @@ impl<'a> TypeChecks<'a> {
         if let Kind::String(name) = &value.0.kind {
             return self.check_capture(scopes, name, false);
         }
+        // A literal with invalid UTF-8 cannot equal a WITH identifier.
+        if matches!(value.0.kind, Kind::ByteString(_)) {
+            return Ok(());
+        }
         // VM resolves __name__ after string substitution. Its value could
         // then name a parameter, including one supplied by a later call.
         if !scopes.is_empty() {

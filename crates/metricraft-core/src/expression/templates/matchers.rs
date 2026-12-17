@@ -494,7 +494,7 @@ pub(in crate::expression) fn computed_name<'a>(
     scopes: &[Scope<'a>],
     value: &'a Expr,
     budget: &mut regex::Budget,
-) -> Result<String> {
+) -> Result<Vec<u8>> {
     // Compare the decoded name before emitting it, including after edits.
     // The AST continues to hold the individual terms and their references.
     let mut name = Vec::new();
@@ -511,5 +511,5 @@ pub(in crate::expression) fn computed_name<'a>(
         )?;
         name.extend_from_slice(piece);
     }
-    String::from_utf8(name).map_err(|_| "MetricsQL metric name requires UTF-8".into())
+    Ok(name)
 }

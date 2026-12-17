@@ -431,7 +431,17 @@ pub(super) fn check_bound_names<'a>(
                 | Extra::FilterRef(..)
         )
     });
-    if !bound && scopes.is_empty() {
+    // Builder expressions can append exact names outside a WITH scope.
+    // Resolve their string fragments if there is another name to compare.
+    let mut appended = filters
+        .iter()
+        .filter(|f| matches!(f, Extra::Matcher(_, label, "=", ..) if label == "__name__"));
+    let compare_names = bound
+        || (appended.next().is_some()
+            && (!selector.name.is_empty()
+                || selector.has_name_filter()
+                || appended.next().is_some()));
+    if !compare_names && scopes.is_empty() {
         return Ok(());
     }
     let shared = filters.iter().any(|f| matches!(f, Extra::FilterRef(..)));
@@ -448,13 +458,16 @@ pub(super) fn check_bound_names<'a>(
     let mut distinct_literal = false;
     let mut empty_name = false;
     use std::borrow::Cow;
-    let mut next: Option<Cow<'a, str>> = None;
-    let mut prepend = |name: Cow<'a, str>| -> Result<()> {
+    let mut next: Option<Cow<'a, [u8]>> = None;
+    let mut prepend = |name: Cow<'a, [u8]>| -> Result<()> {
         if name.is_empty() {
             empty_name = true;
         } else {
             exact = true;
-            match super::templates::metric_binding(scopes, &name) {
+            match std::str::from_utf8(&name)
+                .ok()
+                .and_then(|s| super::templates::metric_binding(scopes, s))
+            {
                 Some(target) => {
                     let previous = capture.target.get_or_insert(target);
                     capture.mixed |= !std::ptr::eq(*previous, target);
@@ -462,7 +475,7 @@ pub(super) fn check_bound_names<'a>(
                 None => capture.mixed = true,
             }
         }
-        if let Some(later) = next.as_deref().filter(|_| bound) {
+        if let Some(later) = next.as_deref().filter(|_| compare_names) {
             super::selector::check_exact_name(&name, later)?;
         }
         next = Some(name);
@@ -473,9 +486,15 @@ pub(super) fn check_bound_names<'a>(
             name_filter |= label == "__name__";
             capture.filtered |= label != "__name__" || *op != "=";
             if label == "__name__" {
+                if let Kind::ByteString(bytes) = &value.0.kind {
+                    if *op == "=" {
+                        prepend(Cow::Borrowed(bytes))?;
+                    }
+                    continue;
+                }
                 let Kind::String(name) = &value.0.kind else {
                     if *op == "=" {
-                        if bound {
+                        if compare_names {
                             capture.dynamic = true;
                             let actual = super::templates::computed_name(scopes, value, budget)?;
                             prepend(Cow::Owned(actual))?;
@@ -492,7 +511,7 @@ pub(super) fn check_bound_names<'a>(
                         let previous = capture.literal.get_or_insert(name);
                         distinct_literal |= *previous != name;
                     }
-                    prepend(Cow::Borrowed(name))?;
+                    prepend(Cow::Borrowed(name.as_bytes()))?;
                 }
             }
         }
@@ -502,14 +521,12 @@ pub(super) fn check_bound_names<'a>(
         name_filter |= matcher.label.as_ref() == b"__name__";
         capture.filtered |= matcher.label.as_ref() != b"__name__" || matcher.op != "=";
         if matcher.op == "=" && matcher.label.as_ref() == b"__name__" {
-            let name = std::str::from_utf8(&matcher.value)
-                .map_err(|_| "MetricsQL metric name requires UTF-8")?;
-            prepend(Cow::Borrowed(name))?;
+            prepend(Cow::Borrowed(&matcher.value))?;
         }
         current = matcher.previous.as_deref();
     }
     if !selector.name.is_empty() {
-        prepend(Cow::Borrowed(&selector.name))?;
+        prepend(Cow::Borrowed(selector.name.as_bytes()))?;
     }
     // An explicit empty exact matcher survives deduplication alongside
     // a nonempty name. An omitted leading metric contributes no matcher.

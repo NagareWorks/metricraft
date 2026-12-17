@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 // VM treats an empty earlier name as unset, but a later empty name
 // conflicts with an existing nonempty one.
-pub(super) fn check_exact_name(previous: &str, next: &str) -> Result<()> {
+pub(super) fn check_exact_name(previous: &[u8], next: &[u8]) -> Result<()> {
     if !previous.is_empty() && previous != next {
         return Err("conflicting exact metric names".into());
     }

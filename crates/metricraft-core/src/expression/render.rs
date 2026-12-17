@@ -78,6 +78,34 @@ pub(super) enum Part<'a> {
     Matcher(&'a Matcher),
 }
 
+// Matchers are linked newest first. Check each earlier name against
+// its successor while pushing the chain in reverse display order.
+fn push_matchers<'a>(
+    pending: &mut Vec<Part<'a>>,
+    selector: &'a Selector,
+    mode: Mode,
+) -> Result<()> {
+    let mut current = selector.matchers.as_deref();
+    let mut next: Option<&[u8]> = None;
+    while let Some(matcher) = current {
+        if mode == Mode::MetricsQl && matcher.label.as_ref() == b"__name__" && matcher.op == "=" {
+            if let Some(later) = next {
+                super::selector::check_exact_name(&matcher.value, later)?;
+            }
+            next = Some(&matcher.value);
+        }
+        pending.push(Part::Matcher(matcher));
+        current = matcher.previous.as_deref();
+        if current.is_some() {
+            pending.push(Part::Text(","));
+        }
+    }
+    if let Some(later) = next {
+        super::selector::check_exact_name(selector.name.as_bytes(), later)?;
+    }
+    Ok(())
+}
+
 fn labels<'a>(values: &'a [super::ModifierLabel], emit: &mut impl FnMut(Part<'a>)) {
     for (i, value) in values.iter().enumerate() {
         if i != 0 {
@@ -865,19 +893,12 @@ pub(super) fn emit(
                         }
                     }
                 }
-                if let Some(last) = &selector.matchers {
+                if selector.matchers.is_some() {
                     if bare {
                         out.push('{');
                     }
                     pending.push(Part::Text("}"));
-                    let mut current = Some(last.as_ref());
-                    while let Some(matcher) = current {
-                        pending.push(Part::Matcher(matcher));
-                        current = matcher.previous.as_deref();
-                        if current.is_some() {
-                            pending.push(Part::Text(","));
-                        }
-                    }
+                    push_matchers(&mut pending, selector, mode)?;
                 } else if !bare {
                     out.push('}');
                 }
@@ -927,14 +948,7 @@ pub(super) fn emit(
                         out.push(',');
                     }
                 }
-                let mut current = selector.matchers.as_deref();
-                while let Some(matcher) = current {
-                    pending.push(Part::Matcher(matcher));
-                    current = matcher.previous.as_deref();
-                    if current.is_some() {
-                        pending.push(Part::Text(","));
-                    }
-                }
+                push_matchers(&mut pending, selector, mode)?;
             }
             Part::Matcher(matcher) => {
                 let value = std::str::from_utf8(&matcher.value);
@@ -944,11 +958,10 @@ pub(super) fn emit(
                     }
                     if matcher.label.as_ref() == b"__name__" {
                         if matcher.op == "=" {
-                            checks.check_capture(
-                                &scopes,
-                                value.map_err(|_| "MetricsQL metric name requires UTF-8")?,
-                                false,
-                            )?;
+                            // Invalid UTF-8 cannot name a WITH binding.
+                            if let Ok(name) = value {
+                                checks.check_capture(&scopes, name, false)?;
+                            }
                         } else {
                             checks.note_name_filter(&scopes);
                         }

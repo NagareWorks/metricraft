@@ -211,8 +211,11 @@ matcher values. For example, `up{job="\377"}` renders as `up{job="\xff"}`.
 Prometheus also accepts non-UTF-8 regex values consisting only of literal
 alternatives, such as `up{job=~"\xff|api"}`. An empty alternative still
 matches the empty label. A pattern such as `".*\xff"` requires RE2 and fails.
-MetricsQL needs UTF-8 for regex patterns and the SDK currently requires it
-for exact metric names in that mode.
+MetricsQL needs UTF-8 for regex patterns. Exact metric names compare
+byte for byte. In `{__name__="\xff" or job="api"}`, the second branch
+inherits the name `"\xff"`. Replacing the first branch keeps the second
+branch shared with its original name. String bindings such as
+`WITH (s="\xff") {__name__=s+"b"}` preserve those bytes too.
 
 **Unreleased.** PromQL selector labels can be empty or contain escaped
 bytes. For example, `up{"\xff"="api"}` has a byte-valued label name.

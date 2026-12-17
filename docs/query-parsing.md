@@ -684,8 +684,13 @@ the clock owns the suffix and becomes an editable timestamp at child 1.
 The wrapper keeps its operand's type, including scalar results. The builder
 still requires a vector function or binary operation.
 
-Direct suffixes on WITH template calls, including `alias`, `ru`, `ttf`
-and `range_median`, are not supported yet.
+VM discards a call's `keep_metric_names` when substituting a WITH template.
+This also applies to `alias`, `ru`, `ttf` and `range_median`, whose names
+are case-sensitive. In `WITH (f(x)=abs(x)) a + f(up) keep_metric_names`,
+VM evaluates `a + abs(up)`. The AST keeps the suffix on `f(up)` so editing
+the argument cannot move it to the sum. Empty calls such as `m()` retain
+their parentheses here. Replacing the entire target with a native function
+would activate the suffix. Such an edit fails in either direction.
 
 **Unreleased.** MetricsQL accepts `a + fill_left(0) fill_right(-1) b` without
 a feature flag. `fill(n)` sets both sides. Each later modifier overrides the

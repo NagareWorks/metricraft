@@ -461,31 +461,39 @@ impl Parser<'_> {
                         args.push(vector);
                         return self.apply(start, "histogram_quantiles_auto", "", "", &args);
                     }
-                    let function =
-                        if self.mode == Mode::MetricsQl && !super::super::clock_name(&name) {
-                            &keyword
-                        } else {
-                            &name
-                        };
-                    if self.in_declaration && !super::super::functions::known(&keyword) {
-                        if self.is("keep_metric_names") {
-                            return Err(self.error(
-                                Error::Unsupported,
-                                "keep_metric_names on a deferred call",
-                            ));
-                        }
+                    // VM looks up default WITH templates by exact name.
+                    // Normalizing ALIAS to alias would turn an unknown call
+                    // into a successful substitution and discard its suffix.
+                    let vm = self.mode == Mode::MetricsQl;
+                    let wrong_case = vm
+                        && name != keyword
+                        && super::super::templates::default_template(&keyword);
+                    let call = if self.in_declaration
+                        && (wrong_case || !super::super::functions::known(&keyword))
+                    {
                         // VM checks unknown functions after substitution. Keep a
                         // structured call, and require its declaration to be unused.
                         self.charge(1 + name.len() + args.len())?;
                         let deferred = super::super::templates::ReferenceKind::DeferredCall
                             .reference(&name, args, Type::Instant);
-                        return self.checked_expr(start, self.tokens[self.index - 1].end, deferred);
-                    }
-                    let call = self.apply(start, "call", function, "", &args)?;
-                    if self.mode == Mode::MetricsQl && self.is("keep_metric_names") {
-                        call.check_keep_names_target()
-                            .map_err(|message| self.error(Error::Unsupported, message))?;
-                        self.index += 1;
+                        self.checked_expr(start, self.tokens[self.index - 1].end, deferred)?
+                    } else {
+                        if wrong_case {
+                            return Err(super::ParseError::kind(
+                                Error::Validation,
+                                start,
+                                self.tokens[self.index - 1].end,
+                                "unknown MetricsQL template",
+                            ));
+                        }
+                        let function = if vm && !super::super::clock_name(&name) {
+                            &keyword
+                        } else {
+                            &name
+                        };
+                        self.apply(start, "call", function, "", &args)?
+                    };
+                    if vm && self.eat("keep_metric_names") {
                         return self.apply(start, "keep_metric_names", "", "", &[call]);
                     }
                     return Ok(call);

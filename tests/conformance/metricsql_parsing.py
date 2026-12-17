@@ -63,6 +63,16 @@ FILLS = [
 ]
 
 KEEP_NAMES = [
+    'WITH (f(x)=abs(x)) a + f(up) keep_metric_names',
+    'alias(up,"other") keep_metric_names', 'ttf(up) keep_metric_names',
+    'ru(free,total) keep_metric_names', 'range_median(up) keep_metric_names',
+    'WITH (f(x)=abs(x)) a + f(up) keep_metric_names keep_metric_names',
+    'WITH (m=up) m() keep_metric_names', 'WITH (m()=up) m() keep_metric_names',
+    'WITH (f(x)=x() keep_metric_names) f(up)', 'WITH (start()=1) up @ start() keep_metric_names',
+    'WITH (f(x)=x) f("s") keep_metric_names', 'WITH (f(x)=x) f(up[1m]) keep_metric_names',
+    'WITH (f(x)=x) f(2) keep_metric_names', 'WITH (f(x)=x) f((up,down)) keep_metric_names',
+    'WITH (ALIAS(x)=x) ALIAS(up) keep_metric_names', r'WITH (sum=up) \sum() keep_metric_names',
+    r'WITH (sum(x)=x) \sum(up) keep_metric_names', 'WITH (x=unknown(up) keep_metric_names) down',
     'start() keep_metric_names', 'end() keep_metric_names', 'time() keep_metric_names',
     'scalar(up) keep_metric_names', '(1 + 2) keep_metric_names', '(1 > bool 2) keep_metric_names',
     'a + b @ end() keep_metric_names', 'a + b @ end() keep_metric_names keep_metric_names',
@@ -1016,6 +1026,10 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'ALIAS(up,"x") keep_metric_names', 'RU(free,total)', 'TTF(up)', 'RANGE_MEDIAN(up)',
+    'WITH (m=up) m keep_metric_names', 'WITH (sum(x)=x) sum(up) keep_metric_names',
+    'WITH (f(x)=x) f(up) keep_metric_names keep_metric_names',
+    'WITH (x=unknown(up) keep_metric_names) x',
     r'up{job=~"\xc3"+"x"}',
     r'WITH (s="\xff") up{job=~s}',
     r'WITH (s="\xc3") up{job=~s+"x"}',
@@ -1366,9 +1380,6 @@ NEGATIVE += ['up {} on(job) group_left(zone) {}'.format(op, name)
 UNSUPPORTED = [
     'WITH (f(x)=abs(x)) f(up)+f("s")',
     'WITH (m={}) m{job="api"}',
-    'WITH (f(x)=abs(x)) a + f(up) keep_metric_names',
-    'alias(up,"other") keep_metric_names', 'ttf(up) keep_metric_names',
-    'ru(free,total) keep_metric_names', 'range_median(up) keep_metric_names',
 ]
 
 
@@ -1527,6 +1538,9 @@ def check_results(client, start, report, compare):
          'sum by(job)(mc_temperature{job="worker"})',
          [({'job': 'api'}, 1000030), ({'job': 'worker'}, 1000010)]),
         ('abs(mc_temperature) keep_metric_names', None),
+        ('WITH (f(x)=abs(x)) sum(f(mc_temperature) keep_metric_names)', [({}, 40)]),
+        ('sum(alias(mc_temperature,"renamed") keep_metric_names)', [({}, 40)]),
+        ('WITH (m=mc_temperature) sum(m() keep_metric_names)', [({}, 40)]),
         ('sum(mc_temperature @ end() keep_metric_names)', [({}, 40)]),
         ('sum((-mc_temperature) keep_metric_names)', [({}, -40)]),
         ('step() keep_metric_names', [({}, 60)]),

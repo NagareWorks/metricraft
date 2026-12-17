@@ -244,8 +244,10 @@ impl Expr {
             Kind::At(_, time) => unary("at", time.strip_suffix("()").unwrap_or(time), ""),
             Kind::Parenthesized(_) => unary("parenthesize", "", ""),
             Kind::Unary(sign, _) => unary(if sign == "-" { "negate" } else { "positive" }, "", ""),
-            Kind::KeepNames(_) => {
-                children[0].check_keep_names_target()?;
+            Kind::KeepNames(previous) => {
+                if previous.template_suffix_target() != children[0].template_suffix_target() {
+                    return Err("keep_metric_names cannot switch between a WITH template and a native operation".into());
+                }
                 unary("keep_metric_names", "", "")
             }
             Kind::Extra(extra) => match extra {

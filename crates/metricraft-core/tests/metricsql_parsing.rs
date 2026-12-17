@@ -1313,13 +1313,28 @@ fn vm_integers_and_multipliers_are_numeric_leaves() {
 }
 
 #[test]
+fn keep_names_preserves_template_calls_in_their_original_scope() {
+    for source in [
+        "WITH (f(x)=abs(x)) a + f(up) keep_metric_names",
+        "WITH (m=up) m() keep_metric_names",
+        "WITH (f(x)=x() keep_metric_names) f(up)",
+        "ru(free, total) keep_metric_names",
+    ] {
+        let expr = parse(source);
+        let text = expr.build(Mode::MetricsQl).unwrap();
+        assert!(text.contains("keep_metric_names"));
+        assert_eq!(expr.complexity().output_bytes, text.len());
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+        assert!(expr.build(Mode::PromQl).is_err());
+    }
+}
+
+#[test]
 fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
         r#"WITH (x = {}) x{job="api"}"#,
         "WITH (x = job) sum by(x) (up)",
         "WITH (abs = up) ABS(other)",
-        "WITH (f(x)=abs(x)) a + f(up) keep_metric_names",
-        "ru(free, total) keep_metric_names",
         "WITH (f(\"a\u{f0000}\")=up) f(up)",
     ] {
         assert_eq!(

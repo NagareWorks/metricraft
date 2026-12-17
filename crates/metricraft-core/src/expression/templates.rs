@@ -14,14 +14,18 @@ pub(super) fn default_template(name: &str) -> bool {
 }
 
 impl Expr {
-    // The builder can emit syntax outside the parser subset. When loading
-    // or editing a saved wrapper, its target must survive VM substitution.
-    pub(super) fn check_keep_names_target(&self) -> Result<()> {
+    // VM substitutes a template body without copying the call's suffix.
+    // Keep its syntax, but never let an edit change whether it takes effect.
+    pub(super) fn template_suffix_target(&self) -> bool {
         match &self.0.kind {
-            Kind::Call(name, _) if default_template(name) => {
-                Err("keep_metric_names would be lost when expanding a WITH template".into())
-            }
-            _ => Ok(()),
+            Kind::Call(name, _) => default_template(name),
+            Kind::Template(Template::Reference(_, _, kind)) => matches!(
+                kind,
+                ReferenceKind::InferredCall
+                    | ReferenceKind::ValueCall
+                    | ReferenceKind::DeferredCall
+            ),
+            _ => false,
         }
     }
 }
@@ -239,6 +243,8 @@ pub(super) enum ReferenceKind {
     ParsedValue,
     Call,
     InferredCall,
+    // Keep the parentheses when a suffix follows a value or parameter call.
+    ValueCall,
     DeferredCall,
     Aggregate(Arc<AggregateModifiers>),
 }
@@ -247,7 +253,11 @@ impl ReferenceKind {
     pub(super) fn is_call(&self) -> bool {
         matches!(
             self,
-            Self::Call | Self::InferredCall | Self::DeferredCall | Self::Aggregate(_)
+            Self::Call
+                | Self::InferredCall
+                | Self::ValueCall
+                | Self::DeferredCall
+                | Self::Aggregate(_)
         )
     }
 
@@ -410,7 +420,7 @@ impl Template {
             Self::Reference(name, args, kind) => {
                 // An escaped aggregate name was parsed as a template call.
                 // Preserve that distinction from a native aggregation.
-                if *kind == ReferenceKind::InferredCall
+                if matches!(kind, ReferenceKind::InferredCall | ReferenceKind::ValueCall)
                     && super::aggregation::NAMES
                         .iter()
                         .any(|a| a.eq_ignore_ascii_case(name))
@@ -508,6 +518,7 @@ impl Template {
                 }
                 let called = match kind {
                     ReferenceKind::Aggregate(modifiers) => modifiers.called,
+                    ReferenceKind::ValueCall => false,
                     _ => kind.is_call(),
                 };
                 for scope in scopes.iter().rev() {

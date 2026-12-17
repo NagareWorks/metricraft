@@ -387,11 +387,54 @@ def test_keep_names_cannot_retarget_a_default_with_template(source):
     with pytest.raises(ValueError, match="WITH template"):
         saved.replace_at([0], target)
     assert saved.build() == "abs(up) keep_metric_names"
-    # Existing builder output stays available independently of the input grammar.
-    with pytest.raises(ParseError) as rejected:
-        Q.parse(target.keep_metric_names().build(), "metricsql")
-    assert rejected.value.kind == "unsupported"
+    text = target.keep_metric_names().build()
+    wrapped = Q.parse(text, "metricsql")
+    assert wrapped.build() == text
+    assert wrapped.node_kind() == "keep_metric_names"
+    with pytest.raises(ValueError, match="WITH template"):
+        wrapped.replace_at([0], saved.at_path([0]))
     assert saved.replace_at([0], target.abs()).build() == "abs(" + target.build() + ") keep_metric_names"
+
+
+def test_keep_names_on_template_calls_stays_with_the_call_after_edits():
+    source = "WITH (f(x)=abs(x)) a + f(up) keep_metric_names"
+    tree = Q.parse(source, "metricsql")
+    assert tree.at_path([1]).node_kind() == "binary"
+    assert tree.at_path([1, 1]).node_kind() == "keep_metric_names"
+    edited = tree.replace_at([1, 1, 0, 0], Q.from_metric("other"))
+    for path in ([0], [1, 0]):
+        assert edited.at_path(path).shares_node(tree.at_path(path))
+    text = "WITH (f(x) = abs(x)) ((a + f(other) keep_metric_names))"
+    assert edited.build(max_output_bytes=len(text)) == text
+    assert Q.parse(text, "metricsql").build() == text
+    assert "f(up) keep_metric_names" in tree.build()
+    with pytest.raises(ValueError, match="WITH template"):
+        tree.replace_at([1, 1, 0], Q.from_metric("up").abs())
+    alias = Q.parse('alias(up,"old") keep_metric_names', "metricsql")
+    renamed = alias.replace_at([0, 1], Q.from_string("new"))
+    assert renamed.build() == 'alias(up, "new") keep_metric_names'
+    assert renamed.at_path([0, 0]).shares_node(alias.at_path([0, 0]))
+
+
+@pytest.mark.parametrize(("source", "call"), [
+    ("RU(free,total)", "RU(free,total)"),
+    ('温度 + ALIAS(up,"x") keep_metric_names', 'ALIAS(up,"x")'),
+])
+def test_keep_names_wrong_case_error_covers_the_template_call(source, call):
+    with pytest.raises(ParseError) as error:
+        Q.parse(source, "metricsql")
+    assert error.value.kind == "validation"
+    assert source.encode()[error.value.start:error.value.end] == call.encode()
+
+
+def test_keep_names_preserves_empty_parentheses_on_value_calls():
+    tree = Q.parse("WITH (m=up) m() keep_metric_names", "metricsql")
+    edited = tree.replace_at([0], Q.from_metric("other"))
+    assert edited.at_path([1]).shares_node(tree.at_path([1]))
+    assert edited.build() == "WITH (m = other) (m() keep_metric_names)"
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ParseError):
+        Q.parse("WITH (m=up) m keep_metric_names", "metricsql")
 
 
 def test_parse_errors_report_utf8_byte_ranges_and_recover():

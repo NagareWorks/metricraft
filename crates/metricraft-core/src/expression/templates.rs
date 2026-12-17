@@ -448,7 +448,7 @@ impl Template {
                                 if i > 0 {
                                     emit(Text(", "));
                                 }
-                                emit(Symbol(name));
+                                emit(ShadowLabel(name));
                             }
                             emit(Text(")"));
                         }

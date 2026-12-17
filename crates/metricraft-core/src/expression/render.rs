@@ -57,6 +57,7 @@ pub(super) enum Part<'a> {
     Quoted(&'a str),
     ByteString(&'a [u8]),
     Label(&'a str, bool),
+    ShadowLabel(&'a str),
     LabelParameter(&'a Expr),
     Number(f64),
     Integer(i64),
@@ -123,34 +124,69 @@ fn labels<'a>(values: &'a [super::ModifierLabel], emit: &mut impl FnMut(Part<'a>
     }
 }
 
-fn escape_label_prefix(s: &str, mode: Mode) -> bool {
-    s.chars().next().is_some_and(|c| {
-        c != ':'
-            && match mode {
-                Mode::PromQl => c != '_' && !c.is_alphabetic(),
-                Mode::MetricsQl => !super::parser::names::start(c, true),
+// VM unescapes identifiers separately from string values. A short escape
+// such as '\n' names the letter n. Encode control characters as hex.
+fn write_vm_modifier(s: &str, out: &mut impl Write) -> fmt::Result {
+    if identifier(s, false) {
+        return out.write_str(s);
+    }
+    out.write_char('"')?;
+    for (i, c) in s.chars().enumerate() {
+        if i == 0 && c != ':' && !super::parser::names::start(c, true) {
+            // The prefix must be an identifier start or one decoded escape.
+            // VM reads exactly four hex digits. Its decoder maps an escaped
+            // surrogate to U+FFFD but treats the escape for FFFD as invalid.
+            match c {
+                char::REPLACEMENT_CHARACTER => out.write_str("\\ud800")?,
+                c if c as u32 <= 0xffff => write!(out, "\\u{:04x}", c as u32)?,
+                _ => write!(out, "\\{c}")?,
             }
-    })
+        } else if c.is_control() {
+            write!(out, "\\u{:04x}", c as u32)?;
+        } else {
+            if matches!(c, '"' | '\\') {
+                out.write_char('\\')?;
+            }
+            out.write_char(c)?;
+        }
+    }
+    out.write_char('"')
 }
 
 fn label_size(s: &str, mode: Mode) -> usize {
     if identifier(s, false) {
         s.len()
-    } else if escape_label_prefix(s, mode) {
-        let first = s.chars().next().unwrap();
+    } else if mode == Mode::MetricsQl {
+        let mut count = Count(0);
+        write_vm_modifier(s, &mut count).unwrap();
+        count.0
+    } else if let Some(first) = s
+        .chars()
+        .next()
+        .filter(|&c| c != ':' && c != '_' && !c.is_alphabetic())
+    {
         quote_len(&s[first.len_utf8()..]) + if (first as u32) <= 0xffff { 6 } else { 10 }
     } else {
         quote_len(s)
     }
 }
 
-fn write_label(s: &str, out: &mut String, mode: Mode) {
-    if identifier(s, false) {
+fn write_label(s: &str, out: &mut String, mode: Mode) -> Result<()> {
+    if mode == Mode::MetricsQl {
+        if s.chars()
+            .next()
+            .is_some_and(|c| c as u32 > 0xffff && !super::parser::names::printable(c))
+        {
+            return Err("unrepresentable first character in MetricsQL modifier label".into());
+        }
+        write_vm_modifier(s, out).unwrap();
+    } else if identifier(s, false) {
         out.push_str(s);
-    } else if escape_label_prefix(s, mode) {
-        // Both parsers understand Unicode escapes. MetricsQL's quoted grouping
-        // parser still requires the first encoded character to look like an ident.
-        let first = s.chars().next().unwrap();
+    } else if let Some(first) = s
+        .chars()
+        .next()
+        .filter(|&c| c != ':' && c != '_' && !c.is_alphabetic())
+    {
         let start = out.len();
         quote(&s[first.len_utf8()..], out);
         let escaped = if (first as u32) <= 0xffff {
@@ -162,6 +198,7 @@ fn write_label(s: &str, out: &mut String, mode: Mode) {
     } else {
         quote(s, out);
     }
+    Ok(())
 }
 
 fn arguments<'a>(values: &'a [Expr], emit: &mut impl FnMut(Part<'a>)) {
@@ -639,12 +676,9 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
             Part::Quoted(s) => (quote_len(s), 0),
             Part::ByteString(bytes) => (byte_string_len(bytes), 0),
             Part::Label(s, true) => (quote_len(s), 0),
-            Part::Label(s, false) => {
-                let base = label_size(s, Mode::PromQl);
-                if !s.is_ascii() {
-                    vm_bytes = Some(label_size(s, Mode::MetricsQl));
-                }
-                (base, 0)
+            Part::Label(s, false) | Part::ShadowLabel(s) => {
+                vm_bytes = Some(label_size(s, Mode::MetricsQl));
+                (label_size(s, Mode::PromQl), 0)
             }
             Part::Integer(n) => (n.checked_ilog10().unwrap_or(0) as usize + 1, 0),
             Part::Number(n) => {
@@ -844,27 +878,13 @@ pub(super) fn emit(
                     checks.modifier_label(s)?;
                     checks.check_capture(&scopes, s, false)?;
                 }
-                if mode == Mode::MetricsQl && !super::valid_name(s) {
-                    return Err("invalid MetricsQL modifier label".into());
-                }
-                if mode == Mode::MetricsQl && s.contains('\u{fffd}') {
-                    return Err(
-                        "U+FFFD grouping or matching labels are not supported in MetricsQL mode"
-                            .into(),
-                    );
-                }
-                if mode == Mode::MetricsQl
-                    && escape_label_prefix(s, mode)
-                    && s.chars().next().is_some_and(|c| c as u32 > 0xffff)
-                {
-                    return Err("MetricsQL cannot decode eight-digit grouping label escapes".into());
-                }
                 if quoted {
                     quote(s, &mut out);
                 } else {
-                    write_label(s, &mut out, mode);
+                    write_label(s, &mut out, mode)?;
                 }
             }
+            Part::ShadowLabel(s) => write_label(s, &mut out, mode)?,
             Part::Integer(n) => write!(out, "{n}").unwrap(),
             Part::Number(n) => write!(out, "{n}").unwrap(),
             Part::Selector(selector) | Part::InfoLabels(selector) => {

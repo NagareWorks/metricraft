@@ -256,12 +256,48 @@ def test_quoted_promql_labels_survive_edits_without_relaxing_builders(source):
     text = edited.build("promql")
     assert Q.parse(text).build("promql") == text
     assert edited.analyze()["complexity"]["output_bytes"] == len(text)
-    with pytest.raises(ValueError):
-        edited.build("metricsql")
+    if node.children():
+        vm = edited.build("metricsql")
+        assert Q.parse(vm, "metricsql").build("promql") == text
+    else:
+        with pytest.raises(ValueError):
+            edited.build("metricsql")
     with pytest.raises(ValueError):
         Q.from_metric("up").where_eq("", "api")
     with pytest.raises(ValueError):
         Q.from_metric("up").sum().by("\n")
+
+
+@pytest.mark.parametrize(("source", "fragment"), [
+    (r'sum by ("\x00","\n")(up)', r'by ("\u0000", n)'),
+    (r'sum without ("\😀")(up)', r'without ("\😀")'),
+    (r'up + on("a\x0ab") group_left("a�") down', r'on ("a\u000ab") group_left ("a�")'),
+    (r'up + ignoring("a\ufffd") group_right("\ud800") down',
+     r'ignoring ("a\\ufffd") group_right ("\ud800")'),
+])
+def test_vm_modifier_identifiers_preserve_decoded_names_on_edit(source, fragment):
+    original = Q.parse(source, "metricsql")
+    edited = original.replace_at([0], Q.from_metric("healthy"))
+    if original.node_kind() == "binary":
+        assert original.at_path([1]).shares_node(edited.at_path([1]))
+    text = edited.build()
+    assert fragment in text and "healthy" in text
+    size = len(text.encode())
+    assert Q.parse(text, "metricsql", max_output_bytes=size).build() == text
+    with pytest.raises(ValueError, match="max_output_bytes"):
+        edited.build(max_output_bytes=size - 1)
+    prom = edited.build("promql")
+    assert Q.parse(prom).build("metricsql") == text
+
+
+@pytest.mark.parametrize("source", ['sum by ("a{}") (up)', 'up + on("a{}") down'])
+def test_vm_modifier_limits_use_the_rendered_identifier_size(source):
+    text = Q.parse(source.format("�" * 32), "metricsql").build()
+    size = len(text.encode())
+    assert Q.parse(text, "metricsql", max_output_bytes=size).build() == text
+    with pytest.raises(ParseError) as error:
+        Q.parse(text, "metricsql", max_output_bytes=size - 1)
+    assert error.value.kind == "limit"
 
 
 def test_parsed_query_composes_and_owns_its_source():

@@ -112,7 +112,9 @@ impl Parser<'_> {
             self.in_with = outer;
             result?
         } else {
-            let grouped = self.is("(");
+            // Unary plus disappears in VM, but a second rollup after the
+            // operand still starts its own layer, as with explicit grouping.
+            let grouped = self.is("(") || self.mode == Mode::MetricsQl && self.is("+");
             let atom = if self.is("-") || self.is("+") {
                 let (signed, form) =
                     self.signed_operand(minimum, depth, parent_keep.as_deref_mut())?;
@@ -323,11 +325,7 @@ impl Parser<'_> {
                 self.apply(start, "string", &value, "", &[])
             }
             Value::Number(value)
-                if self.mode == Mode::MetricsQl
-                    // A trailing m can also be a multiplier (.5m, 1_000m).
-                    && value.as_bytes().last().is_some_and(u8::is_ascii_alphabetic)
-                    && super::lexer::vm_duration_end(value.as_bytes(), 0)
-                        .is_ok_and(|end| end == value.len()) =>
+                if self.mode == Mode::MetricsQl && super::metricsql::vm_duration_token(value) =>
             {
                 let text = (*value).to_owned();
                 self.index += 1;

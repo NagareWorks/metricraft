@@ -271,6 +271,9 @@ pub(super) fn range_parts<'a>(child: &'a Expr, window: Part<'a>, emit: &mut impl
     let grouped = matches!(
         child.0.kind,
         Kind::Unary(..)
+            | Kind::Range(..)
+            | Kind::Subquery { .. }
+            | Kind::Extra(super::Extra::BoundRange(..))
             | Kind::Offset(..)
             | Kind::At(..)
             | Kind::Extra(super::Extra::BoundOffset(..) | super::Extra::At(..))
@@ -291,7 +294,9 @@ pub(super) fn range_parts<'a>(child: &'a Expr, window: Part<'a>, emit: &mut impl
 pub(super) fn time_target<'a>(child: &'a Expr, emit: &mut impl FnMut(Part<'a>)) {
     use Part::*;
 
-    let grouped = matches!(child.0.kind, Kind::Unary(..)) || is_with(child);
+    let grouped = matches!(child.0.kind, Kind::Unary(..))
+        || matches!(child.0.kind, Kind::Number(n) if n.is_sign_negative())
+        || is_with(child);
     if grouped {
         emit(Text("("));
     }
@@ -1020,6 +1025,12 @@ pub(super) fn emit(
                         return Err("scalar comparisons require bool in PromQL".into());
                     }
                 }
+                // VM would take an offset following @ -1 into the signed
+                // timestamp. Move the two suffixes on the same rollup, after
+                // visiting both nodes for validation, diagnostics and limits.
+                let offset_first = mode == Mode::MetricsQl
+                    && matches!(&expr.0.kind, Kind::At(_, at) if at.starts_with('-'))
+                    && matches!(pending.last(), Some(Part::Text(" offset ")));
                 let start = pending.len();
                 parts(&expr.0.kind, mode, |part| {
                     pending.push(if in_duration {
@@ -1039,6 +1050,10 @@ pub(super) fn emit(
                     })
                 });
                 pending[start..].reverse();
+                if offset_first {
+                    // Stack order: [window, " offset ", value, " @ ", target...].
+                    pending[start - 2..start + 2].rotate_left(2);
+                }
             }
         }
     }

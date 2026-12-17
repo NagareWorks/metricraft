@@ -322,7 +322,9 @@ impl Expr {
             "duration_literal" if args.is_empty() => literals::duration_expr(a),
             "numeric_literal" if args.is_empty() => literals::numeric(a),
             "range_expr" | "subquery_expr" | "offset_expr" | "at_expr" | "anchored"
-            | "selector_or" | "smoothed" | "aggregate_limit" => syntax::apply(op, args),
+            | "selector_or" | "smoothed" | "aggregate_limit" => {
+                syntax::apply(op, args, syntax_mode)
+            }
             "selector" => {
                 if !args.len().is_multiple_of(2) {
                     return Err("from_labels requires label/value pairs".into());
@@ -419,9 +421,7 @@ impl Expr {
             "range" => {
                 arity(1)?;
                 let mut mode = literals::mode(a, false, syntax_mode)?;
-                if !matches!(args[0].0.ty, Type::Instant | Type::Scalar)
-                    && !matches!(args[0].0.kind, Kind::Extra(Extra::BoundSelector(..)))
-                {
+                if !syntax::range_target(&args[0], syntax_mode) {
                     return Err(
                         "range requires a metric selector; use subquery() for expressions".into(),
                     );
@@ -466,7 +466,7 @@ impl Expr {
             }
             "offset" | "at" => {
                 arity(1)?;
-                if !matches!(args[0].0.ty, Type::Instant | Type::Range) {
+                if !syntax::time_input(&args[0], syntax_mode) {
                     return Err("time modifiers require a vector".into());
                 }
                 let mut mode = if args[0].time_target() {

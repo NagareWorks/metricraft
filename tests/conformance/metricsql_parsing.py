@@ -4,6 +4,55 @@ import subprocess
 
 from parsing import ROOT, native
 
+TIMESTAMPS = [
+    'WITH (f(t)=up @ t{} + (down offset t)) down',
+    'WITH (f(t)=up @ +(t{}) + (down offset t)) down',
+    'WITH (f(t)=up @ +t{job="api"}) down',
+    'WITH (f(t)=up @ t{job="api" or job="worker"}) down',
+    'WITH (f(t)=up @ ++t{job="api"}[5m:1m]) down',
+    'WITH (f(t)=up @ +t) down', 'WITH (f(t)=up @ +t offset 1h) down',
+    'up @ +1700000000 offset 1h',
+    'up @ -1 offset 1h',
+    'up @ +1[5m]',
+    'up @ 1 offset 1h',
+    'up @ -1 @ 2',
+    'up @ -end() offset 1h',
+    'up @ 1i',
+    'up @ 1h-5m',
+    'up @ -1+up',
+    'up @ -1^2',
+    'up[5m] @ -1 offset 1h',
+    'up @ (1 offset 1h)',
+    'up @ +now()',
+    'up @ -1[5m]',
+    'up @ -1[5m] offset 2h',
+    'up @ -up',
+    'up @ -cos(up)',
+    'up @ -now()',
+    'up @ -end()',
+    'up @ +start()',
+    'up @ -1.5[1m] @ 1 offset 2m',
+    'up @ +-1',
+    'up @ -(2 + 5) offset 1h',
+    'up @ (1 @ 2)',
+    'WITH(t=up) up @ t',
+    'WITH (f(t)=up @ t) f(down)',
+    'WITH (t=1, w=1h) up @ -t offset w',
+    'up @ (t, 2)',
+    'up @ -1 offset 1h offset 2h',
+    'up @ +1 @ +2 offset 1h',
+    'WITH (f(t)=up @ (t, 2)) down',
+    'WITH (f(t)=up @ ((t+2,),)) down',
+    'WITH (f(t)=up @ (t + 1)) down',
+    'WITH (f(t)=up @ (1 + t)) down',
+    'up @ -+1 offset 1h offset 2h',
+    'up @ -+1[5m][1h]',
+    'up @ -(up[5m])[1h:2i]',
+    'up @ {job="x"}',
+    'WITH(w=1h) (up[5m])[w]',
+    'WITH(t=up[5m]) t[1m:2i]',
+]
+
 FILLS = [
     'a + fill_left(0) fill_right(-1) b', 'a / FILL(-2) b',
     'a + fill(0) fill_left(2) b', 'a + fill_left(2) fill(0) b',
@@ -809,7 +858,8 @@ WITH_EXPRESSIONS = [
     'WITH (s = "outer") ("a" + (WITH (s = "inner") s)) + s',
 ]
 
-POSITIVE = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + [
+SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS
+POSITIVE = SCOPED + [
     'a + fill(NaN) b', 'a + fill(-Inf) b', 'a + fill(010) b',
     'sum by(job)(rate(requests_total{status=~"5.."})) > 100',
     'rate(up)', 'increase(up)', 'abs(up,)', 'sum(up,) by(job,)',
@@ -883,6 +933,12 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'up @ -1 @ 2 @ 3',
+    'up @ 1[5m]',
+    'up @ -',
+    'up @',
+    'up @ +',
+    'up @ -1[5m][3m]',
     'up[5m:1h-5m]', 'up[5m: 1e1_0]', 'up[1_000s]', 'up[1m--5s]', 'up[1h-.s]',
     'a + fill(1h) b', 'a + fill() b', 'a + fill_left(1+2) b', 'a + fill_right(x) b',
     'a + -b * c keep_metric_names keep_metric_names',
@@ -1215,7 +1271,6 @@ UNSUPPORTED = [
     '1MiB', '0x1E+2', '1_000m', '.5m',
     '1MiBif up', '1KiBdefault up', '1Kiif up', '1kbifnot up',
     'up[$__interval]',
-    'up @ +1700000000 offset 1h', 'up @ -1 offset 1h', 'up @ +1[5m]',
 ]
 
 
@@ -1310,7 +1365,7 @@ def check(env):
     for (source, text, reference), result in zip(normalized, rendered):
         if not result['ok']:
             failures.append((source, text, result))
-        elif (source in WITH_EXPRESSIONS or source in KEEP_NAMES or source in FILLS) and result['expanded'] != reference['expanded']:
+        elif source in SCOPED and result['expanded'] != reference['expanded']:
             failures.append((source, text, reference['expanded'], result['expanded']))
     assert not failures, failures
     print('Rust and Python MetricsQL parsing: {} valid roundtrips, {} invalid, {} unsupported, {} capture witnesses.'.format(
@@ -1359,6 +1414,12 @@ def check_results(client, start, report, compare):
          [({'job': 'api'}, 29), ({'job': 'worker'}, 10)]),
         ('mc_temperature + 1 keep_metric_names * 2', None),
         ('sum(mc_temperature @ {})'.format(start + 7 * 60), [({}, 31)]),
+        # A sign makes the inner constant own the offset. Without it the
+        # selected samples shift back two minutes, from minute seven to five.
+        ('sum(mc_temperature @ +{} offset 2m)'.format(start + 7 * 60), [({}, 31)]),
+        ('sum(mc_temperature @ {} offset 2m)'.format(start + 7 * 60), [({}, 25)]),
+        ('sum(mc_temperature @ +{}[5m])'.format(start + 7 * 60), [({}, 31)]),
+        ('WITH (t=vector({})) sum(mc_temperature @ t)'.format(start + 7 * 60), [({}, 31)]),
         ('sum((mc_temperature @ {}) offset 2m)'.format(start + 7 * 60), [({}, 31)]),
         ('sum((mc_temperature offset 1m) offset 1m)', [({}, 34)]),
         ('sum(mc_temperature{job=~"a.*"}) > 25', [({}, 30)]),

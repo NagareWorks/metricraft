@@ -600,6 +600,14 @@ impl Interval {
     }
 }
 
+// VM allows a grouped rollup to be the input of another rollup.
+// The parser still consumes only one ungrouped suffix per operand.
+pub(super) fn range_target(child: &Expr, syntax: Mode) -> bool {
+    matches!(child.0.ty, Type::Instant | Type::Scalar)
+        || (syntax == Mode::MetricsQl && child.0.ty == Type::Range)
+        || matches!(child.0.kind, Kind::Extra(Extra::BoundSelector(..)))
+}
+
 pub(super) fn subquery(
     child: &Expr,
     window: Interval,
@@ -610,13 +618,11 @@ pub(super) fn subquery(
     if direct && !direct_target(child) {
         return Err("expected a direct MetricsQL subquery selector".into());
     }
-    if !matches!(child.0.ty, Type::Instant | Type::Scalar)
-        && !matches!(child.0.kind, Kind::Extra(Extra::BoundSelector(..)))
-    {
+    if !range_target(child, syntax) {
         return Err("subquery requires an instant vector and positive durations".into());
     }
     let mut vm = direct
-        || child.0.ty == Type::Scalar
+        || matches!(child.0.ty, Type::Scalar | Type::Range)
         || matches!(&window,Interval::Literal(s) if s.is_empty());
     for duration in [&window, &step] {
         match duration {
@@ -642,21 +648,23 @@ pub(super) fn subquery(
     ))
 }
 
+pub(super) fn time_input(source: &Expr, syntax: Mode) -> bool {
+    matches!(source.0.ty, Type::Instant | Type::Range)
+        || syntax == Mode::MetricsQl && source.0.ty == Type::Scalar
+}
+
 pub(super) fn bound_time(source: &Expr, reference: &Expr, offset: bool) -> Result<Expr> {
     duration_reference(reference)?;
     let (node, ty) = if offset {
-        if !matches!(source.0.ty, Type::Instant | Type::Range) || source.has_time_modifier("offset")
-        {
-            return Err("offset requires a vector without an existing offset".into());
+        if !time_input(source, Mode::MetricsQl) || source.has_time_modifier("offset") {
+            return Err("expected a numeric expression without an existing offset".into());
         }
         (
             Extra::BoundOffset(source.clone(), reference.clone()),
             source.0.ty,
         )
     } else {
-        if !matches!(source.0.ty, Type::Instant | Type::Scalar)
-            && !matches!(source.0.kind, Kind::Extra(Extra::BoundSelector(..)))
-        {
+        if !range_target(source, Mode::MetricsQl) {
             return Err("range requires a selector or instant expression".into());
         }
         (
@@ -679,7 +687,7 @@ pub(super) fn aggregate_limit(source: &Expr, limit: i64) -> Result<Expr> {
     ))
 }
 
-pub(super) fn apply(op: &str, args: &[Expr]) -> Result<Expr> {
+pub(super) fn apply(op: &str, args: &[Expr], syntax_mode: Mode) -> Result<Expr> {
     let Some(source) = args.first() else {
         return Err(format!("{op} requires a source"));
     };
@@ -738,11 +746,18 @@ pub(super) fn apply(op: &str, args: &[Expr]) -> Result<Expr> {
             Type::Range,
             Mode::PromQl,
         ),
-        "at_expr" if args.len() == 2 && matches!(source.0.ty, Type::Instant | Type::Range) => (
-            Extra::At(source.clone(), scalar(1)?),
-            source.0.ty,
-            Mode::MetricsQl,
-        ),
+        "at_expr" if args.len() == 2 && time_input(source, syntax_mode) => {
+            // VM checks for one series with a non-NaN value at execution.
+            let timestamp = match args[1].0.ty {
+                Type::Instant | Type::Range if syntax_mode == Mode::MetricsQl => args[1].clone(),
+                _ => scalar(1)?,
+            };
+            (
+                Extra::At(source.clone(), timestamp),
+                source.0.ty,
+                Mode::MetricsQl,
+            )
+        }
         "offset_expr" if args.len() == 2 && source.time_target() => (
             Extra::Offset(source.clone(), scalar(1)?),
             source.0.ty,

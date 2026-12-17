@@ -980,6 +980,32 @@ UNARY_TRANSFORMS = (
     'rad sin sinh sqrt tan tanh sgn scalar'
 ).split()
 SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
+    'WITH(m=up{job="a" or job="b"},f(s,x)=WITH(n={__name__=s}) {x or __name__="n"}) f("up",{job="a"})+f("m",{__name__=~"a"})',
+    'WITH(m=up{job="a" or job="b"},f(s,x)=WITH(n={__name__=s}) {x or __name__="n"},g(s,x)=WITH(n={__name__=s}) {x or __name__="n"}) f("up",{job="a"})+g("up",{job="a"})',
+    'WITH(m=up{job="a" or job="b"},f(s)=WITH(n={__name__=s}[5m]) n{zone="a" or zone="b"}) f("up")',
+    'WITH(m=up{job="a" or job="b"},f(s)=WITH(n()={__name__=s}) n{zone="a" or zone="b"}) f("up")',
+    'WITH(m=up{job="a" or job="b"},f(s)=WITH(n()={__name__=s}[5m]) n{zone="a" or zone="b"}) f("up")',
+    'WITH(m=up{job="a" or job="b"},f(s,t)=WITH(n={__name__=s}) {__name__=t,zone="a" or zone="b"}) f("m","down")+f("up","n")',
+    'WITH(m=up{job="a" or job="b"},f(s,t)=WITH(n={__name__=s}) {__name__=t,zone="a" or zone="b"},g(y,z)=f(y,"down")+f("up",z)) g("m","n")',
+    'WITH(f(a)={__name__=a}) f("up")',
+    'WITH(f(s)={__name__=s}) f("")',
+    'WITH(f(s)=up{__name__=s}) f("up")',
+    'WITH(f(x)=WITH(g(y)={__name__=x+y}) g("p")) f("u")',
+    'WITH(f(x)=WITH(g(y)={__name__=x+y}) g(x)) f("abc")',
+    'WITH(m=up,f(x)={__name__=x}) WITH(m=down) f("m")',
+    'WITH(f(x)=WITH (m=up) {__name__=x}) f("m")',
+    'WITH(f(x)={__name__=x},m=up) f("m")',
+    'WITH(f(s)={__name__=s+"_total",job="api"}) f("first")+f("other")',
+    'WITH(f(s)={__name__=s+"x"}) f("s")',
+    'WITH (p="u", f(s)={__name__=p+s}) WITH (p="p") f(p)',
+    r'WITH(f(a,b)={__name__=a+b}) f("\xc3","\xa9")',
+    'WITH (f(s)={__name__=s},g(x)=f(x)) g("up")',
+    'WITH (s="up",f(x)=up) {__name__=s}',
+    'WITH (m=up{job="a" or job="b"},s="m",n={__name__=s},f(x)={__name__=x}) f("n")',
+    'WITH(m=down,f(x)={__name__=x,job="api"}, g(y)=f(y)) g("m")',
+    'WITH (f(s)={__name__=s or __name__="foo"}) f("s")',
+    'WITH(f(s)={__name__=s+"_temperature",job="api"}) sum(f("mc"))',
+    'WITH(m=mc_temperature,f(s)={__name__=s,job="worker"},g(t)=f(t)) sum(g("m"))',
     r'up{job=~`\Qapi\E`}',
     r'up{job!~`\\Q`}',
     r'up{job=~`\Q\\E`}',
@@ -1133,6 +1159,20 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH(m=up{job="a" or job="b"},f(s,x)=WITH(n={__name__=s}) {x or __name__="n"},g(s,x)=WITH(n={__name__=s}) {x or __name__="n"}) f("m",{job="a"})+g("up",{job="a"})',
+    'WITH(m=up{job="a" or job="b"},f(s)=WITH(n={__name__=s}[5m]) n{zone="a" or zone="b"}) f("m")',
+    'WITH(m=up{job="a" or job="b"},f(s)=WITH(n()={__name__=s}) n{zone="a" or zone="b"}) f("m")',
+    'WITH(m=up{job="a" or job="b"},f(s)=WITH(n()={__name__=s}[5m]) n{zone="a" or zone="b"}) f("m")',
+    'WITH(m=up{job="a" or job="b"},f(s)=WITH(n={__name__=s}) n{zone="a" or zone="b"}) f("m")',
+    'WITH(m=up{job="a" or job="b"},f(s,t)=WITH(n={__name__=s}, k={__name__="n"+""}) k{zone="a" or zone="b"}) f("m","down")',
+    'WITH(f(s)=up{__name__=s}) f("")',
+    'WITH(m=up{job="a" or job="b"},f(x,y)={__name__=x,__name__=y or __name__=y}) f("","m")',
+    'WITH (f(s)=up{__name__=s},g(t)=f(t)) g("down")',
+    'WITH (f(a)={__name__=a,job="api"}) f("a")',
+    'WITH(m=up{job="a" or job="b"},s="m",n={__name__=s},f(x)={__name__=x,zone="a" or zone="b"}) f("n")',
+    'WITH(m=up{job="a" or job="b"},f(x)={__name__=x or __name__=x,zone="a"}) f("m")',
+    'WITH (f(a,b,c)={__name__=a,__name__=b,__name__=c}) f("up","","up")',
+    'WITH (f(s)=up{__name__=s}) f("up")+f("down")',
     r'up{job=~`\Q`}',
     r'up{job!~`\Qapi`}',
     r'up{job=~`\\\Qapi`}',
@@ -1536,6 +1576,8 @@ UNSUPPORTED = [
 # VM can resolve these names again while substituting an argument. A typed
 # tree must reject the ambiguous capture before it can emit a different query.
 CAPTURES = [
+    'WITH(f(x,s)={__name__=s}) f(1,"x")',
+    'WITH(f(s)={__name__=s}) f("s")',
     'WITH (f(x)=abs(x),abs(y)=f(y)+1,g(t)=t) g(abs(up))',
     'WITH (f1(x)=ceil(x),ceil(x)=x,a=f1(foo),g(x)=x) g(a)+ceil(foo)',
     'WITH (abs(x)=abs(x)+1) abs(abs(up))',
@@ -1619,6 +1661,8 @@ def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        ('WITH(f(s)={__name__=s+"_temperature",job="api"}) sum(f("mc"))', [({}, 30)]),
+        ('WITH(m=mc_temperature,f(s)={__name__=s,job="worker"},g(t)=f(t)) sum(g("m"))', [({}, 10)]),
         (r'WITH(f(a,b)=mc_temperature{job=~a+b}) sum(f(`\Q`,`api\E`))', [({}, 30)]),
         (r'sum(mc_temperature{job=~"api|\xc3"+"\xa9"})', [({}, 30)]),
         (r'WITH (f(a,b)=mc_temperature{job=~a+b}) sum(f("worker|\xc3","\xa9"))', [({}, 10)]),

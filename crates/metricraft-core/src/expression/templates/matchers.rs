@@ -1,6 +1,7 @@
 //! Revalidate parsed matcher values on edits, including moves between scopes.
 use super::{Expr, Kind, Result, Scope, Template, TypeChecks};
 use crate::expression::{parser::regex, syntax};
+pub(super) mod names;
 pub(super) mod patterns;
 pub(super) mod propagation;
 
@@ -43,26 +44,35 @@ impl<'a> TypeChecks<'a> {
         self.validate()
     }
 
-    // A one-branch declaration can inherit multiple alternatives through
-    // a computed name. Carry just that fact per lexical declaration slot.
+    // Keep the declaration slot as the key, including under one VM rollup.
+    // A computed name in a timestamp is not the owner of its target series.
+    pub(in crate::expression) fn metric_owner(
+        scopes: &[Scope<'a>],
+        expr: &Expr,
+    ) -> Option<&'a Expr> {
+        let owner = scopes.last()?.declaration()?;
+        syntax::metric_source(binding_body(owner))
+            .shares_node(expr)
+            .then_some(owner)
+    }
+
     pub(in crate::expression) fn computed_selector(
         &mut self,
-        scopes: &[Scope<'a>],
+        owner: Option<&'a Expr>,
         value: &'a Expr,
         single: bool,
     ) -> Result<()> {
-        check_metric(value, single)?;
+        let metric = syntax::metric_source(binding_body(value));
+        check_metric(metric, single)?;
         let inherited = self
             .inherited_alternatives
             .contains(&(value as *const Expr));
         if inherited && single {
             return Err("WITH metric and additional filters cannot both contain or".into());
         }
-        if inherited || syntax::selector_counts(value).is_some_and(|(n, _)| n > 1) {
-            if let Some(Scope::Bindings(_, Some(owner))) = scopes.last() {
-                if matches!(syntax::selector_counts(owner), Some((1, _))) {
-                    self.inherited_alternatives.insert(*owner as *const Expr);
-                }
+        if inherited || syntax::selector_counts(metric).is_some_and(|(n, _)| n > 1) {
+            if let Some(owner) = owner {
+                self.inherited_alternatives.insert(owner as *const Expr);
             }
         }
         Ok(())
@@ -160,7 +170,7 @@ impl<'a> TypeChecks<'a> {
     ) -> Result<()> {
         match lookup_binding(scopes, reference, false) {
             Some(Target::Parameter(..)) => {}
-            Some(Target::Value(expr)) if matches!(&expr.0.kind, Kind::Tuple(items) if items.is_empty()) => {
+            Some(Target::Value(expr)) if matches!(&binding_body(expr).0.kind, Kind::Tuple(items) if items.is_empty()) => {
                 return Ok(())
             }
             _ => return Err("expected a WITH label parameter or an empty list".into()),
@@ -178,11 +188,7 @@ impl<'a> TypeChecks<'a> {
     // Record an inherited name constraint once per definition, not on
     // the shared node. Another scope can bind the same list differently.
     fn filter_owner(scopes: &[Scope<'a>]) -> Option<&'a Expr> {
-        let owner = match scopes.last() {
-            Some(Scope::Bindings(_, Some(value))) => *value,
-            Some(Scope::Parameters(sig, decl)) if sig.names.is_empty() => *decl,
-            _ => return None,
-        };
+        let owner = scopes.last()?.declaration()?;
         matches!(syntax::selector_counts(binding_body(owner)), Some((1, _))).then_some(owner)
     }
 
@@ -221,10 +227,15 @@ impl<'a> TypeChecks<'a> {
         value: &'a Expr,
         required: Requirements,
     ) -> Result<()> {
-        self.require_target(binding(scopes, value), required)
+        self.require_target(scopes, binding(scopes, value), required)
     }
 
-    fn require_target(&mut self, target: Option<Target<'a>>, required: Requirements) -> Result<()> {
+    fn require_target(
+        &mut self,
+        scopes: &[Scope<'a>],
+        target: Option<Target<'a>>,
+        required: Requirements,
+    ) -> Result<()> {
         let target = match target {
             Some(Target::Parameter(decl, index)) => {
                 let slot = self.argument_requirements.entry((decl, index)).or_default();
@@ -240,6 +251,11 @@ impl<'a> TypeChecks<'a> {
             None if required.filters => return Err("unbound WITH filter reference".into()),
             None => return Err("unbound WITH metric reference".into()),
         };
+        // Two declarations may share a zero-argument definition after an
+        // edit. Track constraints on the slot and inspect only its body.
+        let declaration = target;
+        let slot = target as *const Expr;
+        let target = binding_body(target);
         // VM interprets the original spelling as seconds here. A size or
         // prefixed integer is a valid scalar but cannot become a duration.
         if required.duration
@@ -265,11 +281,11 @@ impl<'a> TypeChecks<'a> {
             } else {
                 syntax::metric_source(target)
             };
-            if required.single
-                && self
-                    .inherited_alternatives
-                    .contains(&(target as *const Expr))
-            {
+            if required.single && self.dynamic_names.contains(&slot) {
+                self.patterns
+                    .require_single(scopes, declaration, Vec::new(), required.bare)?;
+            }
+            if required.single && self.inherited_alternatives.contains(&slot) {
                 return Err("WITH metric and additional filters cannot both contain or".into());
             }
             check_metric(metric, required.single)?;
@@ -340,7 +356,7 @@ impl<'a> TypeChecks<'a> {
             term = next;
         }
         if is_regex {
-            self.patterns.check(scopes, pieces, budget, computed)?;
+            self.check_fragments(scopes, pieces, budget, computed, None)?;
         }
         Ok(())
     }
@@ -407,7 +423,7 @@ fn lookup_binding<'a>(
     let Kind::Template(Template::Reference(first, ..)) = &value.0.kind else {
         return Some(Target::Value(value));
     };
-    resolve_name(scopes, first, follow_aliases)
+    resolve_slot(scopes, first, follow_aliases)
 }
 
 fn binding_body(value: &Expr) -> &Expr {
@@ -419,17 +435,6 @@ fn binding_body(value: &Expr) -> &Expr {
         }
         _ => value,
     }
-}
-
-fn resolve_name<'a>(
-    scopes: &[Scope<'a>],
-    name: &'a str,
-    follow_aliases: bool,
-) -> Option<Target<'a>> {
-    resolve_slot(scopes, name, follow_aliases).map(|slot| match slot {
-        Target::Value(value) => Target::Value(binding_body(value)),
-        param => param,
-    })
 }
 
 fn resolve_slot<'a>(
@@ -545,28 +550,4 @@ fn locate_slot<'a>(
         }
     }
     Ok(None)
-}
-
-pub(in crate::expression) fn computed_name<'a>(
-    scopes: &[Scope<'a>],
-    value: &'a Expr,
-    budget: &mut regex::Budget,
-) -> Result<Vec<u8>> {
-    // Compare the decoded name before emitting it, including after edits.
-    // The AST continues to hold the individual terms and their references.
-    let mut name = Vec::new();
-    let mut pieces = Vec::new();
-    patterns::collect(scopes, value, &mut pieces, budget)?;
-    for fragment in pieces {
-        let patterns::Piece::Text(piece) = fragment else {
-            return Err("computed metric name cannot capture a parameter".into());
-        };
-        budget.charge(
-            piece.len(),
-            piece.len(),
-            "computed metric name exceeds max_output_bytes",
-        )?;
-        name.extend_from_slice(piece);
-    }
-    Ok(name)
 }

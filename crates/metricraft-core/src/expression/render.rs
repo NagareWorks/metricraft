@@ -936,7 +936,9 @@ pub(super) fn emit(
                     }
                     if label == "__name__"
                         && *op == "="
-                        && !matches!(origin, super::syntax::MatcherMode::AlternativeName(_))
+                        && (*origin == super::syntax::MatcherMode::Expression
+                            || *origin == super::syntax::MatcherMode::Bound
+                                && matches!(value.0.kind, Kind::String(_)))
                     {
                         checks.metric_name(&scopes, value)?;
                     }
@@ -1152,7 +1154,7 @@ pub(super) fn emit(
                         | super::Extra::Matcher(..),
                     ) => {
                         let (branches, _) = super::syntax::selector_counts(expr).unwrap();
-                        capture = super::syntax::FilterCapture::new(branches);
+                        capture = super::syntax::FilterCapture::new(branches, expr, &scopes);
                     }
                     Kind::Subquery { window, step, .. } => {
                         for value in [window, step].into_iter().filter_map(|v| v.reference()) {
@@ -1247,7 +1249,7 @@ pub(super) fn emit(
                 if let Part::BoundAlternatives(_, name, ..) = part {
                     if super::templates::quoted_only(name) {
                         let (branches, _) = super::syntax::selector_counts(expr).unwrap();
-                        capture = super::syntax::FilterCapture::new(branches);
+                        capture = super::syntax::FilterCapture::new(branches, expr, &scopes);
                         capture.repeated_name = Some(name);
                         out.push('{');
                         pending.push(Part::Text("}"));

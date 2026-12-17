@@ -770,6 +770,98 @@ def test_edits_reject_selectors_and_calls_that_become_template_references():
         other.replace_at([0, 0], Q.parse("abs(up)"))
 
 
+def test_computed_metric_names_validate_each_call_and_share_definitions():
+    query = Q.parse(
+        'WITH(f(s)={__name__=s+"_total",job="api"}) f("first")+f("other")', "metricsql"
+    )
+    edited = query.replace_at([1, 0, 0], Q.from_string("second"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert edited.at_path([1, 1]).shares_node(query.at_path([1, 1]))
+    assert 'f("second")' in edited.build() and 'f("first")' in query.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    conflict = Q.parse('WITH(f(s)=up{__name__=s},g(a)=f(a)) g("up")+g("up")', "metricsql")
+    with pytest.raises(ValueError, match="conflicting exact metric names"):
+        conflict.replace_at([2, 1, 0], Q.from_string("other"))
+
+
+def test_computed_metric_names_use_declaration_scope_and_recheck_capture():
+    query = Q.parse('WITH(m=up,f(s)={__name__=s}) WITH(m=1) f("m")', "metricsql")
+    assert Q.parse(query.build(), "metricsql").build() == query.build()
+    with pytest.raises(ValueError, match="capture"):
+        query.replace_at([2, 1, 0], Q.from_string("s"))
+    with pytest.raises(ValueError, match="capture"):
+        Q.parse('WITH(f(x,s)={__name__=s}) f(1,"x")', "metricsql")
+
+
+def test_computed_selector_alternatives_are_local_to_each_call():
+    source = Q.parse(
+        'WITH(m=up{job="a" or job="b"},f(s,t)=WITH(n={__name__=s}) '
+        '{__name__=t,zone="a" or zone="b"}) f("m","down")+f("up","n")',
+        "metricsql",
+    )
+    with pytest.raises(ValueError, match="cannot both contain or"):
+        source.replace_at([2, 1, 0], Q.from_string("m"))
+    changed = source.replace_at([2, 1, 0], Q.from_string("healthy"))
+    assert changed.at_path([2, 0]).shares_node(source.at_path([2, 0]))
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+
+
+@pytest.mark.parametrize("binding", ["n={__name__=s}[5m]", "n()={__name__=s}"])
+def test_metric_name_edit_respects_dependent_or_filters(binding):
+    source = Q.parse(
+        'WITH(m=up{job="a" or job="b"},f(s)=WITH(' + binding + ') '
+        'n{zone="a" or zone="b"}) f("up")', "metricsql",
+    )
+    with pytest.raises(ValueError, match="cannot both contain or"):
+        source.replace_at([2, 0], Q.from_string("m"))
+    assert Q.parse(source.build(), "metricsql").build() == source.build()
+
+
+def test_shared_zero_argument_name_keeps_distinct_declaration_constraints():
+    query = Q.parse(
+        'WITH(m=up{job="a" or job="b"},f(s)=WITH(n()={__name__=s}) n{env="x"},'
+        'g(s)=WITH(n()={__name__=s}) n{zone="a" or zone="b"}) f("m")+g("up")',
+        "metricsql",
+    )
+    definition = query.at_path([1, 0, 0])
+    edited = query.replace_at([2, 0, 0], definition)
+    assert edited.at_path([2, 0, 0]).shares_node(definition)
+    assert edited.build() == query.build()
+    with pytest.raises(ValueError, match="cannot both contain or"):
+        edited.replace_at([3, 1, 0], Q.from_string("m"))
+
+
+def test_reused_with_block_retains_each_enclosing_function_constraint():
+    query = Q.parse(
+        'WITH(m=up{job="a" or job="b"},'
+        'f(s)=WITH(h(a)=a{env="x"}) WITH(n()={__name__=s}) h(n),'
+        'g(s)=WITH(h(a)=a{zone="a" or zone="b"}) WITH(n()={__name__=s}) h(n)) '
+        'f("m")+g("up")', "metricsql",
+    )
+    block = query.at_path([1, 0, 1])
+    edited = query.replace_at([2, 0, 1], block)
+    assert edited.at_path([2, 0, 1]).shares_node(block)
+    assert edited.build() == query.build()
+    with pytest.raises(ValueError, match="cannot both contain or"):
+        edited.replace_at([3, 1, 0], Q.from_string("m"))
+
+
+def test_conditional_name_checks_follow_the_shared_block_and_current_arguments():
+    query = Q.parse(
+        'WITH(m=up{job="a" or job="b"},'
+        'f(s,x)=WITH(n={__name__=s}) {x or __name__="n"},'
+        'g(s,x)=WITH(n={__name__=s}) {x or __name__="n"}) '
+        'f("up",{job="a"})+g("up",{job="a"})', "metricsql",
+    )
+    edited = query.replace_at([2, 0], query.at_path([1, 0]))
+    assert edited.at_path([2, 0]).shares_node(edited.at_path([1, 0]))
+    with pytest.raises(ValueError, match="cannot both contain or"):
+        edited.replace_at([3, 0, 0], Q.from_string("m"))
+    filtered = edited.replace_at([3, 0, 1], Q.parse('{__name__=~"a"}', "metricsql"))
+    changed = filtered.replace_at([3, 0, 0], Q.from_string("m"))
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+
+
 def test_computed_metric_name_cannot_capture_a_typed_binding():
     source = Q.parse('WITH (f(x, s) = up) f(1, "x")', "metricsql")
     ref = Q.reference("s", kind="string")

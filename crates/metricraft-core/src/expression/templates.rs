@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod matchers;
-pub(super) use matchers::computed_name;
+pub(super) use matchers::names::Names;
 mod signatures;
 
 pub(super) fn default_template(name: &str) -> bool {
@@ -78,13 +78,14 @@ pub(super) struct TypeChecks<'a> {
     patterns: matchers::patterns::Patterns<'a>,
     deferred: HashSet<*const Expr>,
     inherited_alternatives: HashSet<*const Expr>,
+    dynamic_names: HashSet<*const Expr>,
     dynamic_reference: Option<&'a str>,
     dynamic_call: Option<&'a str>,
     captured: Option<&'a str>,
     lexical_call: Option<&'a str>,
     reexpanded: bool,
     captured_metric: Option<&'a str>,
-    computed_metric: bool,
+    unchecked_metric: bool,
     filtered_metric: bool,
     pub(super) saw_string_group: bool,
     checked_patterns: HashSet<&'a str>,
@@ -163,10 +164,10 @@ impl<'a> TypeChecks<'a> {
         if matches!(value.0.kind, Kind::ByteString(_)) {
             return Ok(());
         }
-        // VM resolves __name__ after string substitution. Its value could
-        // then name a parameter, including one supplied by a later call.
+        // Builder expressions have no parsed name constraints. Parsed
+        // fragments are checked separately, once the arguments are known.
         if !scopes.is_empty() {
-            self.computed_metric = true;
+            self.unchecked_metric = true;
             self.validate()?;
         }
         Ok(())
@@ -195,7 +196,7 @@ impl<'a> TypeChecks<'a> {
         // A literal selector introduced by an edit must not silently
         // turn into a template reference under a filtered metric.
         if self.inferred || self.filtered_metric {
-            if self.computed_metric {
+            if self.unchecked_metric {
                 return Err("computed metric name may capture a typed WITH binding".into());
             }
             if let Some(name) = self.captured_metric {
@@ -269,9 +270,24 @@ pub(super) enum Template {
     With(Vec<(String, Expr)>, Expr),
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Scope<'a> {
     Bindings(&'a [(String, Expr)], Option<&'a Expr>),
     Parameters(&'a Signature, &'a Expr),
+}
+
+impl<'a> Scope<'a> {
+    pub(super) fn parameterized(&self) -> bool {
+        matches!(self, Self::Parameters(sig, _) if !sig.names.is_empty())
+    }
+
+    fn declaration(&self) -> Option<&'a Expr> {
+        match self {
+            Self::Bindings(_, owner) => *owner,
+            Self::Parameters(sig, decl) if sig.names.is_empty() => Some(decl),
+            _ => None,
+        }
+    }
 }
 
 // VM looks up exact metric names again after expanding a filter list.
@@ -568,7 +584,7 @@ impl Template {
                                     }
                                     checks.check_arguments(scopes, value, args, budget)?;
                                     checks.propagate_arguments(scopes, value, args, budget)?;
-                                    checks.patterns.call(scopes, value, args, budget)?;
+                                    checks.check_call_fragments(scopes, value, args, budget)?;
                                     if p.types.is_some() {
                                         return checks.validate();
                                     }
@@ -607,12 +623,12 @@ impl Template {
                         }
                     }
                     checks.patterns.reset(value);
+                    let slot = value as *const Expr;
+                    checks.dynamic_names.remove(&slot);
                     checks.propagation.remove(&(value as *const Expr));
                     checks.filter_slots.remove(&(value as *const Expr));
                     checks.named_filters.remove(&(value as *const Expr));
-                    checks
-                        .inherited_alternatives
-                        .remove(&(value as *const Expr));
+                    checks.inherited_alternatives.remove(&slot);
                     checks.deferred.remove(&(value as *const Expr));
                     let function = matches!(&value.0.kind, Kind::Template(Self::Definition(sig, _))
                         if sig.types.is_some() && !sig.names.is_empty());

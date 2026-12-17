@@ -28,6 +28,15 @@ pub(super) fn vm_duration_token(text: &str) -> bool {
         && super::lexer::vm_duration_end(text.as_bytes(), 0).is_ok_and(|end| end == text.len())
 }
 
+// Normalize the end-of-input compound spelling before embedding a
+// duration in a larger expression, where the original would not tokenize.
+pub(super) fn vm_duration_text(text: &str) -> String {
+    match text.strip_suffix("$__interval") {
+        Some(prefix) => format!("{prefix}1i"),
+        None => text.to_owned(),
+    }
+}
+
 impl Parser<'_> {
     pub(super) fn vm_rollup_start(&self) -> bool {
         self.is("[") || self.is("offset") || self.is("@")
@@ -97,6 +106,19 @@ impl Parser<'_> {
     }
 
     fn vm_interval(&mut self, end: &str) -> Result<Interval> {
+        if let Value::VmInterval(name) = self.current().value {
+            self.index += 1;
+            // A direct window requests automatic lookbehind. An explicit
+            // subquery step has the same meaning as one evaluation step.
+            let text = if end == "]" {
+                "1i"
+            } else if self.is(":") {
+                ""
+            } else {
+                name
+            };
+            return Ok(Interval::Literal(text.to_owned()));
+        }
         if self.is(end) {
             return Ok(Interval::Literal(String::new()));
         }
@@ -146,13 +168,17 @@ impl Parser<'_> {
     }
 
     fn vm_duration(&mut self) -> Result<String> {
+        if matches!(self.current().value, Value::VmInterval(_)) {
+            self.index += 1;
+            return Ok("1i".into());
+        }
         let Value::Number(text) = &self.current().value else {
             return Err(self.error(
                 Error::Unsupported,
                 "expected a literal MetricsQL duration; computed windows are not supported",
             ));
         };
-        let text = (*text).to_owned();
+        let text = vm_duration_text(text);
         // An attached step is lexed as part of the colon identifier before
         // VM reads its value, so 1e1_0 is legal only in this position.
         let attached = self.index > 0

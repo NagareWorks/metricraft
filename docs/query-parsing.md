@@ -645,6 +645,16 @@ The numeric argument of `fill(1m)` means one million. Write `fill(60)`
 for the number 60. Size units and prefixed integers cannot supply a window
 or offset, even through a WITH reference.
 
+**Unreleased.** MetricsQL recognizes `$__interval` and `$__rate_interval`.
+As a direct window in `rate(up[$__rate_interval])` they request automatic
+lookbehind. The range keeps the marker so an edit can change the selector
+without setting a fixed window. In a subquery the same window is omitted,
+so `up[$__interval:2m]` becomes `(up)[:2m]`. As a step, offset, scalar,
+timestamp or WITH value either spelling means `1i`. In particular,
+`WITH (w=$__interval) up[w]` supplies an explicit one-step window.
+Quoted strings and comments do not expand placeholders. Other dashboard
+variables such as `$__range` are outside the pinned grammar.
+
 Literal rollup durations stay metadata. A scalar such as `2.5i` in a WITH
 value, argument or arithmetic expression is a duration leaf. Its step
 multiplier stays intact until the backend evaluates the query.
@@ -660,7 +670,7 @@ The conformance job checks original and normalized queries against the pinned
 Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
-Remaining limits include interval placeholders. Recognized deferred constructs
+Recognized deferred constructs
 raise `Unsupported`. Other shapes can
 fail syntax or existing AST validation. In particular, duplicate grouping labels and some implicit type conversions remain subject to
 builder constraints. PromQL computed-duration syntax is not accepted in

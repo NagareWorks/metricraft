@@ -26,6 +26,22 @@ def test_parsed_query_composes_and_owns_its_source():
     assert Q.from_string("up + 1").build() == '"up + 1"'
 
 
+def test_vm_placeholders_are_tokens_and_keep_automatic_windows():
+    saved = Q.parse("rate(up[$__rate_interval]) + $__interval", "metricsql")
+    assert saved.at_path([0, 0]).node_kind() == "range"
+    edited = saved.replace_at([0, 0, 0], Q.from_metric("down"))
+    assert edited.at_path([1]).shares_node(saved.at_path([1]))
+    assert edited.build() == "(rate(down[$__rate_interval]) + 1i)"
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    assert Q.parse("up[$__interval:2m]", "metricsql").build() == "(up)[:2m]"
+    assert Q.parse("up[5m:$__interval]", "metricsql").build() == "(up)[5m:1i]"
+    quoted = 'up{job="$__interval"}'
+    assert Q.parse(quoted + ' # $__rate_interval', "metricsql").build() == quoted
+    for name in ("$__range", "$__interval_ms", "$__intervalX", "$job"):
+        with pytest.raises(ParseError):
+            Q.parse("up[" + name + "]", "metricsql")
+
+
 def test_vm_numeric_literals_and_duration_contexts():
     tree = Q.parse("up > 1MiB", "metricsql")
     assert tree.at_path([1]).node_kind() == "number"

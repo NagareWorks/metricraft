@@ -7,6 +7,7 @@ pub(super) enum Value<'a> {
     Escaped(String),
     QuotedIdent(Box<ParseError>),
     Number(&'a str),
+    VmInterval(&'static str),
     String(String),
     Symbol(&'a str),
     End,
@@ -75,6 +76,15 @@ pub(super) fn lex(
                 }
                 Err(error) => return Err(error),
             }
+        } else if mode == Mode::MetricsQl && c == '$' {
+            let name = super::super::VM_INTERVALS
+                .into_iter()
+                .find(|name| source[start..].starts_with(name))
+                .ok_or_else(|| {
+                    ParseError::new(start, start + 1, "unknown MetricsQL placeholder")
+                })?;
+            pos += name.len();
+            Value::VmInterval(name)
         } else if c.is_ascii_digit()
             || c == '.'
                 && source
@@ -135,12 +145,12 @@ pub(super) fn lex(
             }
             Value::Word(&source[start..pos])
         } else {
-            if mode == Mode::MetricsQl && (c == '$' || c == '.' || !c.is_ascii()) {
+            if mode == Mode::MetricsQl && (c == '.' || !c.is_ascii()) {
                 return Err(ParseError::kind(
                     ParseErrorKind::Unsupported,
                     start,
                     start + c.len_utf8(),
-                    "MetricsQL extended identifiers and placeholders are not implemented yet",
+                    "MetricsQL extended identifiers are not implemented yet",
                 ));
             }
             let two = source.get(pos..pos + 2).unwrap_or("");
@@ -185,6 +195,19 @@ pub(super) fn vm_duration_end(bytes: &[u8], start: usize) -> Result<usize, Parse
     loop {
         let signed = end != start && bytes.get(end) == Some(&b'-');
         let mut i = end + usize::from(signed);
+        // v0.87.6 includes a trailing $__interval component only when
+        // it consumes the exact remainder of the query. A signed one
+        // then fails duration conversion instead of starting subtraction.
+        if end > start && &bytes[i..] == b"$__interval" {
+            if signed {
+                return Err(ParseError::new(
+                    end,
+                    bytes.len(),
+                    "invalid signed interval component",
+                ));
+            }
+            return Ok(bytes.len());
+        }
         let digits = i;
         while bytes.get(i).is_some_and(u8::is_ascii_digit) {
             i += 1;

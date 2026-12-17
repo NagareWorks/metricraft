@@ -209,11 +209,12 @@ impl<'a> TypeChecks<'a> {
             None if required.filters => return Err("unbound WITH filter reference".into()),
             None => return Err("unbound WITH metric reference".into()),
         };
+        // VM interprets the original spelling as seconds here. A size or
+        // prefixed integer is a valid scalar but cannot become a duration.
         if required.duration
-            && !matches!(
-                target.0.kind,
-                Kind::Extra(syntax::Extra::Duration(_) | syntax::Extra::TemplateNumber(..))
-            )
+            && !matches!(target.0.kind, Kind::Extra(syntax::Extra::Duration(_)))
+            && !matches!(&target.0.kind, Kind::Extra(syntax::Extra::TemplateNumber(text, _))
+                if crate::expression::parser::vm_seconds_spelling(text))
             && !matches!(target.0.kind, Kind::Number(n) if n.is_finite() && !n.is_sign_negative())
         {
             return Err("WITH duration requires a nonnegative number or duration literal".into());

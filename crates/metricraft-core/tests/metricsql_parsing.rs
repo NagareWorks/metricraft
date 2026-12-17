@@ -1244,6 +1244,31 @@ fn vm_duration_components_survive_edits_and_keep_their_dialect() {
 }
 
 #[test]
+fn vm_integers_and_multipliers_are_numeric_leaves() {
+    for (text, decimal) in [
+        ("0x1E", "30"),
+        ("0Xff", "255"),
+        ("0b1_010", "10"),
+        ("0o_77", "63"),
+        ("1KiB", "1024"),
+        ("1mi", "1048576"),
+        ("1gi", "1073741824"),
+        ("1ti", "1099511627776"),
+        ("1.5MB", "1500000"),
+        ("0_10K", "10000"),
+        (".5m", "500000"),
+        ("1_000m", "1000000000"),
+    ] {
+        let tree = parse(text);
+        assert!(tree.children().is_empty());
+        assert_eq!(tree.build(Mode::MetricsQl).unwrap(), decimal);
+    }
+    assert_eq!(parse("0x1E+2").build(Mode::MetricsQl).unwrap(), "(30 + 2)");
+    assert!(Expr::parse("0x1E+2", Mode::PromQl).is_err());
+    assert!(Expr::parse("1MiB", Mode::PromQl).is_err());
+}
+
+#[test]
 fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
         r#"WITH (x = {}) x{job="api"}"#,
@@ -1254,14 +1279,6 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
         "start() keep_metric_names",
         "end() keep_metric_names",
         "ru(free, total) keep_metric_names",
-        "1MiB",
-        "1_000m",
-        ".5m",
-        "1ki",
-        "1mi",
-        "1gi",
-        "1ti",
-        "0x1E+2",
         "WITH (f(\"a\u{f0000}\")=up) f(up)",
         "up[$__interval]",
     ] {

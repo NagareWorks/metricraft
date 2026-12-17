@@ -26,11 +26,28 @@ def test_parsed_query_composes_and_owns_its_source():
     assert Q.from_string("up + 1").build() == '"up + 1"'
 
 
-def test_vm_duration_token_boundaries_and_shared_edits():
-    for source in ("1_000m", ".5m", "1MiBif up", "1KiBdefault up"):
-        with pytest.raises(ParseError) as deferred:
+def test_vm_numeric_literals_and_duration_contexts():
+    tree = Q.parse("up > 1MiB", "metricsql")
+    assert tree.at_path([1]).node_kind() == "number"
+    assert tree.build() == "(up > 1048576)"
+    changed = tree.replace_at([1], Q.parse("0xFF", "metricsql"))
+    assert changed.at_path([0]).shares_node(tree.at_path([0]))
+    assert changed.build() == "(up > 255)"
+    assert Q.parse("1m", "metricsql").build() == "1m"
+    assert Q.parse("a + fill(1m) b", "metricsql").build() == "(a + fill(1000000) b)"
+    assert Q.parse("1MiBif up", "metricsql").build() == "(1048576 if up)"
+    assert Q.parse("1KiBdefault up", "metricsql").build() == "(1024 default up)"
+    assert Q.parse("WITH (w=1KiB) w", "metricsql").build() == "WITH (w = 1KiB) (w)"
+    for source in ("1.2.", "0xF.Fp2", "0b11.0", "0o7.", "1.2e3.", "1KiB."):
+        with pytest.raises(ParseError) as invalid:
             Q.parse(source, "metricsql")
-        assert deferred.value.kind == "unsupported"
+        assert invalid.value.kind == "syntax"
+    for source in ("WITH (w=1KiB) up[w]", "WITH (w=0x10) up offset w", "up[1M]"):
+        with pytest.raises(ParseError):
+            Q.parse(source, "metricsql")
+
+
+def test_vm_duration_token_boundaries_and_shared_edits():
     for source in ("1e3s", "1_000s", "1e3m", "1_000ms", ".5ms", "1Mif up", "up[1_000m]", "up[.5m]"):
         with pytest.raises(ParseError) as invalid:
             Q.parse(source, "metricsql")

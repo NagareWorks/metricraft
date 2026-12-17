@@ -89,17 +89,8 @@ pub(super) fn lex(
             };
             if duration_end > start {
                 pos = duration_end;
-            } else if mode == Mode::MetricsQl
-                && source[pos..]
-                    .get(..2)
-                    .is_some_and(|s| matches!(s, "0x" | "0X" | "0b" | "0B" | "0o" | "0O"))
-            {
-                return Err(ParseError::kind(
-                    ParseErrorKind::Unsupported,
-                    start,
-                    start + 2,
-                    "MetricsQL non-decimal literal parsing is not implemented yet",
-                ));
+            } else if mode == Mode::MetricsQl {
+                pos = super::numbers::vm_number_end(source.as_bytes(), start);
             } else if source[pos..].starts_with("0x") || source[pos..].starts_with("0X") {
                 pos = super::numbers::hex_end(source, pos)
                     .map_err(|(end, message)| ParseError::new(start, end, message))?;
@@ -107,50 +98,6 @@ pub(super) fn lex(
                 pos += 1;
                 while pos < source.len() {
                     let b = source.as_bytes()[pos];
-                    if mode == Mode::MetricsQl && b.is_ascii_alphabetic() {
-                        let len = vm_multiplier_len(&source.as_bytes()[pos..]);
-                        if len > 0 {
-                            pos += len;
-                            // An adjacent identifier must be a modifier or an
-                            // operator. In particular, .5ms cannot become an
-                            // unsupported .5m followed by an unrelated s.
-                            let rest = &source[pos..];
-                            let word = rest
-                                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                                .next()
-                                .unwrap_or_default();
-                            if !word.is_empty()
-                                && ![
-                                    "if",
-                                    "ifnot",
-                                    "default",
-                                    "and",
-                                    "atan2",
-                                    "or",
-                                    "unless",
-                                    "offset",
-                                    "keep_metric_names",
-                                ]
-                                .iter()
-                                .any(|op| word.eq_ignore_ascii_case(op))
-                            {
-                                return Err(ParseError::new(
-                                    start,
-                                    pos + word.len(),
-                                    "invalid numeric suffix",
-                                ));
-                            }
-                            break;
-                        }
-                    }
-                    // VM numbers may touch an operator. The words and,
-                    // atan2, or, unless and offset start outside its unit
-                    // alphabet. Keep d and i attached for durations.
-                    if mode == Mode::MetricsQl
-                        && matches!(b.to_ascii_lowercase(), b'a' | b'o' | b'u')
-                    {
-                        break;
-                    }
                     if b.is_ascii_alphanumeric()
                         || matches!(b, b'.' | b'_')
                         || matches!(b, b'+' | b'-')
@@ -161,6 +108,11 @@ pub(super) fn lex(
                         break;
                     }
                 }
+            }
+            // A second decimal point, or a fraction on an integer base,
+            // belongs to the malformed literal, not a separate identifier.
+            if mode == Mode::MetricsQl && source.as_bytes().get(pos) == Some(&b'.') {
+                return Err(ParseError::new(start, pos + 1, "unexpected decimal point"));
             }
             Value::Number(&source[start..pos])
         } else if mode == Mode::MetricsQl
@@ -223,19 +175,6 @@ pub(super) fn lex(
         end: pos,
     });
     Ok(tokens)
-}
-
-// A multiplier can touch the next operator (1MiBif up). Read its
-// longest spelling before deciding where the identifier starts.
-pub(super) fn vm_multiplier_len(bytes: &[u8]) -> usize {
-    match bytes {
-        [b'k' | b'K' | b'm' | b'M' | b'g' | b'G' | b't' | b'T', rest @ ..] => match rest {
-            [b'i' | b'I', b'b' | b'B', ..] => 3,
-            [b'i' | b'I' | b'b' | b'B', ..] => 2,
-            _ => 1,
-        },
-        _ => 0,
-    }
 }
 
 // VM reads a duration before it tries an ordinary number. End at the

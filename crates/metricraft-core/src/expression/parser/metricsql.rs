@@ -33,59 +33,6 @@ impl Parser<'_> {
         self.is("[") || self.is("offset") || self.is("@")
     }
 
-    pub(super) fn vm_number(&self, start: usize, text: &str) -> Result<f64> {
-        // Decimal/octal numbers share the upstream base-0-then-float behavior.
-        // Scalar durations have their own parser. Size multipliers are separate.
-        if text
-            .bytes()
-            .any(|c| c.is_ascii_alphabetic() && c != b'e' && c != b'E')
-            && !text.eq_ignore_ascii_case("inf")
-            && !text.eq_ignore_ascii_case("nan")
-        {
-            // The numeric scanner accepts size multipliers before an exponent,
-            // never a duration unit after an exponent or a separator.
-            let magnitude = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-            let unit = &text.as_bytes()[magnitude.len()..];
-            let size = !unit.is_empty()
-                && super::lexer::vm_multiplier_len(unit) == unit.len()
-                && !magnitude.contains(['e', 'E'])
-                && super::numbers::number(magnitude).is_ok();
-            if !size && !vm_duration_literal(text) {
-                return Err(ParseError::new(
-                    start,
-                    start + text.len(),
-                    "invalid MetricsQL number",
-                ));
-            }
-            return Err(ParseError::kind(
-                Error::Unsupported,
-                start,
-                start + text.len(),
-                "unsupported MetricsQL numeric suffix",
-            ));
-        }
-        if text
-            .split_once(['e', 'E'])
-            .is_some_and(|(_, exponent)| exponent.contains('_'))
-        {
-            return Err(ParseError::new(
-                start,
-                start + text.len(),
-                "numeric separators are not allowed in MetricsQL exponents",
-            ));
-        }
-        let value = super::numbers::number(text)
-            .map_err(|message| ParseError::new(start, start + text.len(), message))?;
-        // Upstream selects base-0 only when the *original* second byte is a
-        // digit. 0_10 is decimal ten; 010 and 01_0 are octal eight.
-        if text.starts_with("0_") {
-            return text.replace('_', "").parse::<f64>().map_err(|_| {
-                ParseError::new(start, start + text.len(), "invalid decimal literal")
-            });
-        }
-        Ok(value)
-    }
-
     pub(super) fn vm_postfix(
         &mut self,
         start: usize,

@@ -858,8 +858,19 @@ WITH_EXPRESSIONS = [
     'WITH (s = "outer") ("a" + (WITH (s = "inner") s)) + s',
 ]
 
-SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS
-POSITIVE = SCOPED + [
+# Adding zero forces upstream constant folding, so a normalized decimal
+# must agree in value even when the original number kept a suffix or base.
+NUMBERS = [
+    '0x1E', '0XFF', '0x7fffffffffffffff', '0o17_2', '0O_7', '0b1_01', '0B_10',
+    '1_000m', '.5m', '0_10K', '1.5KiB', '1.2TI', '1mB', '1M', '1.ki',
+] + ['2' + prefix + unit for prefix in 'kMgT' for unit in ('', 'i', 'B', 'ib')]
+SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + [
+    '(' + number + ') + 0' for number in NUMBERS
+] + ['0x1E+2', '0xE+2', 'WITH (n=1MiB) n + 1', 'WITH (n=0x20) n + 1']
+POSITIVE = SCOPED + NUMBERS + [
+    '1MiB', '1MiBif up', '1KiBdefault up', '1Kiif up', '1kbifnot up',
+    '0b1if up', '0xABif up', '1e2default up', '1e2if up', 'up @ +1MiB offset 1m',
+    'a + fill(1m) b', 'a + fill(-1KiB) b', 'up @ 0xff', 'WITH (n=1MiB) up @ n',
     'a + fill(NaN) b', 'a + fill(-Inf) b', 'a + fill(010) b',
     'sum by(job)(rate(requests_total{status=~"5.."})) > 100',
     'rate(up)', 'increase(up)', 'abs(up,)', 'sum(up,) by(job,)',
@@ -933,6 +944,13 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    '1.2.', '1.2e3.', '1KiB.', '0o7.', '0b11.0',
+    '0x', '0x_FF', '0x1_E', '0xF.Fp2', '0x1p2', '0x8000000000000000', '0x10Mi',
+    '0o8', '0b12', '0b1__0', '0o__7', '0b1_', '0b1.2', '00k', '010.0M',
+    '1e3MiB', '1.2e3k', '1_KiB', '1KiBB', '1PiB', 'a + fill(1ms) b',
+    'up[1MiB]', 'up[0x10]', 'up[1h:0o10]', 'up offset 1MB',
+    'WITH (w=1MiB) up[w]', 'WITH (w=0x10) up offset w',
+    'WITH (w=1MiB, y=w) up[y]', 'WITH (f(w)=up[w]) f(0b1)',
     'up @ -1 @ 2 @ 3',
     'up @ 1[5m]',
     'up @ -',
@@ -1268,8 +1286,6 @@ UNSUPPORTED = [
     'ru(free,total) keep_metric_names', 'range_median(up) keep_metric_names',
     'start() keep_metric_names', 'end() keep_metric_names',
     'a + b @ end() keep_metric_names', '(-b) keep_metric_names',
-    '1MiB', '0x1E+2', '1_000m', '.5m',
-    '1MiBif up', '1KiBdefault up', '1Kiif up', '1kbifnot up',
     'up[$__interval]',
 ]
 
@@ -1408,6 +1424,14 @@ def check_results(client, start, report, compare):
         ('sum(mc_temperature offset 3m-30s30s)', [({}, 34)]),
         ('WITH (delay=3i-1i) sum(mc_temperature offset delay)', [({}, 34)]),
         ('vector(1h-5m30s)', [({}, 3270)]),
+        ('vector(0x1E+2)', [({}, 32)]),
+        ('vector(0b1_010+0o_77)', [({}, 73)]),
+        ('vector(1MiB+1MB)', [({}, 2048576)]),
+        ('vector(1m + .5m)', [({}, 500060)]),
+        ('WITH (n=1KiB) vector(n + 0x10)', [({}, 1040)]),
+        ('sum by(job)(mc_temperature{job="api"}) + fill(1m) '
+         'sum by(job)(mc_temperature{job="worker"})',
+         [({'job': 'api'}, 1000030), ({'job': 'worker'}, 1000010)]),
         ('abs(mc_temperature) keep_metric_names', None),
         ('sum by(job)(mc_temperature{job="api"}) + fill_left(0) fill_right(-1) '
          'sum by(job)(mc_temperature{job="worker"})',

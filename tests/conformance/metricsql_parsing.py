@@ -1233,8 +1233,39 @@ def oracle(texts, env):
         capture_output=True, check=True,
     )
     rows = json.loads(result.stdout)
-    assert len(rows) == len(texts), 'upstream parser response count differs'
+    if len(rows) != len(texts):
+        raise AssertionError('upstream parser response count differs')
     return rows
+
+
+def check_generated(cases, env):
+    """Require every supported builder output to retain its upstream meaning."""
+    sources = [text for _, text in cases]
+    results = native(sources, mode='metricsql')
+    accepted = []
+    for (name, source), (status, kind, text) in zip(cases, results):
+        # VM interprets this label escape as literal text. Its identifier
+        # decoder uses U+FFFD as an error sentinel. Never retarget the label.
+        if name == 'extension_replacement_character':
+            if r'"\ufffd"=' not in source or (status, kind) != ('err', 'Syntax'):
+                raise AssertionError((name, source, status, kind, text))
+        elif status != 'ok':
+            raise AssertionError((name, source, kind, text))
+        else:
+            accepted.append((name, source, text))
+
+    # Include the rejected input in the upstream builder checks too.
+    upstream = oracle(sources + [text for _, _, text in accepted], env)
+    originals = {}
+    for (name, source), result in zip(cases, upstream):
+        if not result['ok']:
+            raise AssertionError((name, source, result))
+        originals[source] = result['expanded']
+    for (name, source, text), result in zip(accepted, upstream[len(sources):]):
+        if not result['ok'] or result['expanded'] != originals[source]:
+            raise AssertionError((name, source, text, originals[source], result))
+    print('Generated MetricsQL via Python: {} equivalent, rejected identifiers: {}.'.format(
+        len(accepted), len(cases) - len(accepted)))
 
 
 def check(env):
@@ -1264,7 +1295,7 @@ def check(env):
         elif (source in WITH_EXPRESSIONS or source in KEEP_NAMES) and result['expanded'] != reference['expanded']:
             failures.append((source, text, reference['expanded'], result['expanded']))
     assert not failures, failures
-    print('Native MetricsQL parsing: {} valid roundtrips, {} invalid, {} unsupported, {} capture witnesses.'.format(
+    print('Rust and Python MetricsQL parsing: {} valid roundtrips, {} invalid, {} unsupported, {} capture witnesses.'.format(
         len(POSITIVE), len(NEGATIVE), len(UNSUPPORTED), len(CAPTURES)))
 
 

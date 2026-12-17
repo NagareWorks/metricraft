@@ -87,6 +87,36 @@ def compare(result, expected, timestamp):
             raise AssertionError("value differs: actual=" + repr(actual) + " expected=" + repr(wanted))
 
 
+def check_saved_alert(client, mode, timestamp, report):
+    from metricraft import QueryBuilder as Q
+
+    # At minute ten the two API instances contribute 10 and 20.
+    if mode == "promql":
+        source = 'sum(mc_temperature{job="api"}) > 25'
+        threshold, shared = [1], [0]
+    else:
+        source = 'WITH (threshold=25) sum(mc_temperature{job="api"}) > threshold'
+        threshold, shared = [0], [1]
+    original = Q.parse(source, mode)
+    saved = original.build(mode)
+    edited = original.replace_at(threshold, Q.from_scalar(35), mode)
+    if original.build(mode) != saved or not edited.at_path(shared).shares_node(original.at_path(shared)):
+        raise AssertionError(("alert edit changed the original or copied an untouched branch", mode))
+    for name, text, limit, expected in (
+        ("original", saved, "25", [({}, 30)]), ("edited", edited.build(mode), "35", [])
+    ):
+        reopened = Q.parse(text, mode)
+        if reopened.build(mode) != text or reopened.at_path(threshold).build(mode) != limit:
+            raise AssertionError(("saved alert did not roundtrip", mode, name, text))
+        row = {"mode": mode, "name": "saved_alert_" + name, "query": text,
+               "expected": expected, "status": "failed"}
+        report["cases"].append(row)
+        result = client.query(text, time=timestamp)
+        row["actual"] = result.data
+        compare(result, expected, timestamp)
+        row["status"] = "passed"
+
+
 def evaluate(config, mode, start, output, report, matrix=None):
     generated = [case for case in cases(start) if mode in case.modes]
     saved = output / (mode + "-queries.json")
@@ -96,6 +126,7 @@ def evaluate(config, mode, start, output, report, matrix=None):
     with DatabaseClient(config) as client:
         from catalog import evaluate as evaluate_catalog
         evaluate_catalog(client, mode, start, matrix, report)
+        check_saved_alert(client, mode, start + 600, report)
         for case in generated:
             row = {"mode": mode, "name": case.name, "query": texts[case.name],
                    "expected": case.expected, "status": "failed"}

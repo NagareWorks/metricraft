@@ -654,8 +654,10 @@ budget when reparsed. Exceeding a budget returns `Limit`, never a partial AST.
 Successful parsing is not authorization to run a query or a backend cost estimate.
 The client continues to forward saved strings under the application's contract.
 
-`python scripts/dev.py conformance` checks native roundtrips against pinned
-`promtool`, checks invalid and explicitly deferred inputs, and compares original
-and rendered evaluation results on fixed samples. Native tests cover malformed
+`python scripts/dev.py conformance` compares `QueryBuilder.parse()` with the
+Rust parser, including canonical text, error kinds and UTF-8 byte offsets.
+It checks generated queries with pinned `promtool` and the MetricsQL parser.
+The backend CI job reopens saved alerts and checks their results before and
+after an immutable threshold edit on both servers. Native tests cover malformed
 input and subtree sharing; the benchmark workflow measures retained edit memory.
 The robustness workflow adds a bounded query-text fuzz target with ASan.

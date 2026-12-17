@@ -36,11 +36,11 @@ enum Type {
 }
 
 impl Type {
-    // VM evaluates strings as series of NaNs in numeric positions. Keep
-    // implicit conversion local to parsing and edits of parsed operations.
+    // VM evaluates strings as NaN series and lists as unions. Only
+    // parsing and rebuilding VM operations opt into these conversions.
     fn series_input(self, parsed: Option<Mode>) -> bool {
         matches!(self, Self::Scalar | Self::Instant | Self::Range)
-            || self == Self::String && parsed == Some(Mode::MetricsQl)
+            || matches!(self, Self::String | Self::Tuple) && parsed == Some(Mode::MetricsQl)
     }
 }
 
@@ -296,6 +296,20 @@ impl Expr {
         value
     }
 
+    // Tuple-valued references are checked at their own lexical bindings.
+    // Strip only transparent wrappers here, never expand another reference.
+    fn singleton_tuple(&self) -> Option<&Self> {
+        let mut item = self;
+        while let Kind::Parenthesized(inner)
+        | Kind::Template(
+            templates::Template::With(_, inner) | templates::Template::Definition(_, inner),
+        ) = &item.0.kind
+        {
+            item = inner;
+        }
+        matches!(&item.0.kind, Kind::Tuple(items) if items.len() == 1).then_some(item)
+    }
+
     fn new(kind: Kind, ty: Type, required_mode: Option<Mode>) -> Self {
         let (complexity, vm_output_bytes) = render::complexity(&kind);
         Self(Arc::new(Node {
@@ -393,11 +407,7 @@ impl Expr {
             // In an expression, VM treats a parenthesized list as a union
             // of time series. Keep builder string and scalar tuples distinct.
             "series_tuple" => {
-                if args.len() == 1
-                    || args
-                        .iter()
-                        .any(|arg| !matches!(arg.0.ty, Type::Scalar | Type::Instant | Type::Range))
-                {
+                if args.len() == 1 || args.iter().any(|arg| !arg.0.ty.series_input(parsed)) {
                     return Err("expected a MetricsQL series list".into());
                 }
                 Ok(Self::new(

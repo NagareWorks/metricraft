@@ -660,7 +660,7 @@ impl Interval {
 // The parser still consumes only one ungrouped suffix per operand.
 pub(super) fn range_target(child: &Expr, syntax: Mode) -> bool {
     matches!(child.0.ty, Type::Instant | Type::Scalar)
-        || (syntax == Mode::MetricsQl && matches!(child.0.ty, Type::Range | Type::String))
+        || syntax == Mode::MetricsQl
         || matches!(child.0.kind, Kind::Extra(Extra::BoundSelector(..)))
 }
 
@@ -678,7 +678,7 @@ pub(super) fn subquery(
         return Err("subquery requires an instant vector and positive durations".into());
     }
     let mut vm = direct
-        || matches!(child.0.ty, Type::Scalar | Type::Range | Type::String)
+        || child.0.ty != Type::Instant
         || matches!(&window,Interval::Literal(s) if s.is_empty());
     for duration in [&window, &step] {
         match duration {
@@ -705,15 +705,14 @@ pub(super) fn subquery(
 }
 
 pub(super) fn time_input(source: &Expr, syntax: Mode) -> bool {
-    matches!(source.0.ty, Type::Instant | Type::Range)
-        || syntax == Mode::MetricsQl && matches!(source.0.ty, Type::Scalar | Type::String)
+    matches!(source.0.ty, Type::Instant | Type::Range) || syntax == Mode::MetricsQl
 }
 
-// Rolling up a string evaluates its NaN series. The result is no
-// longer a literal that can be substituted into a matcher.
+// VM rolls up string samples and list unions as instant vectors.
+// The result cannot substitute for a string literal or a list of names.
 pub(super) fn time_output(source: &Expr) -> Type {
     match source.0.ty {
-        Type::String => Type::Instant,
+        Type::String | Type::Tuple => Type::Instant,
         ty => ty,
     }
 }

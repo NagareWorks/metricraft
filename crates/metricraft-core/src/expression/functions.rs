@@ -34,7 +34,7 @@ pub(super) fn experimental(name: &str) -> bool {
 }
 
 pub(super) fn known(name: &str) -> bool {
-    fixed_signature(name).is_some() || variadic::validate(name, &[]).is_some()
+    fixed_signature(name).is_some() || variadic::validate(name, &[], None).is_some()
 }
 
 // VM represents a string expression as a series of NaNs. These unary
@@ -142,7 +142,7 @@ pub(super) fn validate(
             }
         }
     }
-    if let Some(result) = variadic::validate(name, args) {
+    if let Some(result) = variadic::validate(name, args, parsed) {
         return result;
     }
     use Type::*;
@@ -154,11 +154,9 @@ pub(super) fn validate(
     let mut implicit_conversion = name == "histogram_quantile" && args.len() == 3;
     for (i, arg) in args.iter().enumerate() {
         let expected = types[i.min(types.len() - 1)];
-        if parsed == Some(Mode::MetricsQl) && arg.0.ty == String && vm_unary_transform(name) {
-            implicit_conversion = true;
-        } else if expected != arg.0.ty
+        if expected != arg.0.ty
             && matches!(expected, Scalar | Instant | Range)
-            && matches!(arg.0.ty, Scalar | Instant | Range)
+            && arg.0.ty.series_input(parsed)
         {
             implicit_conversion = true;
         } else if arg.0.ty != expected {

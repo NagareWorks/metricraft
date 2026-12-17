@@ -2,10 +2,14 @@
 use super::super::valid_name;
 use super::{Expr, Kind, Mode, Result, Type};
 
-pub(super) fn validate(name: &str, args: &[Expr]) -> Option<Result<(Type, Option<Mode>)>> {
+pub(super) fn validate(
+    name: &str,
+    args: &[Expr],
+    parsed: Option<Mode>,
+) -> Option<Result<(Type, Option<Mode>)>> {
     match name {
-        "histogram_quantiles" | "quantiles_over_time" => Some(quantiles(name, args, None)),
-        "aggr_over_time" => Some(rollups(args)),
+        "histogram_quantiles" | "quantiles_over_time" => Some(quantiles(name, args, parsed)),
+        "aggr_over_time" => Some(rollups(args, parsed)),
         _ => None,
     }
 }
@@ -52,8 +56,8 @@ pub(in crate::expression) fn quantiles(
     ))
 }
 
-fn rollups(args: &[Expr]) -> Result<(Type, Option<Mode>)> {
-    if args.len() != 2 || !matches!(args[1].0.ty, Type::Range | Type::Instant | Type::Scalar) {
+fn rollups(args: &[Expr], parsed: Option<Mode>) -> Result<(Type, Option<Mode>)> {
+    if args.len() != 2 || !args[1].0.ty.series_input(parsed) {
         return Err("aggr_over_time requires function names and a range vector".into());
     }
     let names = if let Kind::Tuple(names) = &args[0].0.kind {

@@ -44,6 +44,11 @@ pub(super) fn is_name(op: &str) -> bool {
     )
 }
 
+pub(super) fn scalar_tuple_match(op: &str, rhs: &Expr) -> bool {
+    matches!(op, "==" | "!=")
+        && matches!(&rhs.0.kind, Kind::Tuple(v) if v.iter().all(|x| x.0.ty == Type::Scalar))
+}
+
 impl Binary {
     pub(super) fn concatenation(&self) -> bool {
         self.op == "+" && self.lhs.0.ty == Type::String && self.rhs.0.ty == Type::String
@@ -93,21 +98,14 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
             if !args[0].0.ty.series_input(parsed) {
                 return Err("unary operands must be scalar or instant vector".into());
             }
+            let convert = matches!(args[0].0.ty, Type::Range | Type::String | Type::Tuple);
             Ok(Expr::new(
                 Kind::Unary(
                     if op == "negate" { "-" } else { "+" }.into(),
                     args[0].clone(),
                 ),
-                if matches!(args[0].0.ty, Type::Range | Type::String) {
-                    Type::Instant
-                } else {
-                    args[0].0.ty
-                },
-                if matches!(args[0].0.ty, Type::Range | Type::String) {
-                    Some(Mode::MetricsQl)
-                } else {
-                    None
-                },
+                if convert { Type::Instant } else { args[0].0.ty },
+                convert.then_some(Mode::MetricsQl),
             ))
         }
         "+" if args.len() == 2 && args.iter().all(|a| a.0.ty == Type::String) => Ok(Expr::new(
@@ -127,8 +125,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
         "+" | "-" | "*" | "/" | "%" | "^" | "atan2" | "default" | "if" | "ifnot" | "==" | "!="
         | ">" | "<" | ">=" | "<=" | "and" | "or" | "unless" | "</" | ">/" => {
             arity(2)?;
-            let tuple_match = matches!(op, "==" | "!=")
-                && matches!(&args[1].0.kind, Kind::Tuple(v) if v.iter().all(|x| x.0.ty==Type::Scalar));
+            let tuple_match = scalar_tuple_match(op, &args[1]);
             if args
                 .iter()
                 .enumerate()
@@ -140,7 +137,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
                 || tuple_match
                 || args
                     .iter()
-                    .any(|e| matches!(e.0.ty, Type::Range | Type::String))
+                    .any(|e| matches!(e.0.ty, Type::Range | Type::String | Type::Tuple))
                 || set_operator(op) && args.iter().any(|e| e.0.ty != Type::Instant);
             let prom_only = matches!(op, "</" | ">/");
             if prom_only && (args[0].0.ty != Type::Instant || vm_only) {

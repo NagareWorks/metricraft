@@ -93,6 +93,7 @@ pub(super) struct TypeChecks<'a> {
     propagation: matchers::propagation::Pending<'a>,
     filter_slots: HashMap<*const Expr, Vec<(&'a Expr, usize)>>,
     checked_labels: HashSet<*const super::Node>,
+    checked_tuples: HashSet<*const super::Node>,
     // Key by declaration slot, not signature: two edited definitions can
     // share their signature but impose different constraints on arguments.
     argument_requirements: HashMap<(*const Expr, usize), matchers::Requirements>,
@@ -129,6 +130,15 @@ impl<'a> TypeChecks<'a> {
     fn use_binding(&mut self, scopes: &[Scope<'a>], value: &'a Expr) -> Result<()> {
         if self.deferred.contains(&(value as *const Expr)) {
             self.defer(scopes)?;
+        }
+        Ok(())
+    }
+
+    // A moved reference resolves in its destination scope. Check each
+    // actual tuple once, whether supplied by a binding or a call argument.
+    fn check_union(&mut self, value: &Expr) -> Result<()> {
+        if self.checked_tuples.insert(Arc::as_ptr(&value.0)) && value.singleton_tuple().is_some() {
+            return Err("a single parenthesized item is not a series union".into());
         }
         Ok(())
     }
@@ -488,6 +498,11 @@ impl Template {
                                 if called {
                                     return Err(format!("cannot call WITH parameter {name:?}"));
                                 }
+                                if ty == Type::Tuple && params.types.is_none() {
+                                    return Err(
+                                        "a series union requires a typed WITH parameter".into()
+                                    );
+                                }
                                 if params.types.as_ref().is_some_and(|types| types[i] != ty) {
                                     return Err(format!("wrong parameter type for {name:?}"));
                                 }
@@ -499,6 +514,9 @@ impl Template {
                                 bindings.iter().rev().find(|(key, _)| key == name)
                             {
                                 checks.use_binding(scopes, value)?;
+                                if ty == Type::Tuple {
+                                    checks.check_union(value)?;
+                                }
                                 if let Kind::Template(Self::Definition(p, _)) = &value.0.kind {
                                     let expected = if p.primary(args) {
                                         Some(value.0.ty)
@@ -518,6 +536,12 @@ impl Template {
                                             "invalid template call {name:?}: signature mismatch"
                                         ));
                                     }
+                                    if p.types.is_some() {
+                                        for arg in args.iter().filter(|arg| arg.0.ty == Type::Tuple)
+                                        {
+                                            checks.check_union(arg)?;
+                                        }
+                                    }
                                     checks.check_arguments(scopes, value, args, budget)?;
                                     checks.propagate_arguments(scopes, value, args, budget)?;
                                     checks.check_call_fragments(scopes, value, args, budget)?;
@@ -530,7 +554,9 @@ impl Template {
                                 } else if called {
                                     return Err(format!("invalid template call {name:?}"));
                                 }
-                                if (ty == Type::String) != (value.0.ty == Type::String) {
+                                if (ty == Type::String) != (value.0.ty == Type::String)
+                                    || ty == Type::Tuple && value.0.ty != Type::Tuple
+                                {
                                     return Err(format!(
                                         "reference {name:?} has the wrong declared type"
                                     ));

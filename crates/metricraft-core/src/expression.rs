@@ -328,9 +328,7 @@ impl Expr {
             "duration_literal" if args.is_empty() => literals::duration_expr(a),
             "numeric_literal" if args.is_empty() => literals::numeric(a),
             "range_expr" | "subquery_expr" | "offset_expr" | "at_expr" | "anchored"
-            | "selector_or" | "smoothed" | "aggregate_limit" => {
-                syntax::apply(op, args, syntax_mode)
-            }
+            | "selector_or" | "smoothed" | "aggregate_limit" => syntax::apply(op, args, parsed),
             "selector" => {
                 if !args.len().is_multiple_of(2) {
                     return Err("from_labels requires label/value pairs".into());

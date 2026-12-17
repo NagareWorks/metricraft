@@ -502,7 +502,9 @@ pub(super) fn check_bound_names<'a>(
         name_filter |= matcher.label.as_ref() == "__name__";
         capture.filtered |= matcher.label.as_ref() != "__name__" || matcher.op != "=";
         if matcher.op == "=" && matcher.label.as_ref() == "__name__" {
-            prepend(Cow::Borrowed(&matcher.value))?;
+            let name = std::str::from_utf8(&matcher.value)
+                .map_err(|_| "MetricsQL metric name requires UTF-8")?;
+            prepend(Cow::Borrowed(name))?;
         }
         current = matcher.previous.as_deref();
     }

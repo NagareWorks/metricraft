@@ -127,7 +127,7 @@ fn malformed_or_semantically_invalid_queries_fail_without_raw_fallbacks() {
 }
 
 #[test]
-fn unsupported_and_dialect_errors_are_explicit() {
+fn dialect_errors_are_explicit() {
     assert_eq!(
         Expr::parse("WITH (x = up) x", Mode::PromQl)
             .unwrap_err()
@@ -138,12 +138,19 @@ fn unsupported_and_dialect_errors_are_explicit() {
         Expr::parse("median(up)", Mode::PromQl).unwrap_err().kind,
         ParseErrorKind::Dialect
     );
-    assert_eq!(
-        Expr::parse(r#"up{job="\xff"}"#, Mode::PromQl)
-            .unwrap_err()
-            .kind,
-        ParseErrorKind::Unsupported
-    );
+}
+
+#[test]
+fn byte_value_alternations_use_the_prometheus_literal_path() {
+    let expr = Expr::parse(r#"{job!~"\377|"}"#, Mode::PromQl).unwrap();
+    assert_eq!(expr.build(Mode::PromQl).unwrap(), r#"{job!~"\xff\x7c"}"#);
+    assert!(expr.build(Mode::MetricsQl).is_err());
+    for invalid in [r#"{job=~"\xff|"}"#, r#"up{job=~".*\xff"}"#] {
+        assert_eq!(
+            Expr::parse(invalid, Mode::PromQl).unwrap_err().kind,
+            ParseErrorKind::Validation
+        );
+    }
 }
 
 #[test]

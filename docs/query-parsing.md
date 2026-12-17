@@ -204,7 +204,15 @@ The node keeps the string type and exposes the original bytes as
 `"\xc3\xa9"` still decodes to `"é"` and has a `value` field. Use text
 for label names. Prometheus can parse an escaped byte string in a
 function argument and reject it later if the function needs a valid
-label name. Literal matcher fields still require UTF-8.
+label name.
+
+**Unreleased.** Both modes preserve escaped bytes in literal `=` and `!=`
+matcher values. For example, `up{job="\377"}` renders as `up{job="\xff"}`.
+Prometheus also accepts non-UTF-8 regex values consisting only of literal
+alternatives, such as `up{job=~"\xff|api"}`. An empty alternative still
+matches the empty label. A pattern such as `".*\xff"` requires RE2 and fails.
+MetricsQL needs UTF-8 for regex patterns and the SDK currently requires it
+for exact metric names in that mode.
 
 **Unreleased.** RE2 treats `a{01}` as literal text and `\12` as an octal
 escape. An empty quoted block can change which operator a quantifier

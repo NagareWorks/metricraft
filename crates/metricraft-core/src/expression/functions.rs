@@ -69,6 +69,12 @@ pub(super) fn vm_unary_transform(name: &str) -> bool {
     )
 }
 
+// A change of argument series type cannot change these calls' return
+// type. Keep label and function-name positions out of that inference.
+pub(super) fn series_arguments(name: &str) -> bool {
+    fixed_signature(name).is_some_and(|(types, ..)| !types.contains(&Type::String))
+}
+
 fn fixed_signature(name: &str) -> Option<Signature> {
     use Type::*;
     Some(match name {

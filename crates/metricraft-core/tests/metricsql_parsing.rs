@@ -1559,6 +1559,22 @@ fn exact_name_bytes_are_preserved_in_every_alternative() {
 }
 
 #[test]
+fn mixed_arithmetic_uses_the_actual_argument_types() {
+    for (source, expected) in [
+        (r#"WITH(f(x)=x+1) f(2)+f(up[5m])"#, ["scalar", "instant"]),
+        (r#"WITH(f(x)=x+x) f("a")+f(2)"#, ["string", "scalar"]),
+        (r#"WITH(f(x)=sum(x)) f(up)+f(2)"#, ["instant", "instant"]),
+    ] {
+        let tree = parse(source);
+        let calls = tree.at_path(&[1]).unwrap().children();
+        assert_eq!([calls[0].value_type(), calls[1].value_type()], expected);
+        let text = tree.build(Mode::MetricsQl).unwrap();
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+        assert!(tree.build(Mode::PromQl).is_err());
+    }
+}
+
+#[test]
 fn vm_unary_transforms_retain_mixed_argument_types() {
     for source in [
         r#"abs("s")"#,

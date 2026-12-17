@@ -34,7 +34,7 @@ impl Expr {
 /// of each observed call. Only the first signature types the shared body.
 #[derive(Debug)]
 pub(super) struct Signature {
-    names: Vec<String>,
+    names: Arc<[String]>,
     types: Option<Vec<Type>>,
     variants: Option<Box<signatures::Calls>>,
 }
@@ -42,7 +42,7 @@ pub(super) struct Signature {
 impl Signature {
     pub(super) fn inferred(names: Vec<String>, types: Vec<Type>) -> Self {
         Self {
-            names,
+            names: names.into(),
             types: Some(types),
             variants: None,
         }
@@ -648,7 +648,7 @@ pub(super) fn apply(op: &str, name: &str, kind: &str, args: &[Expr]) -> Result<E
                 return Err("duplicate template parameter".into());
             }
             let signature = Signature {
-                names: params,
+                names: params.into(),
                 types: None,
                 variants: None,
             };

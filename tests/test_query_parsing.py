@@ -65,6 +65,20 @@ def test_promql_nan_in_arithmetic_is_scoped_to_parsed_offsets():
         Q.from_metric("up").offset(original.at_path([1])).build("promql", features=features)
 
 
+@pytest.mark.parametrize("pattern, op", [
+    (r"a+\Q\E?", "!~"), ("a{00}", "=~"), (r"\12", "=~"),
+])
+def test_re2_matcher_roundtrip_and_empty_label_checks(pattern, op):
+    source = Q.parse(f"{{job{op}`{pattern}`}} + down")
+    edited = source.replace_at([1], Q.from_metric("other"), "promql")
+    matcher = source.at_path([0])
+    assert edited.at_path([0]).shares_node(matcher)
+    built = Q.from_labels().where("job", op, pattern).build("promql")
+    assert matcher.build("promql") == built
+    assert json.dumps(pattern) in built
+    assert Q.parse(edited.build("promql")).build("promql") == edited.build("promql")
+
+
 def test_parsed_query_composes_and_owns_its_source():
     source = 'rate(requests_total{job="api"}[5m])'
     parsed = Q.parse(source)

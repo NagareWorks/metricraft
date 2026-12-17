@@ -51,11 +51,7 @@ impl Selector {
             match op {
                 "=" => !value.is_empty(),
                 "!=" => value.is_empty(),
-                "=~" | "!~" => {
-                    let re = regex::Regex::new(&unquote_re2(value))
-                        .map_err(|e| format!("invalid selector regex: {e}"))?;
-                    re.is_match("") == (op == "!~")
-                }
+                "=~" | "!~" => super::parser::regex::matches_empty(value)? == (op == "!~"),
                 _ => unreachable!(),
             }
         } else {
@@ -126,58 +122,6 @@ impl Selector {
                 .saturating_add(usize::from(metric != 0 && self.matchers.is_some()))
         }
     }
-}
-
-// Translate Go/RE2 quoting and octal escapes for the empty-value check;
-// preserve the user's actual RE2
-// pattern in the emitted query. Escaped backslashes never open a quoted block.
-pub(super) fn unquote_re2(pattern: &str) -> String {
-    let mut result = String::with_capacity(pattern.len());
-    let mut chars = pattern.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            result.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('Q') => {
-                let mut literal = String::new();
-                while let Some(c) = chars.next() {
-                    // RE2 ends at the first \E, even in a run of backslashes.
-                    if c == '\\' && chars.peek() == Some(&'E') {
-                        chars.next();
-                        break;
-                    }
-                    literal.push(c);
-                }
-                result.push_str(&regex::escape(&literal));
-            }
-            Some(c @ '0'..='7') => {
-                let mut digits = String::from(c);
-                for _ in 0..2 {
-                    if chars.peek().is_some_and(|c| matches!(c, '0'..='7')) {
-                        digits.push(chars.next().unwrap());
-                    } else {
-                        break;
-                    }
-                }
-                if c == '0' || digits.len() == 3 {
-                    let value = u32::from_str_radix(&digits, 8).unwrap();
-                    result.push_str(&format!("\\x{{{value:x}}}"));
-                } else {
-                    // Leave nonzero short forms for the caller's regex validator.
-                    result.push('\\');
-                    result.push_str(&digits);
-                }
-            }
-            Some(c) => {
-                result.push('\\');
-                result.push(c);
-            }
-            None => result.push('\\'),
-        }
-    }
-    result
 }
 
 impl Drop for Matcher {

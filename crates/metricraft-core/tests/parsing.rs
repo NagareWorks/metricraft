@@ -355,31 +355,28 @@ fn replacement_characters_roundtrip_without_changing_label_values() {
 }
 
 #[test]
-fn regex_counts_with_re2_literal_semantics_are_explicitly_deferred() {
+fn re2_count_literals_and_quoted_repeats_keep_their_empty_match_behavior() {
     for count in ["00", "01", "0,01", "01,2", "00,", "00,01"] {
         let source = format!("{{job=~\"a{{{count}}}\"}}");
-        assert_eq!(
-            Expr::parse(&source, Mode::PromQl).unwrap_err().kind,
-            ParseErrorKind::Unsupported,
-            "{source}"
-        );
+        let expr = Expr::parse(&source, Mode::PromQl).unwrap();
+        assert_eq!(expr.build(Mode::PromQl).unwrap(), source);
     }
-}
-
-#[test]
-fn empty_re2_quotes_are_explicitly_deferred() {
-    for source in [
-        r#"up{job=~`\Q\E`}"#,
-        r#"up{job=~`\Q`}"#,
-        r#"{job!~`a+\Q\E?`}"#,
-        r#"{job=~`a+\Q\E?`}"#,
-        r#"up{job=~`a*\Q\E*`}"#,
+    for (pattern, matches_empty) in [
+        (r"\Q\E", true),
+        (r"\Q", true),
+        (r"a+\Q\E?", true),
+        (r"a*\Q\E*", true),
+        (r"a+\Q\E+", false),
+        (r"\12", false),
     ] {
-        assert_eq!(
-            Expr::parse(source, Mode::PromQl).unwrap_err().kind,
-            ParseErrorKind::Unsupported,
-            "{source}"
-        );
+        for op in ["=~", "!~"] {
+            let source = format!("{{job{op}`{pattern}`}}");
+            assert_eq!(
+                Expr::parse(&source, Mode::PromQl).is_ok(),
+                matches_empty == (op == "!~"),
+                "{source}"
+            );
+        }
     }
 }
 

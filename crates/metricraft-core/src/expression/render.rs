@@ -4,6 +4,18 @@ use super::templates::{Signature, Template, TypeChecks};
 use super::{comparison, identifier, quote, quote_len, Expr, Kind, Mode, Result, Type};
 use std::fmt::{self, Write};
 
+pub(super) fn byte_string_len(bytes: &[u8]) -> usize {
+    bytes.len().saturating_mul(4).saturating_add(2)
+}
+
+fn quote_bytes(bytes: &[u8], out: &mut String) {
+    out.push('"');
+    for byte in bytes {
+        write!(out, "\\x{byte:02x}").unwrap();
+    }
+    out.push('"');
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Complexity {
     /// Expanded occurrences, including matchers. This is not unique node count.
@@ -589,7 +601,7 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
             }
             Part::StringGroup => (1, 0),
             Part::Quoted(s) => (quote_len(s), 0),
-            Part::ByteString(bytes) => (bytes.len().saturating_mul(4).saturating_add(2), 0),
+            Part::ByteString(bytes) => (byte_string_len(bytes), 0),
             Part::Label(s, true) => (quote_len(s), 0),
             Part::Label(s, false) => {
                 let base = label_size(s, Mode::PromQl);
@@ -647,10 +659,16 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
                     .map_or(0, |m| m.count)
                     .saturating_add(1),
             ),
-            Part::Selector(selector) | Part::InfoLabels(selector) => (
-                selector.output_bytes(),
-                selector.matchers.as_ref().map_or(0, |m| m.count),
-            ),
+            Part::Selector(selector) | Part::InfoLabels(selector) => {
+                let size = selector.output_bytes();
+                let prom = if selector.has_name_filter() && !selector.name.is_empty() {
+                    vm_bytes = Some(size);
+                    selector.body_bytes().saturating_add(2)
+                } else {
+                    size
+                };
+                (prom, selector.matchers.as_ref().map_or(0, |m| m.count))
+            }
             Part::Matcher(_) => unreachable!("matcher frames are emitted only by the renderer"),
             Part::RestoreSelectorFilters => {
                 unreachable!("filter frames are emitted only by the renderer")
@@ -780,13 +798,7 @@ pub(super) fn emit(
                 out.push('(');
             }
             Part::Quoted(s) => quote(s, &mut out),
-            Part::ByteString(bytes) => {
-                out.push('"');
-                for byte in bytes {
-                    write!(out, "\\x{byte:02x}").unwrap();
-                }
-                out.push('"');
-            }
+            Part::ByteString(bytes) => quote_bytes(bytes, &mut out),
             Part::LabelParameter(reference) => {
                 checks.label_parameter(&scopes, reference)?;
                 pending.push(Part::Child(reference));
@@ -827,7 +839,9 @@ pub(super) fn emit(
                             .into(),
                     );
                 }
-                let bare = !selector.name.is_empty() && identifier(&selector.name, true);
+                let bare = !selector.name.is_empty()
+                    && identifier(&selector.name, true)
+                    && !(mode == Mode::PromQl && selector.has_name_filter());
                 if bare {
                     out.push_str(&selector.name);
                 } else {
@@ -912,11 +926,22 @@ pub(super) fn emit(
                 }
             }
             Part::Matcher(matcher) => {
-                if matcher.op != "=" && matcher.label.as_ref() == "__name__" {
-                    checks.note_name_filter(&scopes);
-                }
-                if matcher.op == "=" && matcher.label.as_ref() == "__name__" {
-                    checks.check_capture(&scopes, &matcher.value, false)?;
+                let value = std::str::from_utf8(&matcher.value);
+                if mode == Mode::MetricsQl {
+                    if value.is_err() && matches!(matcher.op, "=~" | "!~") {
+                        return Err("invalid UTF-8 in MetricsQL regular expression".into());
+                    }
+                    if matcher.label.as_ref() == "__name__" {
+                        if matcher.op == "=" {
+                            checks.check_capture(
+                                &scopes,
+                                value.map_err(|_| "MetricsQL metric name requires UTF-8")?,
+                                false,
+                            )?;
+                        } else {
+                            checks.note_name_filter(&scopes);
+                        }
+                    }
                 }
                 if identifier(&matcher.label, false) {
                     out.push_str(&matcher.label);
@@ -924,7 +949,10 @@ pub(super) fn emit(
                     quote(&matcher.label, &mut out);
                 }
                 out.push_str(matcher.op);
-                quote(&matcher.value, &mut out);
+                match value {
+                    Ok(text) => quote(text, &mut out),
+                    Err(_) => quote_bytes(&matcher.value, &mut out),
+                }
             }
             Part::Child(expr)
             | Part::BoundAlternatives(expr, ..)

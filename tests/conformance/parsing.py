@@ -11,6 +11,9 @@ ROOT = Path(__file__).resolve().parents[2]
 PROMQL_FEATURES = ("promql-experimental-functions",) + FEATURES
 FLAGS = "--enable-feature=" + ",".join(PROMQL_FEATURES)
 POSITIVE = [
+    r'{__name__="up",__name__!="\xff"}',
+    r'up{job="\xff"}', r'up{job!="\xff"}', r'up{job=~"\xff|a"}',
+    r'{job!~"\xff|"}', r'{job=~"\xff"}', r'{__name__="\xff"}',
     r'"\xff"', r'"\377"', r'"\xc3\xa9"', r'"\xc3a\xa9"', r'"a\xfe\x22\x5c\000\xfe"',
     r'label_replace(up,"abc","\xff","job","(.*)")', r'label_join(up,"job","\xff","a","b")',
     r'count_values("\xff",up)', r'label_replace(up,"\xff","abc","job","(.*)")',
@@ -112,6 +115,8 @@ POSITIVE = [
     r'up{job=~`\p{L}+`}', r'up{job=~`\Qapi.+\E`}', r'up{job=~`\141`}',
 ]
 NEGATIVE = [
+    r'{job!="\xff"}', r'{job=~"\xff|"}', r'up{job=~".*\xff"}',
+    r'up{job=~"\xff|x\\+"}', r'up{__name__="\xff"}',
     r'"\400"', r'"\777"', r'"\xff" + up', r'"\xff" + "\xfe"',
     r'sum by ("\xff")(up)', r'up + on("\xff") other',
     r'up{job=~`(?--i:a)`}', r'up{job=~`(?i-)`}', r'up{job=~`(?i-m-s:abc)`}',
@@ -173,9 +178,7 @@ NEGATIVE = [
     r'up{job=~"(?x)ab"}', r'up{job=~"a{1001}"}', r'up{job=~`\1`}',
     r'up{job=~`\u0061`}', 'up[]', 'up[:]', r'up{job="\ud800"}', 'up\v+other',
 ]
-UNSUPPORTED = [
-    r'up{job="\xff"}',
-]
+UNSUPPORTED = []
 
 
 def _public_result(source, row, mode, features):
@@ -232,7 +235,9 @@ def check_rules(texts, path, valid, utf8_names=False):
         {"record": "parser_" + str(i), "expr": text} for i, text in enumerate(texts)
     ]}]}, ensure_ascii=False), encoding="utf-8")
     flags = FLAGS + (",promql-unquoted-utf8-names" if utf8_names else "")
-    process = subprocess.run(["promtool", flags, "check", "rules", "--lint=none", str(path)], capture_output=True, text=True, encoding="utf-8")
+    # RE2 diagnostics may include the rejected pattern's raw bytes.
+    process = subprocess.run(["promtool", flags, "check", "rules", "--lint=none", str(path)],
+                             capture_output=True, text=True, encoding="utf-8", errors="backslashreplace")
     if (process.returncode == 0) != valid:
         context = repr(texts) if len(texts) < 5 else str(len(texts)) + " queries"
         raise AssertionError("promtool acceptance differs: " + context + "\n" + process.stdout + process.stderr)
@@ -291,6 +296,8 @@ def check_names(directory):
 def check_results(directory):
     samples = lambda labels, value: [{"labels": labels, "value": value}]
     cases = [
+        (r'sum(requests_total{job!="\xff"})', samples("{}", 1800)),
+        (r'sum(requests_total{instance=~"\xff|a"})', samples("{}", 600)),
         (r'sum(label_replace(requests_total,"x","\xff","job","(.*)"))', samples("{}", 1800)),
         (r'sum(label_join(requests_total,"x","\xff","job","instance"))', samples("{}", 1800)),
         (r'sum(requests_total{instance=~`(?ii)A`})', samples("{}", 600)),

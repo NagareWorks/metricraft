@@ -886,6 +886,10 @@ SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
     r'"\xff"', r'"\377"', r'"\xc3\xa9"', r'"\xc3a\xa9"', r'"a\xfe\x22\x5c\000\xfe"',
     r'label_replace(up,"abc","\xff","job","(.*)")', r'label_join(up,"job","\xff","a","b")',
     r'count_values("\xff",up)', r'label_replace(up,"\xff","abc","job","(.*)")',
+    r'up{job="\xff"}', r'up{job!="\xff"}', r'up{job="\xff" or job="api"}',
+    r'up{__name__!="\xff"}',
+    r'WITH (f={env="x"}) up{f,job="\xff"}', r'WITH (s="api") up{job=s+"\xff"}',
+    r'up{job="\xc3"+"\xa9"}', r'up{job="\xff"+"a"}',
     r'"\xff" + "\xfe"', r'WITH (s="\xff") s', r'WITH (s="\xff") up{job=s}',
     r'alias(up,"\xff")', r'"\xc3" + "\xa9"',
     'sum by(job,job)(up)',
@@ -989,6 +993,7 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    r'up{job=~"\xff"}', r'up{job!~"\xff|api"}',
     '$__range', '$__interval_ms', '$__rate_interval_ms', '$__INTERVAL', '$job',
     'up[$__interval][1m]', 'up[$__rate_interval-1m]', 'up[1m:$__range]',
     'a + fill($__interval) b', '1h-$__interval', '1h$__rate_interval',

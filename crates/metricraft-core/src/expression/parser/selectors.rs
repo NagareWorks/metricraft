@@ -316,8 +316,9 @@ impl Parser<'_> {
                     return Err(self.error(Error::Syntax, "expected a label matcher"));
                 }
                 self.index += 1;
-                let concatenated = matches!(self.current().value, Value::String(_))
-                    && self.tokens[self.index + 1].text() == "+";
+                let concatenated =
+                    matches!(self.current().value, Value::String(_) | Value::Bytes(_))
+                        && self.tokens[self.index + 1].text() == "+";
                 if self.mode == Mode::MetricsQl
                     && (concatenated || matches!(self.current().value, Value::Word(_)))
                 {
@@ -333,8 +334,29 @@ impl Parser<'_> {
                         computed_name = true;
                     }
                     selector = self.matcher_expression(start, selector, &label, &op)?;
-                } else if matches!(self.current().value, Value::Bytes(_)) {
-                    return Err(self.error(Error::Unsupported, "non-UTF-8 literal matcher"));
+                } else if let Value::Bytes(value) = &self.current().value {
+                    if self.mode == Mode::MetricsQl && label == "__name__" && op == "=" {
+                        return Err(
+                            self.error(Error::Unsupported, "MetricsQL metric name requires UTF-8")
+                        );
+                    }
+                    has_name_filter |= label == "__name__";
+                    let value = value.clone();
+                    if let Kind::Selector(base) = &selector.0.kind {
+                        self.charge(label.len() + value.len() + 2)?;
+                        let next = base
+                            .with_value(&label, &op, &value)
+                            .map_err(|message| self.error(Error::Validation, message))?;
+                        self.index += 1;
+                        selector = self.checked_expr(
+                            start,
+                            self.tokens[self.index - 1].end,
+                            Expr::new(Kind::Selector(next), Type::Instant, None),
+                        )?;
+                    } else {
+                        let literal = self.byte_string(value)?;
+                        selector = self.checked_matcher(start, &label, &op, selector, literal)?;
+                    }
                 } else if let Value::String(value) = &self.current().value {
                     let value = value.clone();
                     let mut symbolic = false;

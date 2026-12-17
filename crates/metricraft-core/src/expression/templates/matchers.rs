@@ -294,7 +294,7 @@ impl<'a> TypeChecks<'a> {
                     self.validate()?;
                 }
                 Kind::String(_) => {}
-                Kind::ByteString(_) if op.is_none() => {}
+                Kind::ByteString(_) if !is_regex => {}
                 _ => return Err("matcher value requires string literals or WITH references".into()),
             }
             if is_regex {
@@ -325,7 +325,7 @@ fn modifier_names(expr: &Expr) -> bool {
         let Kind::Selector(s) = &value.0.kind else {
             return false;
         };
-        let mut name = s.name.as_ref();
+        let mut name = s.name.as_bytes();
         let mut current = s.matchers.as_deref();
         while let Some(m) = current {
             if m.label.as_ref() != "__name__"

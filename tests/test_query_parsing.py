@@ -130,6 +130,48 @@ def test_byte_string_arguments_survive_immutable_edits(mode):
     assert Q.parse(edited.build(mode), mode).build(mode) == edited.build(mode)
 
 
+@pytest.mark.parametrize("mode", ["promql", "metricsql"])
+def test_byte_matcher_keeps_selector_sharing_and_exact_budget(mode):
+    source = r'up{job="a\377\x00\""}'
+    text = r'up{job="\x61\xff\x00\x22"}'
+    leaf = Q.parse(source, mode)
+    assert leaf.build(mode, max_output_bytes=len(text)) == text
+    assert leaf.analyze()["complexity"]["output_bytes"] == len(text)
+    assert json.loads(leaf.to_debug_json())["matchers"][0]["value_hex"] == "61ff0022"
+    assert Q.parse(text, mode).build(mode) == text
+    with pytest.raises(ParseError) as error:
+        Q.parse(source, mode, max_output_bytes=len(text) - 1)
+    assert error.value.kind == "limit"
+    original = leaf + leaf
+    updated = original.replace_at([1], leaf.where_eq("zone", "us"), mode)
+    assert updated.at_path([0]).shares_node(leaf)
+    assert updated.analyze()["complexity"]["matcher_count"] == 2
+    assert updated.at_path([1]).build(mode) == text[:-1] + ',zone="us"}'
+    assert original.at_path([1]).build(mode) == text
+
+
+def test_byte_matcher_moves_metric_inside_braces_in_promql():
+    source = r'up{__name__!="\xff"}'
+    leaf = Q.parse(source, "metricsql")
+    for node, tail in [(leaf, "}"), (leaf.where_eq("zone", "eu"), ',zone="eu"}')]:
+        for mode, text in [("metricsql", source[:-1] + tail),
+                           ("promql", r'{__name__="up",__name__!="\xff"' + tail)]:
+            assert node.build(mode, max_output_bytes=len(text)) == text
+            assert Q.parse(text, mode).build(mode) == text
+            with pytest.raises(ValueError):
+                node.build(mode, max_output_bytes=len(text) - 1)
+
+
+def test_byte_matcher_rechecks_dialect_after_adding_filters():
+    for source in [r'{__name__="\xff"}', r'up{job=~"\xff|a"}']:
+        filtered = Q.parse(source).where_eq("zone", "eu")
+        assert Q.parse(filtered.build("promql")).build("promql") == filtered.build("promql")
+        with pytest.raises(ValueError):
+            filtered.build("metricsql")
+        with pytest.raises(ParseError):
+            Q.parse(source, "metricsql")
+
+
 def test_parsed_query_composes_and_owns_its_source():
     source = 'rate(requests_total{job="api"}[5m])'
     parsed = Q.parse(source)

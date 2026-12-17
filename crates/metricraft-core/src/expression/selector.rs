@@ -22,10 +22,11 @@ pub(super) struct Matcher {
     pub previous: Option<Arc<Matcher>>,
     pub label: Box<str>,
     pub op: &'static str,
-    pub value: Box<str>,
+    pub value: Box<[u8]>,
     pub bytes: usize,
     pub count: usize,
     pub excludes_empty: bool,
+    has_name_filter: bool,
 }
 
 impl Selector {
@@ -37,6 +38,10 @@ impl Selector {
     }
 
     pub fn with_matcher(&self, label: &str, op: &str, value: &str) -> Result<Self> {
+        self.with_value(label, op, value.as_bytes())
+    }
+
+    pub fn with_value(&self, label: &str, op: &str, value: &[u8]) -> Result<Self> {
         if !valid_name(label) {
             return Err("invalid label name".into());
         }
@@ -47,11 +52,27 @@ impl Selector {
             "!~" => "!~",
             _ => return Err("invalid matcher operator".into()),
         };
+        let text = std::str::from_utf8(value).ok();
+        // Prometheus skips RE2 for a literal or a disjunction of literals.
+        // A regex requiring compilation must have valid UTF-8 even on a
+        // named metric. The rendering pass rejects all byte regexes in VM.
+        if text.is_none()
+            && matches!(op, "=~" | "!~")
+            && value.iter().any(|b| br"\.+*?()[]{}^$".contains(b))
+        {
+            return Err("invalid UTF-8 in regular expression".into());
+        }
         let own_excludes_empty = if self.name.is_empty() {
             match op {
                 "=" => !value.is_empty(),
                 "!=" => value.is_empty(),
-                "=~" | "!~" => super::parser::regex::matches_empty(value)? == (op == "!~"),
+                "=~" | "!~" => {
+                    let empty = match text {
+                        Some(s) => super::parser::regex::matches_empty(s)?,
+                        None => value.split(|&b| b == b'|').any(<[u8]>::is_empty),
+                    };
+                    empty == (op == "!~")
+                }
                 _ => unreachable!(),
             }
         } else {
@@ -65,7 +86,7 @@ impl Selector {
             quote_len(label)
         })
         .saturating_add(op.len())
-        .saturating_add(quote_len(value));
+        .saturating_add(text.map_or_else(|| super::render::byte_string_len(value), quote_len));
         let (bytes, count) = match &self.matchers {
             Some(previous) => (
                 bytes.saturating_add(1).saturating_add(previous.bytes),
@@ -83,8 +104,15 @@ impl Selector {
                 bytes,
                 count,
                 excludes_empty,
+                has_name_filter: label == "__name__" || self.has_name_filter(),
             })),
         })
+    }
+
+    // PromQL only permits another __name__ matcher when the leading
+    // metric is written inside the braces. Keep chain extension O(1).
+    pub fn has_name_filter(&self) -> bool {
+        self.matchers.as_ref().is_some_and(|m| m.has_name_filter)
     }
 
     pub fn prom_valid(&self) -> bool {
@@ -111,15 +139,7 @@ impl Selector {
                 0
             })
         } else {
-            let metric = if self.name.is_empty() {
-                0
-            } else {
-                9usize.saturating_add(quote_len(&self.name))
-            };
-            metric
-                .saturating_add(matcher_bytes)
-                .saturating_add(2)
-                .saturating_add(usize::from(metric != 0 && self.matchers.is_some()))
+            self.body_bytes().saturating_add(2)
         }
     }
 }

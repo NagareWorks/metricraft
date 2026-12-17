@@ -43,6 +43,13 @@ impl Json {
         quote(value, &mut self.text);
         Ok(())
     }
+    fn hex(&mut self, bytes: &[u8]) -> fmt::Result {
+        self.write_char('"')?;
+        for byte in bytes {
+            write!(self, "{byte:02x}")?;
+        }
+        self.write_char('"')
+    }
     fn strings<'a>(&mut self, values: impl IntoIterator<Item = &'a str>) -> fmt::Result {
         self.write_char('[')?;
         for (i, value) in values.into_iter().enumerate() {
@@ -326,11 +333,8 @@ pub(super) fn inspect(
                         }
                     }
                     Kind::ByteString(bytes) => {
-                        out.write_str(",\"value_hex\":\"")?;
-                        for byte in bytes.iter() {
-                            write!(out, "{byte:02x}")?;
-                        }
-                        out.write_char('"')?;
+                        out.write_str(",\"value_hex\":")?;
+                        out.hex(bytes)?;
                     }
                     Kind::String(s)
                     | Kind::Call(s, _)
@@ -391,8 +395,16 @@ pub(super) fn inspect(
                 out.quoted(&m.label)?;
                 out.write_str(",\"op\":")?;
                 out.quoted(m.op)?;
-                out.write_str(",\"value\":")?;
-                out.quoted(&m.value)?;
+                match std::str::from_utf8(&m.value) {
+                    Ok(value) => {
+                        out.write_str(",\"value\":")?;
+                        out.quoted(value)?;
+                    }
+                    Err(_) => {
+                        out.write_str(",\"value_hex\":")?;
+                        out.hex(&m.value)?;
+                    }
+                }
                 out.write_str(",\"previous\":")?;
                 match &m.previous {
                     Some(p) => write!(out, "{}", matcher_ids[&Arc::as_ptr(p)])?,

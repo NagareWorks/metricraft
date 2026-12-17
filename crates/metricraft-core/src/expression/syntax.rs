@@ -687,7 +687,8 @@ pub(super) fn aggregate_limit(source: &Expr, limit: i64) -> Result<Expr> {
     ))
 }
 
-pub(super) fn apply(op: &str, args: &[Expr], syntax_mode: Mode) -> Result<Expr> {
+pub(super) fn apply(op: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Expr> {
+    let syntax_mode = parsed.unwrap_or(Mode::PromQl);
     let Some(source) = args.first() else {
         return Err(format!("{op} requires a source"));
     };
@@ -768,7 +769,8 @@ pub(super) fn apply(op: &str, args: &[Expr], syntax_mode: Mode) -> Result<Expr> 
                 && (matches!(
                     source.0.kind,
                     Kind::Range(..) | Kind::Extra(Extra::Range(..))
-                ) || op == "smoothed" && matches!(source.0.kind, Kind::Selector(_))) =>
+                ) || (op == "smoothed" || parsed == Some(Mode::PromQl))
+                    && matches!(source.0.kind, Kind::Selector(_))) =>
         {
             (
                 Extra::Suffix(

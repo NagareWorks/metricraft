@@ -57,21 +57,27 @@ impl Parser<'_> {
                             "range selector must directly follow a metric selector",
                         ));
                     }
-                    if matches!(&expr.0.kind, Kind::Offset(_, value) if value.parse::<f64>() == Ok(0.0))
-                        || matches!(&expr.0.kind, Kind::Extra(Extra::Suffix(_, _)))
-                    {
-                        return Err(self.error(Error::Unsupported, "time modifiers before a range are not supported; place them after the range"));
-                    }
+                    // These flags belong to the selector inside the matrix,
+                    // regardless of which side of the brackets they appear on.
+                    let selector = self.without_zero_offset(start, expr)?;
+                    let (source, suffix) = match &selector.0.kind {
+                        Kind::Extra(Extra::Suffix(child, op)) => (child.clone(), Some(*op)),
+                        _ => (selector, None),
+                    };
                     expr = if let Some(literal) = window.literal() {
-                        self.apply(start, "range", literal, "", &[expr])?
+                        self.apply(start, "range", literal, "", &[source])?
                     } else {
                         let window = window.into_expr(self)?;
-                        self.apply(start, "range_expr", "", "", &[expr, window])?
+                        self.apply(start, "range_expr", "", "", &[source, window])?
                     };
+                    if let Some(op) = suffix {
+                        expr = self.apply(start, op, "", "", &[expr])?;
+                    }
                 }
                 grouped = false;
             } else if self.eat("offset") {
                 let duration = self.offset_duration(depth + 1)?;
+                expr = self.without_zero_offset(start, expr)?;
                 expr = if let Some(literal) = duration.literal() {
                     self.apply(start, "offset", literal, "", &[expr])?
                 } else {
@@ -104,6 +110,31 @@ impl Parser<'_> {
         Ok(expr)
     }
 
+    // Prometheus rounds numeric seconds to nanoseconds. Zero leaves the
+    // offset slot unoccupied, even under an `@`. Preserve it on its own.
+    fn without_zero_offset(&mut self, start: usize, expr: Expr) -> Result<Expr> {
+        let (subject, at) = match &expr.0.kind {
+            Kind::At(child, time) => (child, Some(time)),
+            _ => (&expr, None),
+        };
+        if let Kind::Offset(child, value) = &subject.0.kind {
+            let seconds = super::super::literals::duration(value.trim_start_matches('-'), true);
+            if seconds.is_ok_and(|(s, _)| (s * 1e9).round() == 0.0) {
+                return match at {
+                    Some(time) => self.apply(
+                        start,
+                        "at",
+                        time.trim_end_matches("()"),
+                        "",
+                        std::slice::from_ref(child),
+                    ),
+                    None => Ok(child.clone()),
+                };
+            }
+        }
+        Ok(expr)
+    }
+
     fn suffix(&mut self, start: usize, expr: Expr, op: &str) -> Result<Expr> {
         // offset and @ decorate the same selector in PromQL regardless of order.
         // There can be at most one of each before this suffix.
@@ -126,6 +157,7 @@ impl Parser<'_> {
                 let inner = self.suffix(start, child.clone(), op)?;
                 self.apply(start, "offset_expr", "", "", &[inner, value.clone()])
             }
+            Kind::Extra(Extra::Suffix(_, current)) if *current == op => Ok(expr),
             _ => self.apply(start, op, "", "", &[expr]),
         }
     }

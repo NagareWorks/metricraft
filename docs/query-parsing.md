@@ -183,9 +183,15 @@ duplicates during expansion. In MetricsQL a matching label can also appear
 in `group_left` or `group_right`. PromQL rejects this overlap with `on`.
 Builder calls such as `.by("job", "job")` still reject duplicates.
 
-The parser rejects non-finite durations and
-non-UTF-8 bytes in strings. Place time modifiers after a range. For example,
-`up[5m] offset 0s` parses while `up offset 0s[5m]` fails.
+**Unreleased.** PromQL accepts `anchored` and `smoothed` on instant
+selectors and on either side of a range. Repeating the same modifier has
+no effect. For example, `up anchored[5m] anchored` renders as
+`up[5m] anchored`. A subquery keeps its inner modifier on the selector.
+Prometheus treats a literal offset that rounds to zero nanoseconds as
+unset, so `up offset 0s[5m]` renders as `up[5m]`. Nonzero offsets,
+computed offsets and `@` still have to follow the range.
+
+The parser rejects non-finite durations and non-UTF-8 bytes in strings.
 Regex validation currently supports a
 conservative RE2 subset: empty quoted blocks, leading-zero repetition counts,
 Unicode properties beyond general categories, nested or ambiguous bracket classes,

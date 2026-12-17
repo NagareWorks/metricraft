@@ -11,6 +11,29 @@ import pytest
 from metricraft import ParseError, QueryBuilder as Q
 
 
+@pytest.mark.parametrize("query, path, expected", [
+    ("up anchored anchored", [0], "other anchored"),
+    ("rate(up smoothed[5m] smoothed)", [0, 0, 0], "rate(other[5m] smoothed)"),
+    ("up offset 0s @ start() offset 1m", [0, 0], "other @ start() offset 1m"),
+])
+def test_promql_selector_modifiers_survive_path_edits(query, path, expected):
+    original = Q.parse(query + " + down")
+    changed = original.replace_at([0, *path], Q.from_metric("other"), mode="promql")
+    assert changed.build("promql") == f"({expected} + down)"
+    assert changed.at_path([1]).shares_node(original.at_path([1]))
+    assert original.at_path([0, *path]).build("promql") == "up"
+    assert Q.parse(changed.build("promql")).build("promql") == changed.build("promql")
+
+
+def test_promql_zero_offset_only_normalizes_when_needed():
+    assert Q.parse("up offset 0s").build("promql") == "up offset 0"
+    assert Q.parse("up offset 0s[5m]").build("promql") == "up[5m]"
+    with pytest.raises(ValueError):
+        Q.from_metric("up").anchored()
+    with pytest.raises(ValueError):
+        Q.parse("up anchored").build("metricsql")
+
+
 def test_parsed_query_composes_and_owns_its_source():
     source = 'rate(requests_total{job="api"}[5m])'
     parsed = Q.parse(source)

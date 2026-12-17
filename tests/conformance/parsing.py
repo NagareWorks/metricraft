@@ -11,6 +11,16 @@ ROOT = Path(__file__).resolve().parents[2]
 PROMQL_FEATURES = ("promql-experimental-functions",) + FEATURES
 FLAGS = "--enable-feature=" + ",".join(PROMQL_FEATURES)
 POSITIVE = [
+    'up offset 0[5m]', 'up smoothed[5m]',
+    'up anchored', 'up anchored anchored',
+    'up anchored[5m] anchored', 'up smoothed[5m:]',
+    'up anchored[5m:1m]', 'up anchored[1m+1s]',
+    'up offset 0s anchored[5m]', 'up offset -0s @ 120 offset 60s',
+    'up offset 0w offset (60s)', 'up[5m:] offset 0 offset 1m',
+    'up[2m] offset 0 offset -3m', 'up @ start() offset 0s offset 5s',
+    'up offset 4.99e-10[5m]', 'up offset 0[5m] offset 1m',
+    'up anchored @ 0 anchored', 'up[5m] smoothed offset 0 smoothed offset 2s',
+    'up smoothed offset 0s[5m] @ start() smoothed',
     'sum by(job,job)(up)',
     'sum without(zone,zone,job,zone)(up)',
     'sum by("job",job)(up)',
@@ -70,6 +80,12 @@ POSITIVE = [
     r'up{job=~`\p{L}+`}', r'up{job=~`\Qapi.+\E`}', r'up{job=~`\141`}',
 ]
 NEGATIVE = [
+    'up offset 5e-10[5m]', 'up offset (0s)[5m]',
+    'up @ 0[5m]', 'up offset 0s @ start()[5m]',
+    'up anchored[5m] smoothed', 'up smoothed anchored',
+    'up[5m:] anchored', 'up[5m] anchored[5m]',
+    '(up) anchored', 'up offset 1m offset 0s',
+    'up offset 0s @ 1 offset 1m @ 0',
     'up + on(job,job) group_left(job) down',
     'up + on(job) group_left(job) down',
     'up offset (1h) + down',
@@ -111,7 +127,6 @@ UNSUPPORTED = [
     'up{job=~"a{01}*"}',
     'up offset NaN', r'up{job=~`\12`}',
     r'up{job=~`(?ii)a`}', r'up{job=~`(?P<x>a)(?P<x>b)`}',
-    'up offset 0[5m]', 'up smoothed[5m]',
     r'up{job="\xff"}', r'up{job=~"[a&&b]"}', r'up{job=~`\p{Greek}`}',
 ]
 
@@ -229,6 +244,11 @@ def check_names(directory):
 def check_results(directory):
     samples = lambda labels, value: [{"labels": labels, "value": value}]
     cases = [
+        ('sum(requests_total anchored)', samples("{}", 1800)),
+        ('sum(rate(requests_total smoothed[5m] smoothed))', samples("{}", 3)),
+        ('sum(rate(requests_total anchored offset 0s[5m]))', samples("{}", 3)),
+        ('sum(requests_total offset 0 @ 120 offset 60s)', samples("{}", 180)),
+        ('sum(max_over_time(requests_total anchored[5m:1m]))', samples("{}", 1800)),
         ("vector(1 + 2 * 3)", samples("{}", 7)),
         ("vector(-2 ^ 2)", samples("{}", -4)),
         ("vector((-2) ^ 2)", samples("{}", 4)),
@@ -286,6 +306,8 @@ def check_results(directory):
 def check_extended_results(client, start, report, compare):
     # Compare parsed boundary modifiers using the running server's timestamps.
     inputs = [
+        ('before_range', 'sum(rate(mc_requests_total{job="api"} smoothed[5m] offset 1m smoothed))'),
+        ('zero_offset', 'sum(rate(mc_requests_total{job="api"} anchored offset 0s[5m] offset 1m))'),
         ('smoothed', 'sum(rate(mc_requests_total{job="api"}[5m] offset 1m smoothed))'),
         ('anchored', 'sum(rate(mc_requests_total{job="api"}[5m] @ ' + str(start + 600) + ' anchored))'),
         ('smoothed_start', 'sum(rate(mc_requests_total{job="api"}[5m] @ start() smoothed))'),

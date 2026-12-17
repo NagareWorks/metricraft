@@ -1,5 +1,6 @@
 //! Structured syntax extensions; no field is interpreted as a raw query fragment.
 use super::literals::DurationRule;
+use super::templates::{Names, Scope};
 use super::{Expr, Kind, Mode, Result, Type};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -367,6 +368,8 @@ pub(super) struct FilterCapture<'a> {
     opaque: bool,
     target: Option<&'a Expr>,
     literal: Option<&'a str>,
+    names: Names<'a>,
+    owner: Option<&'a Expr>,
     dynamic: bool,
     mixed: bool,
     bound: bool,
@@ -376,8 +379,13 @@ pub(super) struct FilterCapture<'a> {
 }
 
 impl<'a> FilterCapture<'a> {
-    pub(super) fn new(branches: usize) -> Self {
+    pub(super) fn new(branches: usize, expr: &Expr, scopes: &[Scope<'a>]) -> Self {
         Self {
+            owner: if branches == 1 {
+                super::templates::TypeChecks::metric_owner(scopes, expr)
+            } else {
+                None
+            },
             multiple: branches > 1,
             remaining: branches,
             ..Self::default()
@@ -399,6 +407,18 @@ impl<'a> FilterCapture<'a> {
         if self.shared && self.opaque {
             return Err("WITH binding would capture the filtered metric name".into());
         }
+        if self.remaining == 0
+            && self.names.defer(
+                self.owner,
+                scopes,
+                checks,
+                budget,
+                self.multiple && self.filtered,
+                self.shared,
+            )?
+        {
+            return Ok(());
+        }
         if self.remaining == 0 && self.bound && !self.mixed {
             if let Some(value) = self.target {
                 if let Some(name) = self.literal.filter(|_| self.conditional && !self.protected) {
@@ -415,7 +435,7 @@ impl<'a> FilterCapture<'a> {
                 if self.shared {
                     return Err("WITH binding would capture the filtered metric name".into());
                 }
-                checks.computed_selector(scopes, value, self.multiple && self.filtered)?;
+                checks.computed_selector(self.owner, value, self.multiple && self.filtered)?;
             }
         }
         Ok(())
@@ -467,7 +487,11 @@ pub(super) fn check_bound_names<'a>(
     let mut empty_name = false;
     use std::borrow::Cow;
     let mut next: Option<Cow<'a, [u8]>> = None;
-    let mut prepend = |name: Cow<'a, [u8]>| -> Result<()> {
+    let in_function = scopes.iter().any(Scope::parameterized);
+    let mut prepend = |name: Cow<'a, [u8]>, names: &mut Names<'a>| -> Result<()> {
+        if let (true, Cow::Borrowed(text)) = (in_function, &name) {
+            names.literal(text);
+        }
         if name.is_empty() {
             empty_name = true;
         } else {
@@ -496,7 +520,7 @@ pub(super) fn check_bound_names<'a>(
             if label == "__name__" {
                 if let Kind::ByteString(bytes) = &value.0.kind {
                     if *op == "=" {
-                        prepend(Cow::Borrowed(bytes))?;
+                        prepend(Cow::Borrowed(bytes), &mut capture.names)?;
                     }
                     continue;
                 }
@@ -504,8 +528,9 @@ pub(super) fn check_bound_names<'a>(
                     if *op == "=" {
                         if compare_names {
                             capture.dynamic = true;
-                            let actual = super::templates::computed_name(scopes, value, budget)?;
-                            prepend(Cow::Owned(actual))?;
+                            if let Some(actual) = capture.names.computed(scopes, value, budget)? {
+                                prepend(Cow::Owned(actual), &mut capture.names)?;
+                            }
                         } else {
                             capture.opaque = true;
                         }
@@ -519,7 +544,7 @@ pub(super) fn check_bound_names<'a>(
                         let previous = capture.literal.get_or_insert(name);
                         distinct_literal |= *previous != name;
                     }
-                    prepend(Cow::Borrowed(name.as_bytes()))?;
+                    prepend(Cow::Borrowed(name.as_bytes()), &mut capture.names)?;
                 }
             }
         }
@@ -529,12 +554,12 @@ pub(super) fn check_bound_names<'a>(
         name_filter |= matcher.label.as_ref() == b"__name__";
         capture.filtered |= matcher.label.as_ref() != b"__name__" || matcher.op != "=";
         if matcher.op == "=" && matcher.label.as_ref() == b"__name__" {
-            prepend(Cow::Borrowed(&matcher.value))?;
+            prepend(Cow::Borrowed(&matcher.value), &mut capture.names)?;
         }
         current = matcher.previous.as_deref();
     }
     if !selector.name.is_empty() {
-        prepend(Cow::Borrowed(selector.name.as_bytes()))?;
+        prepend(Cow::Borrowed(selector.name.as_bytes()), &mut capture.names)?;
     }
     // An explicit empty exact matcher survives deduplication alongside
     // a nonempty name. An omitted leading metric contributes no matcher.
@@ -547,6 +572,9 @@ pub(super) fn check_bound_names<'a>(
                 checks.filter_parameters(scopes, reference, &mut capture.parameters, budget)?;
             }
         }
+    }
+    if in_function {
+        capture.names.end_branch(name_filter);
     }
     capture.mixed |= distinct_literal || name_filter && !exact;
     capture.finish_branch(scopes, checks, budget)

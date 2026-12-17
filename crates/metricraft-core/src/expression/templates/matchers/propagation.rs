@@ -1,12 +1,12 @@
 //! A shared list can block propagation of a sibling's metric name. Keep
 //! the unresolved slots until a caller supplies their actual filters.
 use super::{
-    binding, regex::Budget, resolve_name, syntax::Extra, Expr, Kind, Requirements, Result, Scope,
+    binding, regex::Budget, resolve_slot, syntax::Extra, Expr, Kind, Requirements, Result, Scope,
     Target, TypeChecks,
 };
 use std::collections::HashMap;
 
-type Slot<'a> = (&'a Expr, usize);
+pub(super) type Slot<'a> = (&'a Expr, usize);
 pub(in crate::expression) type Pending<'a> = HashMap<*const Expr, Vec<Condition<'a>>>;
 pub(in crate::expression) struct Condition<'a> {
     metric: Target<'a>,
@@ -62,7 +62,7 @@ impl<'a> TypeChecks<'a> {
         filters: Vec<Slot<'a>>,
         budget: &mut Budget,
     ) -> Result<()> {
-        let metric = resolve_name(scopes, name, true).ok_or("unbound conditional metric")?;
+        let metric = resolve_slot(scopes, name, true).ok_or("unbound conditional metric")?;
         self.defer_metric(
             scopes,
             Condition {
@@ -82,6 +82,7 @@ impl<'a> TypeChecks<'a> {
     ) -> Result<()> {
         if pending.filters.is_empty() {
             return self.require_target(
+                scopes,
                 Some(pending.metric),
                 Requirements {
                     metric: true,
@@ -90,6 +91,13 @@ impl<'a> TypeChecks<'a> {
                     ..Requirements::default()
                 },
             );
+        }
+        if let Target::Value(target) = pending.metric {
+            if self.dynamic_names.contains(&(target as *const Expr)) {
+                return self
+                    .patterns
+                    .require_single(scopes, target, pending.filters, pending.bare);
+            }
         }
         charge(budget, pending.filters.len() + 1)?;
         for scope in scopes.iter().rev() {
@@ -152,6 +160,26 @@ impl<'a> TypeChecks<'a> {
         }
     }
 
+    pub(super) fn forward_filters(
+        &self,
+        scopes: &[Scope<'a>],
+        decl: &Expr,
+        args: &'a [Expr],
+        slots: &[Slot<'a>],
+        budget: &mut Budget,
+    ) -> Result<Option<Vec<Slot<'a>>>> {
+        charge(budget, slots.len() + 1)?;
+        let mut filters = Vec::new();
+        for &(owner, index) in slots {
+            if !std::ptr::eq(owner, decl) {
+                filters.push((owner, index));
+            } else if self.name_argument(scopes, &args[index], &mut filters, budget)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(filters))
+    }
+
     pub(in crate::expression) fn propagate_arguments(
         &mut self,
         scopes: &[Scope<'a>],
@@ -163,16 +191,12 @@ impl<'a> TypeChecks<'a> {
         let Some(conditions) = self.propagation.remove(&key) else {
             return Ok(());
         };
-        'condition: for condition in &conditions {
-            charge(budget, condition.filters.len() + 1)?;
-            let mut filters = Vec::new();
-            for &(owner, index) in &condition.filters {
-                if !std::ptr::eq(owner, decl) {
-                    filters.push((owner, index));
-                } else if self.name_argument(scopes, &args[index], &mut filters, budget)? {
-                    continue 'condition;
-                }
-            }
+        for condition in &conditions {
+            let Some(filters) =
+                self.forward_filters(scopes, decl, args, &condition.filters, budget)?
+            else {
+                continue;
+            };
             let mut bare = condition.bare;
             let metric = match condition.metric {
                 Target::Parameter(owner, index) if std::ptr::eq(owner, decl) => {

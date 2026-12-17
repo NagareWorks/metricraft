@@ -390,8 +390,8 @@ again. For example, `WITH (a=ABS(up), ABS(x)=down, f(y)=y) f(a)`
 expands to `down`. The typed AST rejects this capture. Changing the
 declaration to `abs(x)=down` keeps the original `ABS(up)` call.
 An edit that would turn a metric or built-in call into a parameter reference fails.
-Computed exact `__name__` matchers are rejected in typed scopes because
-the resulting metric name could refer to a parameter.
+A computed `__name__` can refer to a selector. If the name would turn a
+selector into a scalar or string parameter instead, the typed AST rejects it.
 String-valued `WITH` bodies render without parentheses so VM can substitute them.
 
 PromQL rejects `WITH`.
@@ -604,10 +604,22 @@ even for an empty string. During a build, this budget uses `max_output_bytes`.
 
 An exact metric name can refer to a string binding, as in
 `WITH (s="api") {__name__=s+"_total"}`. When a branch computes its name,
-VM determines the common name after substitution. Typed scopes reject
-computed exact names that could capture a parameter. Regular expressions
+VM determines the common name after substitution. Regular expressions
 such as `WITH (r="http_.*") {__name__=~r}` can also use string parameters.
 An explicit metric and exact name filters must agree within each `or` branch.
+
+**Unreleased.** In `WITH (f(s)={__name__=s+"_total"}) f("requests")`,
+the call selects `requests_total`. Editing the argument changes just that
+call. The same definition can serve multiple calls, each checked against
+the bindings visible at its declaration. For example, the following query
+selects `up`. The inner declaration of `m` is visible only at the call site.
+
+```metricsql
+WITH (m=up, f(s)={__name__=s}) WITH (m=down) f("m")
+```
+
+In `WITH (f(x,s)={__name__=s}) f(1,"x")`, VM would return the number `1`.
+Parsing or editing to this form fails because the selector would change type.
 
 **Unreleased.** VM substitutes strings before it removes parentheses.
 In `WITH (s="api", t=("db")) up{job=s}`, the group around `"db"` has

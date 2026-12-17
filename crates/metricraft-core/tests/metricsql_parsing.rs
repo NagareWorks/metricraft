@@ -187,6 +187,22 @@ fn computed_string_aliases_charge_repeated_and_empty_fragments() {
 }
 
 #[test]
+fn repeated_metric_name_arguments_consume_the_substitution_budget() {
+    let source = format!(r#"WITH(f(s)={{__name__=s+s+s}}) f("{}")"#, "a".repeat(96));
+    let expr = parse(&source);
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    let mut options = ParseOptions::default();
+    options.build.limits.max_output_bytes = text.len();
+    let err = Expr::parse_with_options(&source, Mode::MetricsQl, options).unwrap_err();
+    assert_eq!(err.kind, ParseErrorKind::Limit);
+    assert!(expr
+        .build_with_options(Mode::MetricsQl, options.build)
+        .unwrap_err()
+        .contains("max_output_bytes"));
+}
+
+#[test]
 fn computed_names_are_charged_before_concatenating() {
     let source = format!(r#"WITH (s="{}") {{__name__=s+s+s}}"#, "a".repeat(96));
     let expr = parse(&source);

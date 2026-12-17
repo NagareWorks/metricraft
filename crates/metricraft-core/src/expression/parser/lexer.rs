@@ -9,6 +9,7 @@ pub(super) enum Value<'a> {
     Number(&'a str),
     VmInterval(&'static str),
     String(String),
+    Bytes(std::sync::Arc<[u8]>),
     Symbol(&'a str),
     End,
 }
@@ -63,7 +64,10 @@ pub(super) fn lex(
             match string(source, start, c, mode) {
                 Ok((value, end)) => {
                     pos = end;
-                    Value::String(value)
+                    match String::from_utf8(value) {
+                        Ok(text) => Value::String(text),
+                        Err(error) => Value::Bytes(error.into_bytes().into()),
+                    }
                 }
                 // A valid VM label may have escapes that a string cannot
                 // decode. Leave that decision to the identifier context.
@@ -268,7 +272,7 @@ fn string(
     start: usize,
     quote: char,
     mode: Mode,
-) -> Result<(String, usize), ParseError> {
+) -> Result<(Vec<u8>, usize), ParseError> {
     let mut bytes = Vec::new();
     let mut pos = start + 1;
     let error = |end, message| ParseError::new(start, end, message);
@@ -293,16 +297,7 @@ fn string(
                     "escaped raw-string delimiters are not supported",
                 ));
             }
-            return String::from_utf8(bytes)
-                .map(|value| (value, pos))
-                .map_err(|_| {
-                    ParseError::kind(
-                        ParseErrorKind::Unsupported,
-                        start,
-                        pos,
-                        "non-UTF-8 string bytes cannot be represented by the AST",
-                    )
-                });
+            return Ok((bytes, pos));
         }
         if c != '\\' || quote == '`' {
             if mode == Mode::MetricsQl && quote == '`' && c == '\r' {

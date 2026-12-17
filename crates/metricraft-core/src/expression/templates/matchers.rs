@@ -80,6 +80,7 @@ impl<'a> TypeChecks<'a> {
                 arg.0.kind,
                 Kind::Number(_)
                     | Kind::String(_)
+                    | Kind::ByteString(_)
                     | Kind::Selector(_)
                     | Kind::Extra(syntax::Extra::Duration(_) | syntax::Extra::TemplateNumber(..))
             ) && !matches!(
@@ -265,9 +266,11 @@ impl<'a> TypeChecks<'a> {
         &mut self,
         scopes: &[Scope<'a>],
         value: &'a Expr,
-        is_regex: bool,
+        // None is a join prefix, not a label matcher.
+        op: Option<&str>,
         budget: &mut regex::Budget,
     ) -> Result<()> {
+        let is_regex = matches!(op, Some("=~" | "!~"));
         // Resolve only regex fragments. Equality needs no expanded string.
         let concatenated = matches!(value.0.kind, Kind::Binary(_));
         let mut pieces = Vec::new();
@@ -291,6 +294,7 @@ impl<'a> TypeChecks<'a> {
                     self.validate()?;
                 }
                 Kind::String(_) => {}
+                Kind::ByteString(_) if op.is_none() => {}
                 _ => return Err("matcher value requires string literals or WITH references".into()),
             }
             if is_regex {

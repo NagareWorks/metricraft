@@ -49,6 +49,7 @@ enum Kind {
     Selector(Selector),
     Number(f64),
     String(String),
+    ByteString(Arc<[u8]>),
     Tuple(Vec<Expr>),
     Extra(Extra),
     Template(templates::Template),

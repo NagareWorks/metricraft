@@ -89,7 +89,7 @@ pub(super) fn construct(name: &str, args: &[Expr]) -> Result<Expr> {
             }
             if matches!(args[0].0.kind, Kind::String(_)) {
                 labels(&args[..1], false)?;
-            } else {
+            } else if !matches!(args[0].0.kind, Kind::ByteString(_)) {
                 vm = true;
             }
         } else if args[0].0.ty != Type::Scalar {

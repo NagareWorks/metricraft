@@ -197,7 +197,14 @@ offset instead. Prometheus rejects a non-finite result at evaluation time,
 but `up offset ((NaN)^0)` evaluates with a one-second offset. Windows,
 steps, timestamps and new builder offsets still require finite values.
 
-The parser rejects non-UTF-8 bytes in strings.
+**Unreleased.** String expressions can contain escaped bytes that do not
+form UTF-8. For example, `"\377"` renders as `"\xff"` in both modes.
+The node keeps the string type and exposes the original bytes as
+`value_hex` in `to_debug_json()`. A valid UTF-8 sequence such as
+`"\xc3\xa9"` still decodes to `"é"` and has a `value` field. Use text
+for label names. Prometheus can parse an escaped byte string in a
+function argument and reject it later if the function needs a valid
+label name. Literal matcher fields still require UTF-8.
 
 **Unreleased.** RE2 treats `a{01}` as literal text and `\12` as an octal
 escape. An empty quoted block can change which operator a quantifier

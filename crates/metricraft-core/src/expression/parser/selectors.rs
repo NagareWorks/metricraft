@@ -23,7 +23,9 @@ impl Parser<'_> {
             Value::Word(value) if super::names::valid(value, grouping && !extended, extended) => {
                 (*value).to_owned()
             }
-            Value::String(_) | Value::QuotedIdent(_) if self.mode == Mode::MetricsQl => {
+            Value::String(_) | Value::Bytes(_) | Value::QuotedIdent(_)
+                if self.mode == Mode::MetricsQl =>
+            {
                 // A quoted label uses unescapeIdent even for backticks.
                 let token = self.current();
                 let at = token.start + 1;
@@ -257,7 +259,7 @@ impl Parser<'_> {
             let at = self.current().start;
             let quoted = matches!(
                 self.current().value,
-                Value::String(_) | Value::QuotedIdent(_)
+                Value::String(_) | Value::Bytes(_) | Value::QuotedIdent(_)
             );
             let label = self.label(false)?;
             let standalone =
@@ -331,6 +333,8 @@ impl Parser<'_> {
                         computed_name = true;
                     }
                     selector = self.matcher_expression(start, selector, &label, &op)?;
+                } else if matches!(self.current().value, Value::Bytes(_)) {
+                    return Err(self.error(Error::Unsupported, "non-UTF-8 literal matcher"));
                 } else if let Value::String(value) = &self.current().value {
                     let value = value.clone();
                     let mut symbolic = false;
@@ -426,7 +430,7 @@ impl Parser<'_> {
             // VM's parseStringExpr leaves unary + for the RHS if the next
             // token starts a call, selector or non-string operand.
             match self.tokens[self.index + 1].value {
-                Value::String(_) => {}
+                Value::String(_) | Value::Bytes(_) => {}
                 Value::Word(_) | Value::Escaped(_)
                     if !matches!(self.tokens[self.index + 2].text(), "(" | "{") => {}
                 _ => break,
@@ -445,6 +449,12 @@ impl Parser<'_> {
     }
 
     fn matcher_term(&mut self, pattern: &mut Option<String>) -> Result<Expr> {
+        if let Value::Bytes(bytes) = &self.current().value {
+            if pattern.is_some() {
+                return Err(self.error(Error::Unsupported, "non-UTF-8 regex fragment"));
+            }
+            return self.byte_string(bytes.clone());
+        }
         if let Value::String(value) = &self.current().value {
             let start = self.current().start;
             let value = value.clone();

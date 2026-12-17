@@ -4,7 +4,19 @@ import subprocess
 
 from parsing import ROOT, native
 
+KEEP_NAMES = [
+    'abs(up) keep_metric_names', 'rate(a[5m]) KEEP_METRIC_NAMES',
+    'a + b keep_metric_names * c', 'a + b * c keep_metric_names',
+    'a + ((-b)) keep_metric_names', 'a + (+(-b)) keep_metric_names',
+    'a + (+b*c) keep_metric_names', 'a + (b+c) keep_metric_names', 'a + ((b+c)) keep_metric_names',
+    'a + (abs(b)) keep_metric_names', 'a + abs(b) keep_metric_names keep_metric_names',
+    'a + on(job) group_left(zone) b offset 5m keep_metric_names',
+    '(a + b) keep_metric_names[5m]', 'abs(a) keep_metric_names offset 1m',
+    'a + -WITH (m=b) m keep_metric_names * d', 'keep_metric_names + 1',
+]
+
 WITH_EXPRESSIONS = [
+    'WITH (m=up) abs(m) keep_metric_names',
     'WITH (s=WITH (inner=up) "api") up{job=~s}',
     'WITH (s=WITH(p="api") p) up{job=~s}',
     'WITH (s=WITH(p="api") p+".*") up{job=~s}',
@@ -786,7 +798,7 @@ WITH_EXPRESSIONS = [
     'WITH (s = "outer") ("a" + (WITH (s = "inner") s)) + s',
 ]
 
-POSITIVE = WITH_EXPRESSIONS + [
+POSITIVE = WITH_EXPRESSIONS + KEEP_NAMES + [
     'sum by(job)(rate(requests_total{status=~"5.."})) > 100',
     'rate(up)', 'increase(up)', 'abs(up,)', 'sum(up,) by(job,)',
     'avg_over_time((a + b)[5m])', 'up[5m:2i]', 'up[:1m]', 'up[:]',
@@ -855,6 +867,9 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'a + -b * c keep_metric_names keep_metric_names',
+    'up keep_metric_names', '(abs(up)) keep_metric_names', '((a+b)) keep_metric_names',
+    'a + -b keep_metric_names offset 1m', 'a+b keep_metric_names[5m]',
     'WITH (s=WITH(p="[") p) up{job=~s}',
     'WITH(p="[",s=WITH(q=p) q) WITH(p="a") up{job=~s}',
     'WITH(s=WITH(p="a") p+"[") up{job=~s}',
@@ -1175,7 +1190,11 @@ UNSUPPORTED = [
     'WITH (f(x)=abs(x)) f(up)+f("s")',
     'WITH (m={}) m{job="api"}',
     'a + fill_left(0) fill_right(-1) b',
-    'abs(up) keep_metric_names',
+    'WITH (f(x)=abs(x)) a + f(up) keep_metric_names',
+    'alias(up,"other") keep_metric_names', 'ttf(up) keep_metric_names',
+    'ru(free,total) keep_metric_names', 'range_median(up) keep_metric_names',
+    'start() keep_metric_names', 'end() keep_metric_names',
+    'a + b @ end() keep_metric_names', '(-b) keep_metric_names',
     'up offset 1h-5m', '1MiB', '0x1E+2',
     'up[$__interval]',
     'up @ +1700000000 offset 1h', 'up @ -1 offset 1h', 'up @ +1[5m]',
@@ -1242,7 +1261,7 @@ def check(env):
     for (source, text, reference), result in zip(normalized, rendered):
         if not result['ok']:
             failures.append((source, text, result))
-        elif source in WITH_EXPRESSIONS and result['expanded'] != reference['expanded']:
+        elif (source in WITH_EXPRESSIONS or source in KEEP_NAMES) and result['expanded'] != reference['expanded']:
             failures.append((source, text, reference['expanded'], result['expanded']))
     assert not failures, failures
     print('Native MetricsQL parsing: {} valid roundtrips, {} invalid, {} unsupported, {} capture witnesses.'.format(
@@ -1282,6 +1301,8 @@ def check_results(client, start, report, compare):
         ('sum(mc_temperature) if mc_missing', []),
         ('sum(mc_temperature) ifnot mc_missing', [({}, 40)]),
         ('sum(mc_temperature offset 2m)', [({}, 34)]),
+        ('abs(mc_temperature) keep_metric_names', None),
+        ('mc_temperature + 1 keep_metric_names * 2', None),
         ('sum(mc_temperature @ {})'.format(start + 7 * 60), [({}, 31)]),
         ('sum((mc_temperature @ {}) offset 2m)'.format(start + 7 * 60), [({}, 31)]),
         ('sum((mc_temperature offset 1m) offset 1m)', [({}, 34)]),

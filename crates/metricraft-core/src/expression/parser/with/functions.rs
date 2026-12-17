@@ -79,7 +79,13 @@ impl<'a> Parser<'a> {
         let Some(slot) = self.vm_binding(name)? else {
             return Ok(None);
         };
-        self.vm_template_at(slot, start, name, depth)
+        let call = self.vm_template_at(slot, start, name, depth)?;
+        // VM discards this suffix during substitution. It must never
+        // silently attach to an enclosing binary expression instead.
+        if call.is_some() && self.is("keep_metric_names") {
+            return Err(self.error(Error::Unsupported, "keep_metric_names on a WITH call"));
+        }
+        Ok(call)
     }
 
     pub(in super::super) fn vm_template_at(

@@ -303,8 +303,7 @@ impl Parser<'_> {
                     return Err(self.error(Error::Syntax, "duplicate metric name"));
                 }
                 // VM resolves quoted shorthand through its default WITH bindings first.
-                if self.mode == Mode::MetricsQl
-                    && matches!(label.as_str(), "ru" | "ttf" | "range_median" | "alias")
+                if self.mode == Mode::MetricsQl && super::super::templates::default_template(&label)
                 {
                     return Err(
                         self.error(Error::Validation, "built-in template requires arguments")

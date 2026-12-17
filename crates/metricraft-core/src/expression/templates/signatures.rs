@@ -76,11 +76,26 @@ impl Output {
                 {
                     pending.extend([(&b.lhs, contributes), (&b.rhs, contributes)]);
                 }
-                Kind::Call(name, args) if super::super::functions::vm_unary_transform(name) => {
+                Kind::Call(name, args) => {
+                    let folded;
+                    let keyword = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+                        folded = name.to_ascii_lowercase();
+                        folded.as_str()
+                    } else {
+                        name.as_str()
+                    };
+                    if matches!(keyword, "clamp" | "clamp_min" | "clamp_max" | "round") {
+                        vector |= contributes;
+                        pending.extend(args.iter().map(|arg| (arg, false)));
+                        continue;
+                    }
+                    if !super::super::functions::vm_unary_transform(keyword) {
+                        return None;
+                    }
                     // Each transform has a fixed result type. A direct parameter
                     // may carry VM string samples or a range, but using it in
                     // arithmetic elsewhere still requires a numeric argument.
-                    vector |= contributes && name != "scalar";
+                    vector |= contributes && keyword != "scalar";
                     let mut arg = &args[0];
                     while let Kind::Parenthesized(inner) = &arg.0.kind {
                         arg = inner;
@@ -98,12 +113,6 @@ impl Output {
                         Kind::String(_) | Kind::ByteString(_) => {}
                         _ => pending.push((arg, false)),
                     }
-                }
-                Kind::Call(name, args)
-                    if matches!(name.as_str(), "clamp" | "clamp_min" | "clamp_max" | "round") =>
-                {
-                    vector |= contributes;
-                    pending.extend(args.iter().map(|arg| (arg, false)));
                 }
                 _ => return None,
             }

@@ -345,25 +345,21 @@ impl Parser<'_> {
                 self.index += 1;
                 self.number(start, &value)
             }
-            Value::Escaped(name) => {
-                let name = name.clone();
+            token @ (Value::Word(_) | Value::Escaped(_)) => {
+                let (name, escaped) = match token {
+                    Value::Word(word) => ((*word).to_owned(), false),
+                    Value::Escaped(name) => (name.clone(), true),
+                    _ => unreachable!(),
+                };
                 self.index += 1;
-                if self.is("(") {
-                    if let Some(call) = self.vm_template_call(start, &name, depth)? {
-                        return Ok(call);
+                if escaped && !self.is("(") {
+                    if let Some(reference) = self.vm_reference(start, &name)? {
+                        return Ok(reference);
                     }
-                    return Err(self.error(Error::Unsupported, "escaped built-in function name"));
+                    return self.selector(start, &name);
                 }
-                if let Some(reference) = self.vm_reference(start, &name)? {
-                    return Ok(reference);
-                }
-                self.selector(start, &name)
-            }
-            Value::Word(word) => {
-                let name = (*word).to_owned();
                 let keyword = name.to_ascii_lowercase();
-                self.index += 1;
-                if matches!(keyword.as_str(), "inf" | "nan") {
+                if !escaped && matches!(keyword.as_str(), "inf" | "nan") {
                     return self.apply(start, "number", &keyword, "", &[]);
                 }
                 if self.mode == Mode::PromQl
@@ -380,7 +376,8 @@ impl Parser<'_> {
                     ));
                 }
                 // In VM, limit_ratio is an ordinary case-sensitive template name.
-                let aggregate = aggregation::is_name(&keyword)
+                let aggregate = !escaped
+                    && aggregation::is_name(&keyword)
                     && (self.mode == Mode::PromQl || keyword != "limit_ratio");
                 let call = self.is("(") || aggregate && (self.is("by") || self.is("without"));
                 if call && !self.bindings.is_empty() {
@@ -390,18 +387,8 @@ impl Parser<'_> {
                         if let Some(slot) = self.vm_binding(&keyword)? {
                             return self.vm_shadowed_aggregate(slot, start, &keyword, depth);
                         }
-                        // The normalized name has already been checked.
-                        if name != keyword && self.vm_binding(&name)?.is_some() {
-                            return Err(self
-                                .error(Error::Unsupported, "WITH binding conflicts with a call"));
-                        }
-                    } else {
-                        if let Some(expr) = self.vm_template_call(start, &name, depth)? {
-                            return Ok(expr);
-                        }
-                        if !super::super::clock_name(&name) {
-                            self.vm_check_call(&name, &keyword)?;
-                        }
+                    } else if let Some(expr) = self.vm_template_call(start, &name, depth)? {
+                        return Ok(expr);
                     }
                 }
                 if aggregate && call {
@@ -486,7 +473,9 @@ impl Parser<'_> {
                                 "unknown MetricsQL template",
                             ));
                         }
-                        let function = if vm && !super::super::clock_name(&name) {
+                        // VM resolves ordinary calls by exact name, including
+                        // calls expanded again under a later WITH binding.
+                        let function = if vm && !self.in_with && !super::super::clock_name(&name) {
                             &keyword
                         } else {
                             &name

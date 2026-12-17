@@ -1,7 +1,6 @@
 //! Lexically scoped MetricsQL WITH values and functions. All names are validated.
 use super::render::Part;
 use super::{Expr, Kind, Mode, Result, Type};
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -101,26 +100,20 @@ pub(super) struct TypeChecks<'a> {
     earlier_params: HashSet<&'a str>,
     modifier_labels: HashSet<&'a str>,
     // The value stays true only when every spelling names a typed function.
-    function_only: HashMap<Cow<'a, str>, bool>,
+    function_only: HashMap<&'a str, bool>,
     // Likewise all calls must be lexical, even across nested WITH blocks.
     lexical_only: HashMap<&'a str, bool>,
 }
 
 impl<'a> TypeChecks<'a> {
-    // VM may re-expand an alias as a call argument after another binding
-    // enters scope. Built-ins other than clocks normalize to lowercase,
-    // so check both declaration orders without expanding any alias.
+    // VM re-expands call arguments under earlier parameters. The parser
+    // has already normalized aggregates. Ordinary calls retain their case.
     fn binding(&mut self, name: &'a str, function: bool) {
-        let key = if !super::clock_name(name) && name.bytes().any(|b| b.is_ascii_uppercase()) {
-            Cow::Owned(name.to_ascii_lowercase())
-        } else {
-            Cow::Borrowed(name)
-        };
-        if let Some(&lexical) = self.lexical_only.get(key.as_ref()) {
+        if let Some(&lexical) = self.lexical_only.get(name) {
             self.shadow(name, function && lexical);
         }
         self.function_only
-            .entry(key)
+            .entry(name)
             .and_modify(|only| *only &= function)
             .or_insert(function);
     }
@@ -356,10 +349,9 @@ impl<'a> TypeChecks<'a> {
                         }
                         self.use_binding(scopes, value)?;
                         if call {
-                            self.captured = Some(name);
-                        } else {
-                            self.captured_metric = Some(name);
+                            return Err(format!("WITH binding would capture {name:?}"));
                         }
+                        self.captured_metric = Some(name);
                         return self.validate();
                     }
                 }
@@ -437,10 +429,14 @@ impl Template {
                 // Escape calls that would start an aggregate or WITH block.
                 if numeric_keyword(name)
                     || kind.is_call() && name.eq_ignore_ascii_case("with")
-                    || matches!(kind, ReferenceKind::InferredCall | ReferenceKind::ValueCall)
-                        && super::aggregation::NAMES
-                            .iter()
-                            .any(|a| a.eq_ignore_ascii_case(name))
+                    || matches!(
+                        kind,
+                        ReferenceKind::InferredCall
+                            | ReferenceKind::ValueCall
+                            | ReferenceKind::DeferredCall
+                    ) && super::aggregation::NAMES
+                        .iter()
+                        .any(|a| a.eq_ignore_ascii_case(name))
                 {
                     emit(Text("\\"));
                 }

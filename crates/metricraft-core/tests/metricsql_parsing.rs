@@ -397,6 +397,26 @@ fn unused_templates_are_checked_after_explicit_calls() {
 }
 
 #[test]
+fn string_operators_keep_parser_only_coercions_and_byte_counts() {
+    for (source, op) in [
+        (r#""a" == bool "b""#, "=="),
+        (r#"up * "s""#, "*"),
+        (r#"-"a""#, "negate"),
+        (r#""a" or "b""#, "or"),
+    ] {
+        let expr = parse(source);
+        let text = expr.build(Mode::MetricsQl).unwrap();
+        assert_eq!(
+            expr.complexity_for(Mode::MetricsQl).output_bytes,
+            text.len()
+        );
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+        assert!(Expr::apply(op, "", "", &expr.children()).is_err());
+        assert!(expr.build(Mode::PromQl).is_err());
+    }
+}
+
+#[test]
 fn mixed_addition_stays_out_of_promql_and_builder_math() {
     for source in [r#"1+"api""#, r#""api"+(up[1m])"#, r#"up[1m]+"api""#] {
         let expr = parse(source);

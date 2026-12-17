@@ -565,9 +565,20 @@ the unmodified call name to disambiguate it. The parser preserves grouping
 and limits as call metadata through edits. VM ignores them when it
 substitutes the local function. For example, `WITH (sum(x)=x) sum by(job)(up) limit 2`
 expands to `up`. Empty aggregate calls like `sum()` can be
-parsed and edited. The parser also preserves mixed addition such as
-`WITH (s="api") up + s`. A backend can reject these expressions during
-evaluation even when the syntax is valid.
+parsed and edited.
+
+**Unreleased.** In MetricsQL, adding two strings concatenates them. Comparing
+two strings gives a scalar. For example, `"api" == bool "api"` yields 1
+and `"worker" < bool "api"` yields 0. Other series operations treat
+strings as NaN samples, so `sum(up) * "api"` returns no samples.
+The parser preserves both operands and any modifiers for editing.
+PromQL and new builder operations still require their usual operand types.
+
+A bare name immediately after a literal and `+` is a string fragment.
+Use `"api" + (up)` for a series operand. A modifier also ends the fragment.
+For example, `WITH (s="a" + on() "pi") up{job=s}` matches the job `api`.
+Keep modifiers in the binding, outside the matcher. Escape a reference that
+would otherwise be read as a modifier, as in `WITH (fill="s") up or \fill`.
 
 A window or offset can refer to a nonnegative number or duration binding,
 as in `WITH (w=5m) rate(requests_total[w] offset w)`. Each bound modifier

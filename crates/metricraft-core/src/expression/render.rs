@@ -261,7 +261,7 @@ fn is_with(value: &Expr) -> bool {
 pub(super) struct StringEdges {
     // Number of expression escapes omitted when the initial run of
     // bare names is consumed by VM's string-fragment parser.
-    numeric_prefix: usize,
+    fragment_escapes: usize,
     names_only: bool,
     leading_escape: bool,
     trailing_literal: bool,
@@ -285,7 +285,7 @@ impl StringEdges {
             Kind::Template(Template::Reference(name, _, kind)) if !kind.is_call() => {
                 let bare = super::parser::names::valid(name, true, true);
                 Self {
-                    numeric_prefix: usize::from(super::templates::numeric_keyword(name)),
+                    fragment_escapes: usize::from(super::templates::numeric_keyword(name)),
                     names_only: bare,
                     leading_escape: !bare,
                     ..Self::default()
@@ -299,20 +299,27 @@ impl StringEdges {
         self.group_lhs || self.group_rhs || ambiguous_operand(rhs, Position::Right)
     }
 
-    pub(super) fn join(lhs: &Expr, rhs: &Expr) -> Self {
+    pub(super) fn join(lhs: &Expr, rhs: &Expr, modified: bool) -> Self {
         let left = Self::of(lhs);
         let right = Self::of(rhs);
-        let group_rhs = left.trailing_literal && right.leading_escape;
+        // A modifier ends the raw string fragment before the right operand.
+        let names_continue = !modified && left.names_only;
+        let literal_continues = !modified && left.trailing_literal;
+        let group_rhs = literal_continues && right.leading_escape;
         Self {
-            numeric_prefix: if left.names_only {
-                left.numeric_prefix.saturating_add(right.numeric_prefix)
+            fragment_escapes: if names_continue {
+                left.fragment_escapes
+                    .saturating_add(right.fragment_escapes)
+                    .saturating_add(usize::from(
+                        right.names_only && escape_operand(rhs, Position::Right, false),
+                    ))
             } else {
-                left.numeric_prefix
+                left.fragment_escapes
             },
-            names_only: left.names_only && right.names_only,
-            leading_escape: left.leading_escape || left.names_only && right.leading_escape,
+            names_only: names_continue && right.names_only,
+            leading_escape: left.leading_escape || names_continue && right.leading_escape,
             trailing_literal: !group_rhs
-                && (right.trailing_literal || right.names_only && left.trailing_literal),
+                && (right.trailing_literal || right.names_only && literal_continues),
             // A terminal WITH may supply a raw string. Delimit the whole
             // left operand only when a following sibling would enter its scope.
             trailing_with: right.trailing_with && !group_rhs,
@@ -326,13 +333,31 @@ fn fragment_bytes(expr: &Expr, bytes: usize) -> usize {
     if bytes == usize::MAX {
         return bytes;
     }
-    bytes - StringEdges::of(expr).numeric_prefix
+    bytes - StringEdges::of(expr).fragment_escapes
 }
 
+#[derive(Clone, Copy)]
 enum Position {
     Left,
     Right,
     AfterJoin,
+}
+
+fn modifier_name(name: &str, position: Position) -> bool {
+    !matches!(position, Position::Left)
+        && ([
+            "fill",
+            "fill_left",
+            "fill_right",
+            "bool",
+            "on",
+            "ignoring",
+            "group_left",
+            "group_right",
+        ]
+        .iter()
+        .any(|word| name.eq_ignore_ascii_case(word))
+            || matches!(position, Position::AfterJoin) && name.eq_ignore_ascii_case("prefix"))
 }
 
 fn ambiguous_operand(value: &Expr, position: Position) -> bool {
@@ -365,7 +390,7 @@ fn ambiguous_operand(value: &Expr, position: Position) -> bool {
     // from substituting the concatenation into a string parameter.
     if !matches!(position, Position::Left) {
         while let Kind::Binary(binary) = &first.0.kind {
-            if binary.lhs.0.ty != Type::String || binary.rhs.0.ty != Type::String {
+            if !binary.concatenation() {
                 break;
             }
             first = &binary.lhs;
@@ -373,29 +398,22 @@ fn ambiguous_operand(value: &Expr, position: Position) -> bool {
     }
     match &first.0.kind {
         Kind::Template(Template::Reference(name, _, kind)) if kind.is_call() => {
-            // Unlike fill(), prefix() is only a modifier immediately after
-            // group_left or group_right. Ordinary string addition needs it bare.
-            !matches!(position, Position::Left)
-                && ([
-                    "fill",
-                    "fill_left",
-                    "fill_right",
-                    "bool",
-                    "on",
-                    "ignoring",
-                    "group_left",
-                    "group_right",
-                ]
-                .iter()
-                .any(|word| name.eq_ignore_ascii_case(word))
-                    || matches!(position, Position::AfterJoin)
-                        && name.eq_ignore_ascii_case("prefix"))
+            // A direct string reference can be escaped without grouping.
+            (value.0.ty != Type::String || !matches!(value.0.kind, Kind::Template(_)))
+                && modifier_name(name, position)
         }
         Kind::Template(Template::Reference(name, ..)) => {
             first.0.ty != Type::String && !identifier(name, true)
         }
         _ => false,
     }
+}
+
+// The expression spelling may need an extra backslash on the RHS.
+fn escape_operand(value: &Expr, position: Position, fragment: bool) -> bool {
+    value.0.ty == Type::String
+        && matches!(&value.0.kind, Kind::Template(Template::Reference(name, _, kind))
+            if (!fragment || kind.is_call()) && modifier_name(name, position))
 }
 
 fn operand<'a>(
@@ -406,6 +424,11 @@ fn operand<'a>(
     emit: &mut impl FnMut(Part<'a>),
 ) {
     let ambiguous = ambiguous_operand(value, position);
+    // VM resolves raw fragments before stripping parentheses. Escape
+    // modifier-like names in operand position, but never in a bare fragment.
+    if !group && escape_operand(value, position, fragment) {
+        emit(Part::Text("\\"));
+    }
     if group || ambiguous {
         emit(if value.0.ty == Type::String {
             Part::StringGroup
@@ -473,6 +496,65 @@ pub(super) fn offset_parts<'a>(child: &'a Expr, window: Part<'a>, emit: &mut imp
     emit(window);
 }
 
+fn modifiers<'a>(binary: &'a super::Binary, mut emit: impl FnMut(Part<'a>)) -> Position {
+    use Part::*;
+    if binary.return_bool {
+        emit(Text(" bool"));
+    }
+    for (name, values) in [binary.matching.as_deref(), binary.grouping.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        emit(Text(" "));
+        emit(Text(name));
+        emit(Text(" ("));
+        if name.starts_with("group_") && binary.extra.as_ref().is_some_and(|x| x.copy_all) {
+            emit(Text("*"));
+        } else {
+            labels(values, &mut emit);
+        }
+        emit(Text(")"));
+    }
+    if let Some(extra) = &binary.extra {
+        if let Some(prefix) = &extra.prefix {
+            emit(Text(" prefix "));
+            match prefix {
+                super::JoinPrefix::Literal(s) => emit(Quoted(s)),
+                super::JoinPrefix::Expression(expr) => {
+                    emit(Fragment(expr));
+                    // A final + name followed by ( or { starts the RHS
+                    // in VM. A literal terminator keeps the name inside
+                    // the prefix even if an edit changes the RHS shape.
+                    if matches!(&expr.0.kind, Kind::Binary(b) if !matches!(b.rhs.0.kind, Kind::String(_) | Kind::ByteString(_)))
+                    {
+                        emit(Text(" + \"\""));
+                    }
+                }
+            }
+        }
+        for (name, value) in extra.fills() {
+            if let Some(value) = value {
+                emit(Text(" "));
+                emit(Text(name));
+                emit(Text("("));
+                emit(Number(value));
+                emit(Text(")"));
+            }
+        }
+    }
+    emit(Text(" "));
+    if binary.grouping.is_some()
+        && binary
+            .extra
+            .as_ref()
+            .is_none_or(|extra| extra.prefix.is_none())
+    {
+        Position::AfterJoin
+    } else {
+        Position::Right
+    }
+}
+
 fn parts<'a>(kind: &'a Kind, mode: Mode, fragment: bool, mut emit: impl FnMut(Part<'a>)) {
     use Part::*;
     match kind {
@@ -527,7 +609,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, fragment: bool, mut emit: impl FnMut(Pa
             emit(Text(")"));
         }
         Kind::Binary(binary) => {
-            if binary.lhs.0.ty == Type::String && binary.rhs.0.ty == Type::String {
+            if binary.concatenation() {
                 // String concatenations flatten, so either side may acquire
                 // a following sibling when nested inside another concatenation.
                 let left = StringEdges::of(&binary.lhs);
@@ -538,12 +620,14 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, fragment: bool, mut emit: impl FnMut(Pa
                     fragment,
                     &mut emit,
                 );
-                emit(Text(" + "));
+                emit(Text(" +"));
+                let position = modifiers(binary, &mut emit);
                 operand(
                     &binary.rhs,
                     binary.strings.group_rhs,
-                    Position::Right,
-                    !binary.strings.group_rhs
+                    position,
+                    !binary.modified()
+                        && !binary.strings.group_rhs
                         && (left.trailing_literal || fragment && left.names_only),
                     &mut emit,
                 );
@@ -566,70 +650,17 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, fragment: bool, mut emit: impl FnMut(Pa
             let group_left = protect_sign
                 || protect_offset
                 || is_with(&binary.lhs)
-                || binary.lhs.0.ty == Type::String && StringEdges::of(&binary.lhs).trailing_with;
+                // A flattened addition must stay together before a product.
+                || binary.lhs.0.ty == Type::String && matches!(binary.lhs.0.kind, Kind::Binary(_));
             operand(&binary.lhs, group_left, Position::Left, false, &mut emit);
             emit(Text(" "));
             emit(Text(&binary.op));
-            if binary.return_bool {
-                emit(Text(" bool"));
-            }
-            for (name, values) in [binary.matching.as_deref(), binary.grouping.as_deref()]
-                .into_iter()
-                .flatten()
-            {
-                emit(Text(" "));
-                emit(Text(name));
-                emit(Text(" ("));
-                if name.starts_with("group_") && binary.extra.as_ref().is_some_and(|x| x.copy_all) {
-                    emit(Text("*"));
-                } else {
-                    labels(values, &mut emit);
-                }
-                emit(Text(")"));
-            }
-            if let Some(extra) = &binary.extra {
-                if let Some(prefix) = &extra.prefix {
-                    emit(Text(" prefix "));
-                    match prefix {
-                        super::JoinPrefix::Literal(s) => emit(Quoted(s)),
-                        super::JoinPrefix::Expression(expr) => {
-                            emit(Fragment(expr));
-                            // A final + name followed by ( or { starts the RHS
-                            // in VM. A literal terminator keeps the name inside
-                            // the prefix even if an edit changes the RHS shape.
-                            if matches!(&expr.0.kind, Kind::Binary(b) if !matches!(b.rhs.0.kind, Kind::String(_) | Kind::ByteString(_)))
-                            {
-                                emit(Text(" + \"\""));
-                            }
-                        }
-                    }
-                }
-                for (name, value) in extra.fills() {
-                    if let Some(value) = value {
-                        emit(Text(" "));
-                        emit(Text(name));
-                        emit(Text("("));
-                        emit(Number(value));
-                        emit(Text(")"));
-                    }
-                }
-            }
-            emit(Text(" "));
-            let position = if binary.grouping.is_some()
-                && binary
-                    .extra
-                    .as_ref()
-                    .is_none_or(|extra| extra.prefix.is_none())
-            {
-                Position::AfterJoin
-            } else {
-                Position::Right
-            };
+            let position = modifiers(binary, &mut emit);
             // A literal-led string consumes a following bare name as a
             // fragment. Delimit the vector operand even after replacement.
             // A bare string reference after vector + can also start a
             // modifier. Keep literal-led string concatenation unchanged.
-            let protect_rhs = binary.lhs.0.ty == Type::String
+            let protect_rhs = binary.lhs.0.ty == Type::String && binary.rhs.0.ty != Type::String
                 || binary.rhs.0.ty == Type::String
                     && match &binary.rhs.0.kind {
                         Kind::Binary(_) => true,
@@ -655,9 +686,14 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, fragment: bool, mut emit: impl FnMut(Pa
         }
         Kind::Unary(sign, child) => {
             emit(Text(sign));
-            emit(Text("("));
-            emit(Child(child));
-            emit(Text(")"));
+            // WITH keeps string groups. Reuse a group on the next parse.
+            if child.0.ty == Type::String && matches!(child.0.kind, Kind::Parenthesized(_)) {
+                emit(Child(child));
+            } else {
+                emit(Text("("));
+                emit(Child(child));
+                emit(Text(")"));
+            }
         }
         Kind::Subquery {
             child,

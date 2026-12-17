@@ -44,30 +44,21 @@ pub(super) fn is_name(op: &str) -> bool {
     )
 }
 
-// VM accepts a numeric expression plus a string in its expression grammar. This is
-// parser-only syntax, separate from string concatenation and builder math.
-pub(super) fn vm_string_sum(lhs: &Expr, rhs: &Expr) -> Option<Expr> {
-    if !matches!(
-        (lhs.0.ty, rhs.0.ty),
-        (Type::String, Type::Instant | Type::Range | Type::Scalar)
-            | (Type::Instant | Type::Range | Type::Scalar, Type::String)
-    ) {
-        return None;
+// VM evaluates a string as a series of NaNs outside string addition
+// and comparison. Only the parser and edits of parsed operations opt in.
+fn operand(ty: Type, parsed: Option<Mode>) -> bool {
+    matches!(ty, Type::Scalar | Type::Instant | Type::Range)
+        || ty == Type::String && parsed == Some(Mode::MetricsQl)
+}
+
+impl Binary {
+    pub(super) fn concatenation(&self) -> bool {
+        self.op == "+" && self.lhs.0.ty == Type::String && self.rhs.0.ty == Type::String
     }
-    Some(Expr::new(
-        Kind::Binary(Binary {
-            strings: Default::default(),
-            op: "+".into(),
-            lhs: lhs.clone(),
-            rhs: rhs.clone(),
-            return_bool: false,
-            matching: None,
-            grouping: None,
-            extra: None,
-        }),
-        Type::Instant,
-        Some(Mode::MetricsQl),
-    ))
+
+    pub(super) fn modified(&self) -> bool {
+        self.matching.is_some() || self.grouping.is_some() || self.extra.is_some()
+    }
 }
 
 pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Expr> {
@@ -106,7 +97,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
         }
         "negate" | "positive" => {
             arity(1)?;
-            if !matches!(args[0].0.ty, Type::Scalar | Type::Instant | Type::Range) {
+            if !operand(args[0].0.ty, parsed) {
                 return Err("unary operands must be scalar or instant vector".into());
             }
             Ok(Expr::new(
@@ -114,12 +105,12 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
                     if op == "negate" { "-" } else { "+" }.into(),
                     args[0].clone(),
                 ),
-                if args[0].0.ty == Type::Range {
+                if matches!(args[0].0.ty, Type::Range | Type::String) {
                     Type::Instant
                 } else {
                     args[0].0.ty
                 },
-                if args[0].0.ty == Type::Range {
+                if matches!(args[0].0.ty, Type::Range | Type::String) {
                     Some(Mode::MetricsQl)
                 } else {
                     None
@@ -128,7 +119,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
         }
         "+" if args.len() == 2 && args.iter().all(|a| a.0.ty == Type::String) => Ok(Expr::new(
             Kind::Binary(Binary {
-                strings: super::render::StringEdges::join(&args[0], &args[1]),
+                strings: super::render::StringEdges::join(&args[0], &args[1], false),
                 op: "+".into(),
                 lhs: args[0].clone(),
                 rhs: args[1].clone(),
@@ -145,21 +136,27 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
             arity(2)?;
             let tuple_match = matches!(op, "==" | "!=")
                 && matches!(&args[1].0.kind, Kind::Tuple(v) if v.iter().all(|x| x.0.ty==Type::Scalar));
-            if args.iter().enumerate().any(|(i, e)| {
-                !(matches!(e.0.ty, Type::Scalar | Type::Instant | Type::Range)
-                    || i == 1 && tuple_match)
-            }) {
+            if args
+                .iter()
+                .enumerate()
+                .any(|(i, e)| !(operand(e.0.ty, parsed) || i == 1 && tuple_match))
+            {
                 return Err("binary operands must be scalar or instant vector".into());
             }
             let vm_only = matches!(op, "default" | "if" | "ifnot")
                 || tuple_match
-                || args.iter().any(|e| e.0.ty == Type::Range)
+                || args
+                    .iter()
+                    .any(|e| matches!(e.0.ty, Type::Range | Type::String))
                 || set_operator(op) && args.iter().any(|e| e.0.ty != Type::Instant);
             let prom_only = matches!(op, "</" | ">/");
             if prom_only && (args[0].0.ty != Type::Instant || vm_only) {
                 return Err("histogram trim requires a vector on the left".into());
             }
-            let ty = if args.iter().all(|e| e.0.ty == Type::Scalar) {
+            // VM folds a comparison between two strings to a number.
+            let ty = if args.iter().all(|e| e.0.ty == Type::Scalar)
+                || comparison(op) && args.iter().all(|e| e.0.ty == Type::String)
+            {
                 Type::Scalar
             } else {
                 Type::Instant
@@ -219,6 +216,9 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
                 return Err("modifier requires a binary expression".into());
             };
             let mut binary = binary.clone();
+            if binary.concatenation() {
+                binary.strings = super::render::StringEdges::join(&binary.lhs, &binary.rhs, true);
+            }
             let all = matches!(op, "group_left_all" | "group_right_all");
             let fill = matches!(op, "fill" | "fill_left" | "fill_right");
             let mut required = args[0].0.required_mode;
@@ -238,8 +238,8 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
             } else {
                 if binary.lhs.0.ty != Type::Instant || binary.rhs.0.ty != Type::Instant {
                     if required == Some(Mode::PromQl)
-                        || !matches!(binary.lhs.0.ty, Type::Scalar | Type::Instant | Type::Range)
-                        || !matches!(binary.rhs.0.ty, Type::Scalar | Type::Instant | Type::Range)
+                        || !operand(binary.lhs.0.ty, parsed)
+                        || !operand(binary.rhs.0.ty, parsed)
                     {
                         return Err("vector matching requires two instant vectors".into());
                     }

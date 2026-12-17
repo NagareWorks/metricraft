@@ -11,6 +11,10 @@ ROOT = Path(__file__).resolve().parents[2]
 PROMQL_FEATURES = ("promql-experimental-functions",) + FEATURES
 FLAGS = "--enable-feature=" + ",".join(PROMQL_FEATURES)
 POSITIVE = [
+    r'up{job=~`\Q`}',
+    r'up{job!~`\Qapi`}',
+    r'up{job=~`\\\Qapi`}',
+    r'up{job=~`\Q\E\Qapi`}',
     r'up{"caf\xe9"="x"}',
     r'{"\xff"}', r'{"\xff","\xfe"}', r'up{"\xff"="\xfe"}', r'{"\xff"=~"a+"}',
     r'up{""="api"}', r'up{"\x00"!="api"}', r'sum by ("\n")(up)', r'up + on("\t") other',
@@ -301,6 +305,7 @@ def check_names(directory):
 def check_results(directory):
     samples = lambda labels, value: [{"labels": labels, "value": value}]
     cases = [
+        (r'sum(requests_total{instance=~`\Qa`})', samples("{}", 600)),
         (r'sum(requests_total{"\xff"!="api"})', samples("{}", 1800)),
         (r'sum by ("\x00")(requests_total)', samples("{}", 1800)),
         (r'sum(requests_total{job!="\xff"})', samples("{}", 1800)),

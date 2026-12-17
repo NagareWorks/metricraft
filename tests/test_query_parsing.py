@@ -92,6 +92,42 @@ def test_selector_builder_checks_nested_re2_counts_across_empty_groups(pattern):
     assert Q.parse(valid.build("promql")).build("promql") == valid.build("promql")
 
 
+def test_vm_regex_quote_checks_the_joined_pattern_and_preserves_promql():
+    source = r'up{job=~`\Qapi`}'
+    prom = Q.parse(source)
+    assert Q.parse(prom.build("promql")).build("promql") == prom.build("promql")
+    with pytest.raises(ParseError, match="unclosed RE2 quote") as exc:
+        Q.parse(source, "metricsql")
+    assert source[exc.value.start:exc.value.end] == r"`\Qapi`"
+    with pytest.raises(ValueError, match="unclosed RE2 quote"):
+        prom.build("metricsql")
+    with pytest.raises(ValueError, match="unclosed RE2 quote"):
+        Q.from_metric("up").where_regex("job", r"\Qapi").build("metricsql")
+
+    query = Q.parse(r'WITH (f(a,b)=up{job=~a+b}) f(`\Q`, `api\E`)', "metricsql")
+    with pytest.raises(ValueError, match="unclosed RE2 quote"):
+        query.replace_at([1, 1], Q.from_string("worker"))
+    edited = query.replace_at([1, 1], Q.from_string(r"worker\E"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
+@pytest.mark.parametrize("op", ["=~", "!~"])
+def test_vm_expression_regex_checks_literal_alias_and_edit(op):
+    up = Q.from_metric("up")
+    opened = Q.from_string(r"\Qapi")
+    with pytest.raises(ValueError, match="unclosed RE2 quote"):
+        up.where("job", op, opened).build("metricsql")
+    expr = up.where("job", op, Q.reference("rx", kind="string"))
+    with pytest.raises(ValueError, match="unclosed RE2 quote"):
+        expr.with_(rx=opened).build("metricsql")
+    valid = up.where("job", op, opened + Q.from_string(r"\E"))
+    assert Q.parse(valid.build(), "metricsql").build() == valid.build()
+    with pytest.raises(ValueError, match="unclosed RE2 quote"):
+        valid.replace_at([1, 1], Q.from_string(""))
+    assert valid.at_path([0]).shares_node(up)
+
+
 def test_selector_regex_error_hides_internal_property_translation():
     with pytest.raises(ValueError, match="invalid selector regex") as exc:
         Q.from_labels().where_regex("job", r"\p{L}(")

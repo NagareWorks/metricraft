@@ -581,7 +581,7 @@ also rejected when parsing quoted labels but remains valid in string values. Gro
 labels that require an eight-digit Unicode escape are unsupported in MetricsQL.
 
 The parser accepts selectors, ordinary strings,
-decimal/octal scalars, supported function calls (including implicit rollup windows
+numeric scalars, supported function calls (including implicit rollup windows
 and trailing commas), aggregations with optional `limit N` (a decimal integer
 from 0 to 9223372036854775807), vector matching, and binary
 operators including `default`, `if` and `ifnot`. Literal ranges/subqueries accept
@@ -632,6 +632,19 @@ The VM parser accepts zero windows and steps. The server checks their
 execution semantics, including positivity at the actual query step.
 The builder still requires positive durations for new windows and steps.
 
+**Unreleased.** MetricsQL accepts integer prefixes `0x`, `0o` and `0b`,
+plus case-insensitive size units from K through T. `1MB` is 1,000,000 and
+`1MiB` is 1,048,576. `1Ki` and `1KiB` have the same value. Ordinary numbers
+render in decimal. In `0x1E+2` the addition follows the integer 30.
+The pinned lexer rejects hex floats, underscores in hexadecimal digits,
+size units after exponents and prefixed integers above 2⁶³ − 1.
+
+Durations take precedence in ordinary expressions. `1m` is one minute,
+`1M` is one million, and `.5m` is 500,000. Write `0.5m` for 30 seconds.
+The numeric argument of `fill(1m)` means one million. Write `fill(60)`
+for the number 60. Size units and prefixed integers cannot supply a window
+or offset, even through a WITH reference.
+
 Literal rollup durations stay metadata. A scalar such as `2.5i` in a WITH
 value, argument or arithmetic expression is a duration leaf. Its step
 multiplier stays intact until the backend evaluates the query.
@@ -647,8 +660,7 @@ The conformance job checks original and normalized queries against the pinned
 Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
-Remaining limits include hexadecimal integer prefixes, size suffixes
-and placeholders. Recognized deferred constructs
+Remaining limits include interval placeholders. Recognized deferred constructs
 raise `Unsupported`. Other shapes can
 fail syntax or existing AST validation. In particular, duplicate grouping labels and some implicit type conversions remain subject to
 builder constraints. PromQL computed-duration syntax is not accepted in

@@ -282,16 +282,16 @@ impl Expr {
     /// Validated operation boundary shared by native language bindings.
     /// `a` and `b` are data fields, never raw query fragments.
     pub fn apply(op: &str, a: &str, b: &str, args: &[Expr]) -> Result<Self> {
-        // The existing builder's fill methods remain PromQL-only.
-        Self::apply_with_fill_mode(op, a, b, args, Mode::PromQl)
+        // The builder retains its original window checks and PromQL fill semantics.
+        Self::apply_with_mode(op, a, b, args, Mode::PromQl)
     }
 
-    fn apply_with_fill_mode(
+    fn apply_with_mode(
         op: &str,
         a: &str,
         b: &str,
         args: &[Expr],
-        fill_mode: Mode,
+        syntax_mode: Mode,
     ) -> Result<Self> {
         let arity = |n| {
             if args.len() == n {
@@ -418,7 +418,7 @@ impl Expr {
             }
             "range" => {
                 arity(1)?;
-                let mut mode = literals::mode(a, false)?;
+                let mut mode = literals::mode(a, false, syntax_mode)?;
                 if !matches!(args[0].0.ty, Type::Instant | Type::Scalar)
                     && !matches!(args[0].0.kind, Kind::Extra(Extra::BoundSelector(..)))
                 {
@@ -453,7 +453,7 @@ impl Expr {
                     args[0].0.required_mode,
                 ))
             }
-            _ if operators::is_name(op) => operators::apply(op, a, args, fill_mode),
+            _ if operators::is_name(op) => operators::apply(op, a, args, syntax_mode),
             "subquery" | "selector_subquery" => {
                 arity(1)?;
                 syntax::subquery(
@@ -461,6 +461,7 @@ impl Expr {
                     syntax::Interval::Literal(a.into()),
                     syntax::Interval::Literal(b.into()),
                     op == "selector_subquery",
+                    syntax_mode,
                 )
             }
             "offset" | "at" => {
@@ -477,7 +478,11 @@ impl Expr {
                     return Err(format!("{op} is already set"));
                 }
                 let kind = if op == "offset" {
-                    mode = mode.or(literals::mode(a.strip_prefix('-').unwrap_or(a), true)?);
+                    mode = mode.or(literals::mode(
+                        a.strip_prefix('-').unwrap_or(a),
+                        true,
+                        syntax_mode,
+                    )?);
                     Kind::Offset(args[0].clone(), a.into())
                 } else {
                     let value = match a {

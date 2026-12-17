@@ -26,6 +26,28 @@ def test_parsed_query_composes_and_owns_its_source():
     assert Q.from_string("up + 1").build() == '"up + 1"'
 
 
+def test_vm_duration_token_boundaries_and_shared_edits():
+    for source in ("1_000m", ".5m", "1MiBif up", "1KiBdefault up"):
+        with pytest.raises(ParseError) as deferred:
+            Q.parse(source, "metricsql")
+        assert deferred.value.kind == "unsupported"
+    for source in ("1e3s", "1_000s", "1e3m", "1_000ms", ".5ms", "1Mif up", "up[1_000m]", "up[.5m]"):
+        with pytest.raises(ParseError) as invalid:
+            Q.parse(source, "metricsql")
+        assert invalid.value.kind == "syntax"
+    saved = Q.parse("up offset 1h-5m + down", "metricsql")
+    updated = saved.replace_at([0, 0], Q.from_metric("other"))
+    assert updated.build() == "(other offset 1h-5m + down)"
+    assert updated.at_path([1]).shares_node(saved.at_path([1]))
+    assert Q.parse("up offset 1h - 5m", "metricsql").node_kind() == "binary"
+    assert Q.parse("up offset 1h-5m").node_kind() == "binary"
+    assert Q.parse("up[5m:0s]", "metricsql").replace_at([0], Q.from_metric("x")).build() == "(x)[5m:0s]"
+    with pytest.raises(ParseError):
+        Q.parse("up[5m:0s]")
+    with pytest.raises(ValueError):
+        Q.from_metric("up").subquery("5m", "0s")
+
+
 def test_metricsql_fill_preserves_sides_and_dialect_across_edits():
     source = "a + fill_left(0) fill_right(-1) b"
     tree = Q.parse(source, "metricsql")

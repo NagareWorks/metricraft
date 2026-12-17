@@ -25,6 +25,8 @@ KEEP_NAMES = [
 ]
 
 WITH_EXPRESSIONS = [
+    'WITH (window=1H-5m30s) rate(up[window])',
+    'WITH (delay=3i-1i) up offset delay',
     'WITH (m=up) abs(m) keep_metric_names',
     'WITH (s=WITH (inner=up) "api") up{job=~s}',
     'WITH (s=WITH(p="api") p) up{job=~s}',
@@ -814,6 +816,10 @@ POSITIVE = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + [
     'avg_over_time((a + b)[5m])', 'up[5m:2i]', 'up[:1m]', 'up[:]',
     'up[.5]', 'up[1.5m]', 'up[2m1h]', 'up[1h1h]', 'up[010]',
     'rate(up[0.5m])', 'up offset .5', 'up offset 0.5m',
+    'up offset 1h-5m', 'up offset -1h-5m', 'up offset 1h - 5m',
+    'up[1h-5m30s]', 'up[1h-.5m]', 'up[1h-30m-2s]', '1s-2m', '1h-1i',
+    'up[0s]', 'up[5m:0s]', 'up[0]', 'up[1h-1h]', 'up[1i-1s]', 'up[1m-5m]',
+    'up[1H]', '1MS', '1.5I', 'up[5m: 1h-5m]', 'up[5m:1e1_0]', 'up offset 1_000',
     'up offset -1h @ end()', 'up @ start() offset 1h', '(up) offset 1h',
     'up @ +1', 'up offset 0', 'up offset 1h - 5',
     '(up @ 100) offset 1h', '(up offset 1h) @ 100', '(up offset 1h) offset 2h',
@@ -877,6 +883,7 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'up[5m:1h-5m]', 'up[5m: 1e1_0]', 'up[1_000s]', 'up[1m--5s]', 'up[1h-.s]',
     'a + fill(1h) b', 'a + fill() b', 'a + fill_left(1+2) b', 'a + fill_right(x) b',
     'a + -b * c keep_metric_names keep_metric_names',
     'up keep_metric_names', '(abs(up)) keep_metric_names', '((a+b)) keep_metric_names',
@@ -1024,7 +1031,7 @@ NEGATIVE = [
     '1m1',
     '1m1.5',
     '1m2M',
-    '1e3s',
+    '1e3s', '1_000s', '1e3m', '1_000ms', '.5ms', '1Mif up',
     '1.2.3m',
     '1s-s',
     '1s-sum(up)',
@@ -1179,7 +1186,7 @@ NEGATIVE = [
     'a + fill(+1) b', '1e1_0', 'up[1+2]', 'up[step()]',
     'up{job="bad\\q"}', 'a + on(job) on(zone) b',
     '-a*b[5m][1m]', '+a*b[5m][1m]', '-a*b offset 1h offset 2h',
-    'rate(up[.5m])', 'up offset .5m', 'up[1h.5m]', 'up[1h:.5m]',
+    'rate(up[.5m])', 'up[1_000m]', 'up offset .5m', 'up[1h.5m]', 'up[1h:.5m]',
     'up{__name__="down"}', '{__name__="up",__name__="down"}',
     '{"up",__name__="down"}', '{__name__="up","down"}', 'up{"down"}',
     '{__name__="up",__name__=""}',
@@ -1205,7 +1212,8 @@ UNSUPPORTED = [
     'ru(free,total) keep_metric_names', 'range_median(up) keep_metric_names',
     'start() keep_metric_names', 'end() keep_metric_names',
     'a + b @ end() keep_metric_names', '(-b) keep_metric_names',
-    'up offset 1h-5m', '1MiB', '0x1E+2',
+    '1MiB', '0x1E+2', '1_000m', '.5m',
+    '1MiBif up', '1KiBdefault up', '1Kiif up', '1kbifnot up',
     'up[$__interval]',
     'up @ +1700000000 offset 1h', 'up @ -1 offset 1h', 'up @ +1[5m]',
 ]
@@ -1342,6 +1350,9 @@ def check_results(client, start, report, compare):
         ('sum(mc_temperature) if mc_missing', []),
         ('sum(mc_temperature) ifnot mc_missing', [({}, 40)]),
         ('sum(mc_temperature offset 2m)', [({}, 34)]),
+        ('sum(mc_temperature offset 3m-30s30s)', [({}, 34)]),
+        ('WITH (delay=3i-1i) sum(mc_temperature offset delay)', [({}, 34)]),
+        ('vector(1h-5m30s)', [({}, 3270)]),
         ('abs(mc_temperature) keep_metric_names', None),
         ('sum by(job)(mc_temperature{job="api"}) + fill_left(0) fill_right(-1) '
          'sum by(job)(mc_temperature{job="worker"})',

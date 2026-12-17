@@ -324,11 +324,14 @@ impl Parser<'_> {
             }
             Value::Number(value)
                 if self.mode == Mode::MetricsQl
-                    && (value.ends_with(['m', 's', 'h', 'd', 'w', 'y'])
-                        // Keep numeric size suffixes such as Ki and Mi out of the duration grammar.
-                        || matches!(value.as_bytes(), [.., b'0'..=b'9' | b'.', b'i'])) =>
+                    // A trailing m can also be a multiplier (.5m, 1_000m).
+                    && value.as_bytes().last().is_some_and(u8::is_ascii_alphabetic)
+                    && super::lexer::vm_duration_end(value.as_bytes(), 0)
+                        .is_ok_and(|end| end == value.len()) =>
             {
-                self.vm_duration_scalar(start)
+                let text = (*value).to_owned();
+                self.index += 1;
+                self.vm_duration_scalar(start, text)
             }
             Value::Number(value) => {
                 let value = (*value).to_owned();

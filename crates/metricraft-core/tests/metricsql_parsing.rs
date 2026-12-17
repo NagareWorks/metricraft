@@ -1203,6 +1203,27 @@ fn keep_names_binds_before_operator_balancing_and_respects_parentheses() {
 }
 
 #[test]
+fn vm_duration_components_survive_edits_and_keep_their_dialect() {
+    for source in ["up offset 1h-5m", "up[1H-5m30s]", "up[0s]", "up[5m: 2i-1s]"] {
+        let tree = parse(source);
+        let edited = tree
+            .replace_at(
+                &[0],
+                &parse("other"),
+                Mode::MetricsQl,
+                BuildOptions::default(),
+            )
+            .unwrap();
+        let before = tree.build(Mode::MetricsQl).unwrap();
+        let after = edited.build(Mode::MetricsQl).unwrap();
+        assert_eq!(before.replace("up", "other"), after);
+        assert!(edited.build(Mode::PromQl).is_err());
+        assert_eq!(parse(&after).build(Mode::MetricsQl).unwrap(), after);
+    }
+    assert_eq!(parse("1s-2m").build(Mode::MetricsQl).unwrap(), "1s-2m");
+}
+
+#[test]
 fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
         r#"WITH (x = {}) x{job="api"}"#,
@@ -1213,13 +1234,13 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
         "start() keep_metric_names",
         "end() keep_metric_names",
         "ru(free, total) keep_metric_names",
-        "up offset 1h-5m",
         "1MiB",
+        "1_000m",
+        ".5m",
         "1ki",
         "1mi",
         "1gi",
         "1ti",
-        "1s-2m",
         "0x1E+2",
         "WITH (f(\"a\u{f0000}\")=up) f(up)",
         "up[$__interval]",

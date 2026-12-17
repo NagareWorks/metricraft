@@ -11,6 +11,13 @@ ROOT = Path(__file__).resolve().parents[2]
 PROMQL_FEATURES = ("promql-experimental-functions",) + FEATURES
 FLAGS = "--enable-feature=" + ",".join(PROMQL_FEATURES)
 POSITIVE = [
+    'up offset NaN', 'up offset +NAN',
+    'up offset -nan', 'up offset --NaN',
+    'up offset NaN + 1', 'up offset -NaN @ start()',
+    'up[5m] offset NaN anchored', 'up offset (NaN)',
+    'up offset (NaN+1s)', 'up offset -(NaN)',
+    'up offset ((NaN)^0)', 'up offset (1/NaN)',
+    'up offset min_of(1m,NaN)', 'up offset (NaN) smoothed',
     'up offset 0[5m]', 'up smoothed[5m]',
     'up anchored', 'up anchored anchored',
     'up anchored[5m] anchored', 'up smoothed[5m:]',
@@ -80,6 +87,13 @@ POSITIVE = [
     r'up{job=~`\p{L}+`}', r'up{job=~`\Qapi.+\E`}', r'up{job=~`\141`}',
 ]
 NEGATIVE = [
+    'up offset Inf', 'up offset -Inf',
+    'up offset (Inf)', 'up @ NaN',
+    'up[NaN]', 'up[(NaN)]',
+    'up[5m:NaN]', 'up[NaN+1s:1m]',
+    'up[5m:1+NaN]', 'up offset NaN offset 1m',
+    'up offset NaN[5m]', 'sum(up) offset NaN',
+    'up offset (NaN/0)',
     'up offset 5e-10[5m]', 'up offset (0s)[5m]',
     'up @ 0[5m]', 'up offset 0s @ start()[5m]',
     'up anchored[5m] smoothed', 'up smoothed anchored',
@@ -125,7 +139,7 @@ UNSUPPORTED = [
     '{job=~"a{00}"}', 'up{job=~"a{01}"}', 'up{job=~"a{0,01}"}',
     'up{job=~"a{01,2}"}', 'up{job=~"a{00,}"}', 'up{job=~"a{00,01}"}',
     'up{job=~"a{01}*"}',
-    'up offset NaN', r'up{job=~`\12`}',
+    r'up{job=~`\12`}',
     r'up{job=~`(?ii)a`}', r'up{job=~`(?P<x>a)(?P<x>b)`}',
     r'up{job="\xff"}', r'up{job=~"[a&&b]"}', r'up{job=~`\p{Greek}`}',
 ]
@@ -244,6 +258,8 @@ def check_names(directory):
 def check_results(directory):
     samples = lambda labels, value: [{"labels": labels, "value": value}]
     cases = [
+        ('requests_total offset NaN', []),
+        ('sum(requests_total offset ((NaN)^0))', samples("{}", 1620)),
         ('sum(requests_total anchored)', samples("{}", 1800)),
         ('sum(rate(requests_total smoothed[5m] smoothed))', samples("{}", 3)),
         ('sum(rate(requests_total anchored offset 0s[5m]))', samples("{}", 3)),

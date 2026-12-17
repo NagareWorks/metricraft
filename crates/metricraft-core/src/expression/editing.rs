@@ -269,7 +269,13 @@ impl Expr {
                 }
                 Extra::Range(..) => apply("range_expr", "", ""),
                 Extra::Subquery(..) => apply("subquery_expr", "", ""),
-                Extra::Offset(..) => apply("offset_expr", "", ""),
+                Extra::Offset(_, _, rule) => Self::apply_with_mode(
+                    "offset_expr",
+                    "",
+                    "",
+                    &children,
+                    (*rule == super::literals::DurationRule::ParsedOffset).then_some(Mode::PromQl),
+                ),
                 Extra::At(..) => {
                     Self::apply_with_mode("at_expr", "", "", &children, Some(syntax_mode))
                 }

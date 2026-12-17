@@ -1,10 +1,19 @@
 //! Numeric and duration data parsing. Query text never enters this boundary.
 use super::{Expr, Kind, Mode, Result, Type};
 
+// The PromQL bracket lexer excludes NaN. In an offset, the normal
+// expression lexer recognizes it even inside arithmetic. Builder-created
+// durations retain their finite-only contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DurationRule {
+    Finite,
+    ParsedOffset,
+}
+
 // Called during the existing iterative render walk, not a second tree traversal.
-pub(super) fn validate_duration_node(expr: &Expr) -> Result<()> {
+pub(super) fn validate_duration_node(expr: &Expr, rule: DurationRule) -> Result<()> {
     let allowed = match &expr.0.kind {
-        Kind::Number(n) => n.is_finite(),
+        Kind::Number(n) => n.is_finite() || rule == DurationRule::ParsedOffset && n.is_nan(),
         Kind::Parenthesized(_) | Kind::Unary(_, _) => true,
         Kind::Binary(b) => {
             matches!(b.op.as_str(), "+" | "-" | "*" | "/" | "%" | "^")

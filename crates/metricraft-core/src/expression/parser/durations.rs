@@ -124,11 +124,13 @@ impl Parser<'_> {
                 self.apply(start, "call", &name, "", &args)?,
             ));
         }
-        if self.is("nan") {
-            return Err(self.error(
-                Error::Unsupported,
-                "non-finite durations cannot be represented by the AST",
-            ));
+        if self.eat("nan") {
+            // Whether this operand is legal depends on the enclosing slot.
+            return Ok(Duration::Literal {
+                value: f64::NAN,
+                text: "NaN".into(),
+                start,
+            });
         }
         let Value::Number(text) = self.current().value else {
             return Err(self.error(Error::Syntax, "expected a duration operand"));

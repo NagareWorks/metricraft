@@ -153,7 +153,7 @@ impl Parser<'_> {
                 };
                 self.apply(start, wrapper, value, "", &[inner])
             }
-            Kind::Extra(Extra::Offset(child, value)) => {
+            Kind::Extra(Extra::Offset(child, value, _)) => {
                 let inner = self.suffix(start, child.clone(), op)?;
                 self.apply(start, "offset_expr", "", "", &[inner, value.clone()])
             }

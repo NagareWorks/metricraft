@@ -50,7 +50,7 @@ pub(super) enum Part<'a> {
     Child(&'a Expr),
     BoundAlternatives(&'a Expr, &'a str, usize),
     InfoSelector(&'a Expr),
-    DurationChild(&'a Expr),
+    DurationChild(&'a Expr, super::literals::DurationRule),
     Bindings(&'a [(String, Expr)], Option<&'a Expr>),
     Parameters(&'a Signature, &'a Expr),
     EndScope,
@@ -604,7 +604,7 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
             Part::LabelParameter(child)
             | Part::Child(child)
             | Part::InfoSelector(child)
-            | Part::DurationChild(child)
+            | Part::DurationChild(child, _)
             | Part::SelectorValue(child) => {
                 vm_bytes = Some(child.0.vm_output_bytes);
                 (
@@ -919,12 +919,14 @@ pub(super) fn emit(
             Part::Child(expr)
             | Part::BoundAlternatives(expr, ..)
             | Part::InfoSelector(expr)
-            | Part::DurationChild(expr) => {
+            | Part::DurationChild(expr, _) => {
                 let in_info = matches!(part, Part::InfoSelector(_));
-                let in_duration = matches!(part, Part::DurationChild(_));
-                if in_duration {
-                    super::literals::validate_duration_node(expr)?;
-                }
+                let duration = if let Part::DurationChild(_, rule) = part {
+                    super::literals::validate_duration_node(expr, rule)?;
+                    Some(rule)
+                } else {
+                    None
+                };
                 observe(expr, out.len())?;
                 match &expr.0.kind {
                     Kind::Parenthesized(_) if expr.0.ty == Type::String && !scopes.is_empty() => {
@@ -986,7 +988,7 @@ pub(super) fn emit(
                         }
                     }
                 }
-                if mode == Mode::PromQl && !in_duration && !options.experimental_functions {
+                if mode == Mode::PromQl && duration.is_none() && !options.experimental_functions {
                     if let Kind::Call(name, _) | Kind::Aggregate(name, _, _, _) = &expr.0.kind {
                         if super::functions::experimental(name) {
                             return Err(format!("{name} requires experimental_functions=True and server --enable-feature=promql-experimental-functions"));
@@ -1033,9 +1035,9 @@ pub(super) fn emit(
                     && matches!(pending.last(), Some(Part::Text(" offset ")));
                 let start = pending.len();
                 parts(&expr.0.kind, mode, |part| {
-                    pending.push(if in_duration {
+                    pending.push(if let Some(rule) = duration {
                         if let Part::Child(c) = part {
-                            Part::DurationChild(c)
+                            Part::DurationChild(c, rule)
                         } else {
                             part
                         }

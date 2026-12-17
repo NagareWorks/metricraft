@@ -1,4 +1,5 @@
 //! Structured syntax extensions; no field is interpreted as a raw query fragment.
+use super::literals::DurationRule;
 use super::{Expr, Kind, Mode, Result, Type};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,7 +23,7 @@ pub(super) enum Extra {
     Range(Expr, Expr),
     Subquery(Expr, Expr, Option<Expr>),
     At(Expr, Expr),
-    Offset(Expr, Expr),
+    Offset(Expr, Expr, DurationRule),
     Suffix(Expr, &'static str),
     Limit(Expr, i64),
 }
@@ -57,7 +58,7 @@ impl Extra {
             | Self::BoundSelector(a, b)
             | Self::Range(a, b)
             | Self::At(a, b)
-            | Self::Offset(a, b) => {
+            | Self::Offset(a, b, _) => {
                 vec![a, b]
             }
             Self::Subquery(a, b, c) => {
@@ -80,7 +81,7 @@ impl Extra {
             | Self::BoundSelector(a, b)
             | Self::Range(a, b)
             | Self::At(a, b)
-            | Self::Offset(a, b) => out.extend([a, b]),
+            | Self::Offset(a, b, _) => out.extend([a, b]),
             Self::Subquery(a, b, c) => {
                 out.extend([a, b]);
                 out.extend(c);
@@ -114,7 +115,7 @@ impl Extra {
             Self::Range(a, b) => {
                 emit(Child(a));
                 emit(Text("["));
-                emit(DurationChild(b));
+                emit(DurationChild(b, DurationRule::Finite));
                 emit(Text("]"));
             }
             Self::Subquery(a, b, c) => {
@@ -122,10 +123,10 @@ impl Extra {
                 emit(Child(a));
                 // Prometheus 3.16 accepts duration functions before the colon.
                 emit(Text(")["));
-                emit(DurationChild(b));
+                emit(DurationChild(b, DurationRule::Finite));
                 emit(Text(":"));
                 if let Some(c) = c {
-                    emit(DurationChild(c));
+                    emit(DurationChild(c, DurationRule::Finite));
                 }
                 emit(Text("]"));
             }
@@ -135,10 +136,10 @@ impl Extra {
                 emit(Child(b));
                 emit(Text(")"));
             }
-            Self::Offset(a, b) => {
+            Self::Offset(a, b, rule) => {
                 emit(Child(a));
                 emit(Text(" offset ("));
-                emit(DurationChild(b));
+                emit(DurationChild(b, *rule));
                 emit(Text(")"));
             }
             Self::Suffix(a, name) => {
@@ -760,7 +761,15 @@ pub(super) fn apply(op: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Exp
             )
         }
         "offset_expr" if args.len() == 2 && source.time_target() => (
-            Extra::Offset(source.clone(), scalar(1)?),
+            Extra::Offset(
+                source.clone(),
+                scalar(1)?,
+                if parsed == Some(Mode::PromQl) {
+                    DurationRule::ParsedOffset
+                } else {
+                    DurationRule::Finite
+                },
+            ),
             source.0.ty,
             Mode::PromQl,
         ),

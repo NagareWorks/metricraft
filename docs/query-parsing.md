@@ -191,7 +191,13 @@ Prometheus treats a literal offset that rounds to zero nanoseconds as
 unset, so `up offset 0s[5m]` renders as `up[5m]`. Nonzero offsets,
 computed offsets and `@` still have to follow the range.
 
-The parser rejects non-finite durations and non-UTF-8 bytes in strings.
+**Unreleased.** In PromQL, `up offset NaN` retains a literal offset.
+With `promql-duration-expr` enabled, `up offset (NaN)` keeps a computed
+offset instead. Prometheus rejects a non-finite result at evaluation time,
+but `up offset ((NaN)^0)` evaluates with a one-second offset. Windows,
+steps, timestamps and new builder offsets still require finite values.
+
+The parser rejects non-UTF-8 bytes in strings.
 Regex validation currently supports a
 conservative RE2 subset: empty quoted blocks, leading-zero repetition counts,
 Unicode properties beyond general categories, nested or ambiguous bracket classes,

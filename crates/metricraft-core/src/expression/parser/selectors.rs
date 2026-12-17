@@ -144,9 +144,12 @@ impl Parser<'_> {
                 None => Ok(base),
             };
         }
+        if self.mode == Mode::PromQl {
+            return self.prom_matchers(start, base);
+        }
         let mut group = self.selector_group(start, metric, base.clone())?;
         let mut groups = Vec::new();
-        while self.mode == Mode::MetricsQl && self.eat("or") {
+        while self.eat("or") {
             // Each branch shares the name in memory but emits its own copy.
             self.charge(metric.len())?;
             groups.push(group);
@@ -244,6 +247,69 @@ impl Parser<'_> {
         self.checked_expr(start, self.tokens[self.index - 1].end, branch)
     }
 
+    // PromQL quoted matcher names and values are Go strings. Neither
+    // passes through the UTF-8 identifier rules for modifier labels.
+    fn prom_matchers(&mut self, start: usize, mut selector: Expr) -> Result<Expr> {
+        let tokens = self.tokens;
+        loop {
+            let Kind::Selector(base) = &selector.0.kind else {
+                unreachable!()
+            };
+            let extended = self.options.build.syntax_features & super::names::FEATURE != 0;
+            let (name, quoted): (&[u8], _) = match &tokens[self.index].value {
+                Value::Word(s) if super::names::valid(s, false, extended) => (s.as_bytes(), false),
+                Value::String(s) => (s.as_bytes(), true),
+                Value::Bytes(s) => (s, true),
+                _ => return Err(self.error(Error::Syntax, "expected a label name")),
+            };
+            self.index += 1;
+            let (label, op, value): (&[u8], _, &[u8]) = if quoted && (self.is(",") || self.is("}"))
+            {
+                if !base.name.is_empty() {
+                    return Err(self.error(Error::Syntax, "duplicate metric name"));
+                }
+                (b"__name__", "=", name)
+            } else {
+                if name == b"__name__" && !base.name.is_empty() {
+                    return Err(self.error(Error::Validation, "metric name must not be set twice"));
+                }
+                let op = tokens[self.index].text();
+                if !matches!(op, "=" | "!=" | "=~" | "!~") {
+                    return Err(self.error(Error::Syntax, "expected a label matcher"));
+                }
+                self.index += 1;
+                let value: &[u8] = match &tokens[self.index].value {
+                    Value::String(s) => {
+                        if matches!(op, "=~" | "!~") {
+                            self.charge(s.len().saturating_mul(32))?;
+                            super::regex::validate(s)
+                                .map_err(|(kind, message)| self.error(kind, message))?;
+                        }
+                        s.as_bytes()
+                    }
+                    Value::Bytes(s) => s,
+                    _ => return Err(self.error(Error::Syntax, "expected a quoted matcher value")),
+                };
+                self.index += 1;
+                (name, op, value)
+            };
+            self.charge(label.len() + value.len() + 2)?;
+            let token = &tokens[self.index - 1];
+            let next = base.with_fields(label, op, value).map_err(|message| {
+                ParseError::kind(Error::Validation, token.start, token.end, message)
+            })?;
+            selector = self.checked_expr(
+                start,
+                token.end,
+                Expr::new(Kind::Selector(next), Type::Instant, None),
+            )?;
+            if !self.eat(",") || self.is("}") {
+                self.expect("}")?;
+                return Ok(selector);
+            }
+        }
+    }
+
     fn selector_group<'a>(
         &mut self,
         start: usize,
@@ -262,9 +328,8 @@ impl Parser<'_> {
                 Value::String(_) | Value::Bytes(_) | Value::QuotedIdent(_)
             );
             let label = self.label(false)?;
-            let standalone =
-                self.is(",") || self.is("}") || (self.mode == Mode::MetricsQl && self.is("or"));
-            let binding = if standalone && self.mode == Mode::MetricsQl {
+            let standalone = self.is(",") || self.is("}") || self.is("or");
+            let binding = if standalone {
                 self.vm_binding(&label)?
             } else {
                 None
@@ -294,12 +359,8 @@ impl Parser<'_> {
                 self.charge(label.len() + 1)?;
                 selector = self.checked_expr(start, self.tokens[self.index - 1].end, expr)?;
             } else if quoted && standalone {
-                if self.mode == Mode::PromQl && !metric.is_empty() {
-                    return Err(self.error(Error::Syntax, "duplicate metric name"));
-                }
                 // VM resolves quoted shorthand through its default WITH bindings first.
-                if self.mode == Mode::MetricsQl && super::super::templates::default_template(&label)
-                {
+                if super::super::templates::default_template(&label) {
                     return Err(
                         self.error(Error::Validation, "built-in template requires arguments")
                     );
@@ -308,9 +369,6 @@ impl Parser<'_> {
                 has_name_filter = true;
                 selector = self.literal_matcher(start, selector, "__name__", "=", &label)?;
             } else {
-                if self.mode == Mode::PromQl && label == "__name__" && !metric.is_empty() {
-                    return Err(self.error(Error::Validation, "metric name must not be set twice"));
-                }
                 let op = self.current().text().to_owned();
                 if !matches!(op.as_str(), "=" | "!=" | "=~" | "!~") {
                     return Err(self.error(Error::Syntax, "expected a label matcher"));
@@ -319,9 +377,7 @@ impl Parser<'_> {
                 let concatenated =
                     matches!(self.current().value, Value::String(_) | Value::Bytes(_))
                         && self.tokens[self.index + 1].text() == "+";
-                if self.mode == Mode::MetricsQl
-                    && (concatenated || matches!(self.current().value, Value::Word(_)))
-                {
+                if concatenated || matches!(self.current().value, Value::Word(_)) {
                     has_name_filter |= label == "__name__";
                     if label == "__name__" && op == "=" {
                         // An empty exact name is valid before a nonempty one,
@@ -335,7 +391,7 @@ impl Parser<'_> {
                     }
                     selector = self.matcher_expression(start, selector, &label, &op)?;
                 } else if let Value::Bytes(value) = &self.current().value {
-                    if self.mode == Mode::MetricsQl && label == "__name__" && op == "=" {
+                    if label == "__name__" && op == "=" {
                         return Err(
                             self.error(Error::Unsupported, "MetricsQL metric name requires UTF-8")
                         );
@@ -589,12 +645,10 @@ impl Parser<'_> {
     }
 
     fn check_metric_name(&self, previous: &mut Cow<'_, str>, value: &str) -> Result<()> {
-        if self.mode == Mode::MetricsQl {
-            super::super::selector::check_exact_name(previous, value)
-                .map_err(|message| self.error(Error::Validation, message))?;
-            if previous.is_empty() {
-                *previous = Cow::Owned(value.to_owned());
-            }
+        super::super::selector::check_exact_name(previous, value)
+            .map_err(|message| self.error(Error::Validation, message))?;
+        if previous.is_empty() {
+            *previous = Cow::Owned(value.to_owned());
         }
         Ok(())
     }

@@ -808,6 +808,9 @@ pub(super) fn emit(
                     checks.modifier_label(s)?;
                     checks.check_capture(&scopes, s, false)?;
                 }
+                if mode == Mode::MetricsQl && !super::valid_name(s) {
+                    return Err("invalid MetricsQL modifier label".into());
+                }
                 if mode == Mode::MetricsQl && s.contains('\u{fffd}') {
                     return Err(
                         "U+FFFD grouping or matching labels are not supported in MetricsQL mode"
@@ -931,7 +934,7 @@ pub(super) fn emit(
                     if value.is_err() && matches!(matcher.op, "=~" | "!~") {
                         return Err("invalid UTF-8 in MetricsQL regular expression".into());
                     }
-                    if matcher.label.as_ref() == "__name__" {
+                    if matcher.label.as_ref() == b"__name__" {
                         if matcher.op == "=" {
                             checks.check_capture(
                                 &scopes,
@@ -943,10 +946,13 @@ pub(super) fn emit(
                         }
                     }
                 }
-                if identifier(&matcher.label, false) {
-                    out.push_str(&matcher.label);
-                } else {
-                    quote(&matcher.label, &mut out);
+                match std::str::from_utf8(&matcher.label) {
+                    Ok(name) if identifier(name, false) => out.push_str(name),
+                    Ok(name) if mode == Mode::PromQl || super::valid_name(name) => {
+                        quote(name, &mut out)
+                    }
+                    Err(_) if mode == Mode::PromQl => quote_bytes(&matcher.label, &mut out),
+                    _ => return Err("invalid MetricsQL selector label".into()),
                 }
                 out.push_str(matcher.op);
                 match value {

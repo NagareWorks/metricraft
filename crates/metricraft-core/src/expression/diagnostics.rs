@@ -50,6 +50,18 @@ impl Json {
         }
         self.write_char('"')
     }
+    fn field(&mut self, key: &str, bytes: &[u8]) -> fmt::Result {
+        match std::str::from_utf8(bytes) {
+            Ok(text) => {
+                write!(self, ",\"{key}\":")?;
+                self.quoted(text)
+            }
+            Err(_) => {
+                write!(self, ",\"{key}_hex\":")?;
+                self.hex(bytes)
+            }
+        }
+    }
     fn strings<'a>(&mut self, values: impl IntoIterator<Item = &'a str>) -> fmt::Result {
         self.write_char('[')?;
         for (i, value) in values.into_iter().enumerate() {
@@ -205,7 +217,18 @@ pub(super) fn inspect(
     let mut arithmetic = false;
     // Plain matchers have their own shared chains. Computed matchers are
     // expression nodes and have already been deduplicated by identity.
-    let mut labels: BTreeSet<_> = matchers.iter().map(|m| m.label.as_ref()).collect();
+    let mut labels = BTreeSet::new();
+    let mut byte_labels = BTreeSet::new();
+    for matcher in &matchers {
+        match std::str::from_utf8(&matcher.label) {
+            Ok(name) => {
+                labels.insert(name);
+            }
+            Err(_) => {
+                byte_labels.insert(matcher.label.as_ref());
+            }
+        }
+    }
     let mut matcher_count = matchers.len();
     let mut regex = matchers.iter().any(|m| matches!(m.op, "=~" | "!~"));
     for expr in &nodes {
@@ -288,8 +311,22 @@ pub(super) fn inspect(
         };
         write!(out, "{{\"schema\":1,\"counting\":\"unique expression nodes\",\"metrics\":{{\"unique_metrics\":{},\"metric_names\":", metrics.len())?;
         out.strings(metrics.iter().copied())?;
-        write!(out, ",\"unique_labels\":{},\"label_names\":", labels.len())?;
+        write!(
+            out,
+            ",\"unique_labels\":{},\"label_names\":",
+            labels.len() + byte_labels.len()
+        )?;
         out.strings(labels.iter().copied())?;
+        if !byte_labels.is_empty() {
+            out.write_str(",\"label_names_hex\":[")?;
+            for (i, bytes) in byte_labels.iter().enumerate() {
+                if i != 0 {
+                    out.write_char(',')?;
+                }
+                out.hex(bytes)?;
+            }
+            out.write_char(']')?;
+        }
         write!(
             out,
             ",\"function_count\":{function_count},\"function_types\":"
@@ -391,20 +428,11 @@ pub(super) fn inspect(
                 if id != 0 {
                     out.write_char(',')?;
                 }
-                write!(out, "{{\"id\":{id},\"label\":")?;
-                out.quoted(&m.label)?;
+                write!(out, "{{\"id\":{id}")?;
+                out.field("label", &m.label)?;
                 out.write_str(",\"op\":")?;
                 out.quoted(m.op)?;
-                match std::str::from_utf8(&m.value) {
-                    Ok(value) => {
-                        out.write_str(",\"value\":")?;
-                        out.quoted(value)?;
-                    }
-                    Err(_) => {
-                        out.write_str(",\"value_hex\":")?;
-                        out.hex(&m.value)?;
-                    }
-                }
+                out.field("value", &m.value)?;
                 out.write_str(",\"previous\":")?;
                 match &m.previous {
                     Some(p) => write!(out, "{}", matcher_ids[&Arc::as_ptr(p)])?,

@@ -328,7 +328,7 @@ fn modifier_names(expr: &Expr) -> bool {
         let mut name = s.name.as_bytes();
         let mut current = s.matchers.as_deref();
         while let Some(m) = current {
-            if m.label.as_ref() != "__name__"
+            if m.label.as_ref() != b"__name__"
                 || m.op != "="
                 || m.value.is_empty()
                 || !name.is_empty() && m.value.as_ref() != name

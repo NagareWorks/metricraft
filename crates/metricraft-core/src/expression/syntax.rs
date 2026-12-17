@@ -295,7 +295,7 @@ pub(super) fn is_filter_list(expr: &Expr) -> bool {
 // metric allows OR between matcher groups.
 // Check the complete graph after the build limits, including after an edit.
 pub(super) fn valid_filters(mut expr: &Expr, on_metric: bool) -> bool {
-    let allowed = |label: &str, op: &str| label != "__name__" || op != "=";
+    let allowed = |label: &[u8], op: &str| label != b"__name__" || op != "=";
     let mut pending = Vec::new();
     loop {
         match &expr.0.kind {
@@ -316,7 +316,7 @@ pub(super) fn valid_filters(mut expr: &Expr, on_metric: bool) -> bool {
                 expr = &branches[0];
                 pending.extend(&branches[1..]);
             }
-            Kind::Extra(Extra::Matcher(source, label, op, ..)) if allowed(label, op) => {
+            Kind::Extra(Extra::Matcher(source, label, op, ..)) if allowed(label.as_bytes(), op) => {
                 expr = source
             }
             Kind::Extra(Extra::FilterRef(source, ..)) => expr = source,
@@ -499,9 +499,9 @@ pub(super) fn check_bound_names<'a>(
     }
     let mut current = selector.matchers.as_deref();
     while let Some(matcher) = current {
-        name_filter |= matcher.label.as_ref() == "__name__";
-        capture.filtered |= matcher.label.as_ref() != "__name__" || matcher.op != "=";
-        if matcher.op == "=" && matcher.label.as_ref() == "__name__" {
+        name_filter |= matcher.label.as_ref() == b"__name__";
+        capture.filtered |= matcher.label.as_ref() != b"__name__" || matcher.op != "=";
+        if matcher.op == "=" && matcher.label.as_ref() == b"__name__" {
             let name = std::str::from_utf8(&matcher.value)
                 .map_err(|_| "MetricsQL metric name requires UTF-8")?;
             prepend(Cow::Borrowed(name))?;

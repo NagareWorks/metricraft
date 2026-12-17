@@ -11,6 +11,9 @@ ROOT = Path(__file__).resolve().parents[2]
 PROMQL_FEATURES = ("promql-experimental-functions",) + FEATURES
 FLAGS = "--enable-feature=" + ",".join(PROMQL_FEATURES)
 POSITIVE = [
+    r'up{"caf\xe9"="x"}',
+    r'{"\xff"}', r'{"\xff","\xfe"}', r'up{"\xff"="\xfe"}', r'{"\xff"=~"a+"}',
+    r'up{""="api"}', r'up{"\x00"!="api"}', r'sum by ("\n")(up)', r'up + on("\t") other',
     r'{__name__="up",__name__!="\xff"}',
     r'up{job="\xff"}', r'up{job!="\xff"}', r'up{job=~"\xff|a"}',
     r'{job!~"\xff|"}', r'{job=~"\xff"}', r'{__name__="\xff"}',
@@ -115,6 +118,7 @@ POSITIVE = [
     r'up{job=~`\p{L}+`}', r'up{job=~`\Qapi.+\E`}', r'up{job=~`\141`}',
 ]
 NEGATIVE = [
+    r'up{"\xff"}', r'{"\xff"=~".*"}', r'up{"\xff"=~"["}', 'sum by ("")(up)', 'up + on("") other',
     r'{job!="\xff"}', r'{job=~"\xff|"}', r'up{job=~".*\xff"}',
     r'up{job=~"\xff|x\\+"}', r'up{__name__="\xff"}',
     r'"\400"', r'"\777"', r'"\xff" + up', r'"\xff" + "\xfe"',
@@ -296,6 +300,8 @@ def check_names(directory):
 def check_results(directory):
     samples = lambda labels, value: [{"labels": labels, "value": value}]
     cases = [
+        (r'sum(requests_total{"\xff"!="api"})', samples("{}", 1800)),
+        (r'sum by ("\x00")(requests_total)', samples("{}", 1800)),
         (r'sum(requests_total{job!="\xff"})', samples("{}", 1800)),
         (r'sum(requests_total{instance=~"\xff|a"})', samples("{}", 600)),
         (r'sum(label_replace(requests_total,"x","\xff","job","(.*)"))', samples("{}", 1800)),

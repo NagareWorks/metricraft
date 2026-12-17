@@ -124,7 +124,7 @@ impl<'a> TypeChecks<'a> {
                     let mut current = s.matchers.as_deref();
                     while let Some(m) = current {
                         charge(budget, 1)?;
-                        if m.label.as_ref() == "__name__" {
+                        if m.label.as_ref() == b"__name__" {
                             return Ok(true);
                         }
                         current = m.previous.as_deref();

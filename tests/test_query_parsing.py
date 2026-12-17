@@ -1338,6 +1338,12 @@ def test_vm_transform_edits_check_every_use_of_the_same_reference():
     ("x == bool on(job) x", ('"s"', "up"), ("scalar", "instant")),
     ("x or x", ("up[1m]", "2"), ("instant", "scalar")),
     ("x ifnot x", ('"s"', "2"), ("instant", "scalar")),
+    ("x[1m]", ("up", "2"), ("range", "range")),
+    ("x[1m:2s]", ('"s"', "2"), ("range", "range")),
+    ("x @ end()", ("up[1m]", '"s"'), ("range", "instant")),
+    ("x offset 1m", ("up[1m]", "2"), ("range", "scalar")),
+    ("(x+x) offset 1m", ("up[1m]", "2"), ("instant", "scalar")),
+    ("(x==x) @ end()", ('"s"', "up"), ("scalar", "instant")),
     ("x+1", ("up[1m]", "2"), ("instant", "scalar")),
     ("x*2", ('"s"', "3"), ("instant", "scalar")),
     ("x+x", ('"s"', "up"), ("string", "instant")),
@@ -1352,6 +1358,23 @@ def test_mixed_series_calls_resolve_in_both_orders(body, args, types):
         assert [c.value_type() for c in tree.at_path([1]).children()] == [types[a], types[b]]
         rebuilt = Q.parse(tree.build(), "metricsql")
         assert rebuilt.build() == tree.build()
+
+
+@pytest.mark.parametrize("calls", ['f(up)+f("s")', 'f("s")+f(up)'])
+def test_mixed_invalid_timestamp_is_a_validation_error_in_either_order(calls):
+    with pytest.raises(ParseError) as error:
+        Q.parse(f"WITH(f(x)=up @ x) {calls}", "metricsql")
+    assert error.value.kind == "validation"
+
+
+def test_mixed_offsets_preserve_range_calls_and_share_siblings():
+    query = Q.parse("WITH(f(x)=x offset 1m) f(up)+f(up[1m])", "metricsql")
+    edited = query.replace_at([1, 1, 0], Q.parse("other[2m]", "metricsql"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert edited.at_path([1, 0]).shares_node(query.at_path([1, 0]))
+    assert Q.parse(edited.build(), "metricsql").at_path([1, 1]).value_type() == "range"
+    with pytest.raises(ValueError, match="signature"):
+        edited.replace_at([0, 0], Q.reference("x") * 2)
 
 
 def test_mixed_comparison_rejects_edits_that_change_the_string_call():

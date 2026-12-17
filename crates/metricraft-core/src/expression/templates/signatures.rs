@@ -4,12 +4,14 @@ use super::{Expr, HashMap, HashSet, Kind, ReferenceKind, Signature, Template, Ty
 use std::sync::Arc;
 
 mod scalars;
+mod time;
+use super::super::Extra;
 use scalars::{Group, Groups};
 
 #[derive(Debug)]
 pub(super) struct Calls {
     output: Output,
-    observed: Arc<HashSet<Vec<Type>>>,
+    observed: Arc<HashMap<Vec<Type>, Type>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,6 +39,8 @@ enum Output {
         used: Vec<Usage>,
         vector: bool,
         additive: bool,
+        range: time::Range,
+        timestamps: HashSet<time::Timestamp>,
     },
 }
 
@@ -58,6 +62,7 @@ impl Output {
         let mut used = vec![Usage::default(); names.len()];
         let mut groups = Groups::new(names.len());
         let mut additive = true;
+        let mut timestamps = HashSet::new();
         let mut pending = vec![(body, Role::Result(Group::NUMBER))];
         let mut seen = HashSet::new();
         while let Some((expr, role)) = pending.pop() {
@@ -74,7 +79,11 @@ impl Output {
                         groups.require(group, Type::Scalar);
                         operand = Role::Result(groups.comparison());
                     }
-                    Kind::Binary(_) | Kind::Unary(..) => {
+                    Kind::Binary(_)
+                    | Kind::Unary(..)
+                    | Kind::At(..)
+                    | Kind::Offset(..)
+                    | Kind::Extra(Extra::At(..) | Extra::BoundOffset(..)) => {
                         groups.require(group, Type::Scalar);
                         operand = Role::Result(Group::NUMBER);
                     }
@@ -83,12 +92,27 @@ impl Output {
             }
             match &expr.0.kind {
                 Kind::Number(_)
-                | Kind::Extra(
-                    super::super::Extra::Duration(_) | super::super::Extra::TemplateNumber(..),
-                )
+                | Kind::Extra(Extra::Duration(_) | Extra::TemplateNumber(..))
                 | Kind::Selector(_) => additive &= !contributes,
                 Kind::String(_) | Kind::ByteString(_) => {}
-                Kind::Unary(_, arg) => {
+                Kind::Range(source, _)
+                | Kind::Subquery { child: source, .. }
+                | Kind::Extra(Extra::BoundRange(source, _)) => {
+                    // Bound intervals are validated as duration references at each call.
+                    additive &= !contributes;
+                    pending.push((source, Role::Input));
+                }
+                Kind::Extra(Extra::At(source, timestamp)) => {
+                    additive &= !contributes;
+                    if let Some(rule) = time::Timestamp::constraint(timestamp, &indices) {
+                        timestamps.insert(rule);
+                    }
+                    pending.extend([(source, operand), (timestamp, Role::Input)]);
+                }
+                Kind::Offset(arg, _)
+                | Kind::At(arg, _)
+                | Kind::Extra(Extra::BoundOffset(arg, _))
+                | Kind::Unary(_, arg) => {
                     additive &= !contributes;
                     pending.push((arg, operand));
                 }
@@ -177,6 +201,8 @@ impl Output {
         Some(Self::Series {
             used,
             vector: groups.vector,
+            range: time::Range::source(body, &indices),
+            timestamps,
             additive,
         })
     }
@@ -188,8 +214,10 @@ impl Output {
                 used,
                 vector,
                 additive,
+                range,
+                timestamps,
             } => {
-                if types.len() != used.len() {
+                if types.len() != used.len() || !timestamps.iter().all(|rule| rule.accepts(types)) {
                     return None;
                 }
                 let mut scalar = !vector;
@@ -203,7 +231,9 @@ impl Output {
                         string &= *ty == Type::String;
                     }
                 }
-                Some(if string {
+                Some(if range.returns_range(types) {
+                    Type::Range
+                } else if string {
                     Type::String
                 } else if scalar {
                     Type::Scalar
@@ -252,7 +282,7 @@ impl Signature {
         }
         let calls = self.variants.as_mut()?;
         let result = calls.output.resolve(&types)?;
-        Arc::make_mut(&mut calls.observed).insert(types);
+        Arc::make_mut(&mut calls.observed).insert(types, result);
         Some(result)
     }
 
@@ -278,13 +308,14 @@ impl Signature {
         let selected = self.types.as_ref()?;
         let observed = Arc::make_mut(&mut calls.observed);
         observed.remove(selected);
-        observed.insert(previous.types?);
+        let first = previous.types?;
+        let original = calls.output.resolve(&first)?;
+        observed.insert(first, original);
         if body.0.ty != Type::String
             || output.resolve(selected)? != Type::String
-            || observed.iter().any(|types| {
-                output.resolve(types).is_none()
-                    || output.resolve(types) != calls.output.resolve(types)
-            })
+            || observed
+                .iter()
+                .any(|(types, &expected)| output.resolve(types) != Some(expected))
         {
             return None;
         }
@@ -293,13 +324,31 @@ impl Signature {
         Some(())
     }
 
-    pub(super) fn variant_result(&self, args: &[Expr]) -> Option<Type> {
+    // The first analysis is linear in the parsed body. Account for every
+    // subsequent scan before resolving a previously unseen signature.
+    pub(in crate::expression) fn timestamp_work(&self) -> usize {
+        match self.variants.as_deref().map(|calls| &calls.output) {
+            Some(Output::Series { timestamps, .. }) => {
+                timestamps.iter().map(time::Timestamp::work).sum()
+            }
+            _ => 0,
+        }
+    }
+
+    pub(in crate::expression) fn invalid_timestamp(&self, args: &[Expr]) -> bool {
+        let Some(Output::Series { timestamps, .. }) =
+            self.variants.as_deref().map(|calls| &calls.output)
+        else {
+            return false;
+        };
+        let types: Vec<_> = args.iter().map(|arg| arg.0.ty).collect();
+        timestamps.iter().any(|rule| !rule.accepts(&types))
+    }
+
+    pub(in crate::expression) fn variant_result(&self, args: &[Expr]) -> Option<Type> {
         let calls = self.variants.as_ref()?;
         let types: Vec<_> = args.iter().map(|arg| arg.0.ty).collect();
-        if !calls.observed.contains(&types) {
-            return None;
-        }
-        calls.output.resolve(&types)
+        calls.observed.get(&types).copied()
     }
 
     pub(in crate::expression) fn redefine(self: &Arc<Self>, body: Expr) -> super::Result<Expr> {
@@ -311,7 +360,7 @@ impl Signature {
             if self
                 .types
                 .iter()
-                .chain(calls.observed.iter())
+                .chain(calls.observed.keys())
                 .any(|ts| !revised.preserves(&calls.output, ts))
             {
                 return Err("edited template changes a call signature".into());

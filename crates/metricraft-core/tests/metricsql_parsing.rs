@@ -1592,6 +1592,40 @@ fn mixed_signatures_preserve_string_label_requirements() {
 }
 
 #[test]
+fn repeated_timestamp_calls_fit_a_linear_work_budget() {
+    let stamps = vec!["up @ x"; 1024].join(",");
+    let calls = vec!["f(1)"; 1024].join(",");
+    let source = format!("WITH(f(x)=sum({stamps})) sum(f(up),{calls})");
+    let options = ParseOptions {
+        max_work: 25_000,
+        ..ParseOptions::default()
+    };
+    let expr = Expr::parse_with_options(&source, Mode::MetricsQl, options).unwrap();
+    let body = expr.at_path(&[0, 0]).unwrap();
+    let stamps = body.children();
+    assert!(stamps[0]
+        .at_path(&[1])
+        .unwrap()
+        .shares_node(&stamps[1023].at_path(&[1]).unwrap()));
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+}
+
+#[test]
+fn mixed_calls_cannot_supply_strings_as_timestamps() {
+    for timestamp in ["x", "(x+x)", r#"(x+"s")"#] {
+        for calls in [r#"f(up)+f("s")"#, r#"f("s")+f(up)"#] {
+            let source = format!("WITH(f(x)=up @ {timestamp}) {calls}");
+            assert_eq!(
+                Expr::parse(&source, Mode::MetricsQl).unwrap_err().kind,
+                ParseErrorKind::Validation,
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn mixed_arithmetic_uses_the_actual_argument_types() {
     for (source, expected) in [
         (

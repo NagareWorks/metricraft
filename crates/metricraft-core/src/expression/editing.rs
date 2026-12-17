@@ -193,16 +193,14 @@ impl Expr {
                     expr = Self::apply("join_prefix", "", "", &[expr, prefix.clone()])?;
                 }
                 if let Some(extra) = &binary.extra {
-                    for (op, value) in [
-                        ("fill_left", extra.fill_left),
-                        ("fill_right", extra.fill_right),
-                    ] {
+                    for (op, value) in extra.fills() {
                         if let Some(value) = value {
-                            expr = Self::apply(
+                            expr = Self::apply_with_fill_mode(
                                 op,
                                 "",
                                 "",
                                 &[expr, Self::apply("number", &value.to_string(), "", &[])?],
+                                self.0.required_mode.expect("fill has a dialect"),
                             )?;
                         }
                     }

@@ -669,28 +669,45 @@ impl Parser<'_> {
             // parenthesized metric operand remains unambiguous and legal.
             return Err(self.error(Error::Syntax, "fill modifiers cannot follow set operators"));
         }
+        // Resolve VM overrides before touching the binary node. Rebuilding
+        // it per token would rescan all matching labels for each fill.
+        let (mut left, mut right) = (None, None);
         while (self.is("fill") || self.is("fill_left") || self.is("fill_right"))
             && self
                 .tokens
                 .get(self.index + 1)
                 .is_some_and(|t| t.text() == "(")
         {
-            if self.mode == Mode::MetricsQl {
-                return Err(self.error(
-                    Error::Unsupported,
-                    "MetricsQL fill modifiers are not yet supported by the shared AST",
-                ));
-            }
             let op = self.current().text().to_ascii_lowercase();
             self.index += 1;
             self.expect("(")?;
             let start = self.current().start;
+            if self.mode == Mode::MetricsQl && self.is("+") {
+                return Err(self.error(Error::Syntax, "unexpected plus in MetricsQL fill value"));
+            }
             let value = self.signed_number()?;
             self.expect(")")?;
-            result.push((
-                op,
-                vec![self.apply(start, "number", &value.to_string(), "", &[])?],
-            ));
+            let number = self.apply(start, "number", &value.to_string(), "", &[])?;
+            if self.mode == Mode::PromQl {
+                // The PromQL constructor rejects duplicate sides.
+                result.push((op, vec![number]));
+            } else {
+                match op.as_str() {
+                    "fill_left" => left = Some(number),
+                    "fill_right" => right = Some(number),
+                    _ => (left, right) = (Some(number.clone()), Some(number)),
+                }
+            }
+        }
+        match (left, right) {
+            (Some(l), Some(r)) if l.shares_node(&r) => result.push(("fill".into(), vec![l])),
+            (left, right) => {
+                for (op, value) in [("fill_left", left), ("fill_right", right)] {
+                    if let Some(value) = value {
+                        result.push((op.into(), vec![value]));
+                    }
+                }
+            }
         }
         Ok(result)
     }

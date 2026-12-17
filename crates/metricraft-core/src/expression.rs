@@ -84,6 +84,20 @@ struct BinaryExtra {
     prefix: Option<JoinPrefix>,
     fill_left: Option<f64>,
     fill_right: Option<f64>,
+    vm_fill_both: bool,
+}
+
+impl BinaryExtra {
+    fn fills(&self) -> [(&'static str, Option<f64>); 2] {
+        if self.vm_fill_both {
+            [("fill", self.fill_left), ("fill_right", None)]
+        } else {
+            [
+                ("fill_left", self.fill_left),
+                ("fill_right", self.fill_right),
+            ]
+        }
+    }
 }
 
 // The existing group_*_all API keeps literal metadata. Parsed prefixes
@@ -268,6 +282,17 @@ impl Expr {
     /// Validated operation boundary shared by native language bindings.
     /// `a` and `b` are data fields, never raw query fragments.
     pub fn apply(op: &str, a: &str, b: &str, args: &[Expr]) -> Result<Self> {
+        // The existing builder's fill methods remain PromQL-only.
+        Self::apply_with_fill_mode(op, a, b, args, Mode::PromQl)
+    }
+
+    fn apply_with_fill_mode(
+        op: &str,
+        a: &str,
+        b: &str,
+        args: &[Expr],
+        fill_mode: Mode,
+    ) -> Result<Self> {
         let arity = |n| {
             if args.len() == n {
                 Ok(())
@@ -428,7 +453,7 @@ impl Expr {
                     args[0].0.required_mode,
                 ))
             }
-            _ if operators::is_name(op) => operators::apply(op, a, args),
+            _ if operators::is_name(op) => operators::apply(op, a, args, fill_mode),
             "subquery" | "selector_subquery" => {
                 arity(1)?;
                 syntax::subquery(

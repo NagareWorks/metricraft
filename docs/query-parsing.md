@@ -605,6 +605,13 @@ names on `a + (b * c)`. Group the operation before adding a range or offset.
 The parser rejects direct suffixes on unary negations, scalar functions and
 WITH template calls, including `alias`, `ru`, `ttf` and `range_median`.
 
+**Unreleased.** MetricsQL accepts `a + fill_left(0) fill_right(-1) b` without
+a feature flag. `fill(n)` sets both sides. Each later modifier overrides the
+specified side. The values stay on the binary node when you edit an operand.
+Set operators reject fill. PromQL needs `promql-binop-fill-modifiers` on both
+parse and build and rejects repeated sides. The existing Python `.fill()`,
+`.fill_left()` and `.fill_right()` builder methods still target PromQL.
+
 Literal rollup durations stay metadata. A scalar such as `2.5i` in a WITH
 value, argument or arithmetic expression is a duration leaf. Its step
 multiplier stays intact until the backend evaluates the query.
@@ -621,7 +628,7 @@ Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
 Remaining limits include signed timestamps followed by rollup modifiers,
-fill modifiers, hexadecimal integer prefixes, size suffixes,
+hexadecimal integer prefixes, size suffixes,
 placeholders and signed compound durations. Recognized deferred constructs
 raise `Unsupported`. Other shapes can
 fail syntax or existing AST validation. In particular, zero windows/steps,

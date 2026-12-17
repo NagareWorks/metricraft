@@ -4,6 +4,15 @@ import subprocess
 
 from parsing import ROOT, native
 
+FILLS = [
+    'a + fill_left(0) fill_right(-1) b', 'a / FILL(-2) b',
+    'a + fill(0) fill_left(2) b', 'a + fill_left(2) fill(0) b',
+    'a - fill_right(2) fill_right(3) b', 'a > bool fill(1) b',
+    'a + fill(0) 1', 'a == fill(1) (1,2)', 'a * fill(-0) b keep_metric_names',
+    'a + on(job) group_left(*) prefix "src_" fill(-1) b',
+    'WITH (x=up) x + fill(-1) down',
+]
+
 KEEP_NAMES = [
     'abs(up) keep_metric_names', 'rate(a[5m]) KEEP_METRIC_NAMES',
     'a + b keep_metric_names * c', 'a + b * c keep_metric_names',
@@ -798,7 +807,8 @@ WITH_EXPRESSIONS = [
     'WITH (s = "outer") ("a" + (WITH (s = "inner") s)) + s',
 ]
 
-POSITIVE = WITH_EXPRESSIONS + KEEP_NAMES + [
+POSITIVE = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + [
+    'a + fill(NaN) b', 'a + fill(-Inf) b', 'a + fill(010) b',
     'sum by(job)(rate(requests_total{status=~"5.."})) > 100',
     'rate(up)', 'increase(up)', 'abs(up,)', 'sum(up,) by(job,)',
     'avg_over_time((a + b)[5m])', 'up[5m:2i]', 'up[:1m]', 'up[:]',
@@ -867,6 +877,7 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'a + fill(1h) b', 'a + fill() b', 'a + fill_left(1+2) b', 'a + fill_right(x) b',
     'a + -b * c keep_metric_names keep_metric_names',
     'up keep_metric_names', '(abs(up)) keep_metric_names', '((a+b)) keep_metric_names',
     'a + -b keep_metric_names offset 1m', 'a+b keep_metric_names[5m]',
@@ -1189,7 +1200,6 @@ NEGATIVE += ['up {} on(job) group_left(zone) {}'.format(op, name)
 UNSUPPORTED = [
     'WITH (f(x)=abs(x)) f(up)+f("s")',
     'WITH (m={}) m{job="api"}',
-    'a + fill_left(0) fill_right(-1) b',
     'WITH (f(x)=abs(x)) a + f(up) keep_metric_names',
     'alias(up,"other") keep_metric_names', 'ttf(up) keep_metric_names',
     'ru(free,total) keep_metric_names', 'range_median(up) keep_metric_names',
@@ -1292,7 +1302,7 @@ def check(env):
     for (source, text, reference), result in zip(normalized, rendered):
         if not result['ok']:
             failures.append((source, text, result))
-        elif (source in WITH_EXPRESSIONS or source in KEEP_NAMES) and result['expanded'] != reference['expanded']:
+        elif (source in WITH_EXPRESSIONS or source in KEEP_NAMES or source in FILLS) and result['expanded'] != reference['expanded']:
             failures.append((source, text, reference['expanded'], result['expanded']))
     assert not failures, failures
     print('Rust and Python MetricsQL parsing: {} valid roundtrips, {} invalid, {} unsupported, {} capture witnesses.'.format(
@@ -1333,6 +1343,9 @@ def check_results(client, start, report, compare):
         ('sum(mc_temperature) ifnot mc_missing', [({}, 40)]),
         ('sum(mc_temperature offset 2m)', [({}, 34)]),
         ('abs(mc_temperature) keep_metric_names', None),
+        ('sum by(job)(mc_temperature{job="api"}) + fill_left(0) fill_right(-1) '
+         'sum by(job)(mc_temperature{job="worker"})',
+         [({'job': 'api'}, 29), ({'job': 'worker'}, 10)]),
         ('mc_temperature + 1 keep_metric_names * 2', None),
         ('sum(mc_temperature @ {})'.format(start + 7 * 60), [({}, 31)]),
         ('sum((mc_temperature @ {}) offset 2m)'.format(start + 7 * 60), [({}, 31)]),

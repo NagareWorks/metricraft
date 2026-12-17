@@ -1505,6 +1505,25 @@ fn vm_unary_transforms_retain_mixed_argument_types() {
 }
 
 #[test]
+fn string_suffixes_require_an_operation_and_preserve_byte_counts() {
+    for source in [
+        r#"("a" + ("b")) keep_metric_names"#,
+        r#"("a" + ("b") keep_metric_names) * 2"#,
+        r#"WITH (s="a",b=s+"pi" keep_metric_names) up{job=~b}"#,
+    ] {
+        let query = parse(source);
+        let text = query.build(Mode::MetricsQl).unwrap();
+        assert_eq!(
+            text.len(),
+            query.complexity_for(Mode::MetricsQl).output_bytes
+        );
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+        assert!(query.build(Mode::PromQl).is_err());
+    }
+    assert!(Expr::apply("keep_metric_names", "", "", &[parse(r#""a"+"b""#)]).is_err());
+}
+
+#[test]
 fn keep_names_preserves_template_calls_in_their_original_scope() {
     for source in [
         "WITH (f(x)=abs(x)) a + f(up) keep_metric_names",

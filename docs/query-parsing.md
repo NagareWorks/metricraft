@@ -786,6 +786,13 @@ the argument cannot move it to the sum. Empty calls such as `m()` retain
 their parentheses here. Replacing the entire target with a native function
 would activate the suffix. Such an edit fails in either direction.
 
+**Unreleased.** In `("a" + ("b")) keep_metric_names` the inner parentheses
+make `+` a binary operator. VM returns `"ab"`. Removing those parentheses
+turns the addition into a single string fragment which cannot take a suffix.
+Inside `WITH`, `s+"pi" keep_metric_names` can supply a matcher value if
+`s` is a string. Grouping the whole sum before the suffix blocks that
+substitution. Regex matchers check the resulting string after each edit.
+
 **Unreleased.** MetricsQL accepts `a + fill_left(0) fill_right(-1) b` without
 a feature flag. `fill(n)` sets both sides. Each later modifier overrides the
 specified side. The values stay on the binary node when you edit an operand.

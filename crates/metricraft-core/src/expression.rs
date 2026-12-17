@@ -537,7 +537,12 @@ impl Expr {
                 let operation = matches!(target.kind, Kind::Call(..) | Kind::Binary(..))
                     || vm && matches!(&target.kind, Kind::Unary(sign, _) if sign == "-");
                 let numeric = target.ty == Type::Instant || vm && target.ty == Type::Scalar;
-                if !(operation && numeric || vm && args[0].template_suffix_target()) {
+                let string_operation =
+                    vm && target.ty == Type::String && render::string_operation(&args[0]);
+                if !(operation && numeric
+                    || string_operation
+                    || vm && args[0].template_suffix_target())
+                {
                     return Err(
                         "keep_metric_names requires a vector function or binary operation".into(),
                     );

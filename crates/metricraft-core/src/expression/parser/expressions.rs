@@ -1,5 +1,7 @@
 //! Precedence, function calls, aggregations and vector matching.
-use super::super::{aggregation, syntax, Kind, Type};
+use super::super::{
+    aggregation, render::exposed_addition, syntax, templates::Template, Kind, Type,
+};
 use super::{Expr, Mode, ParseErrorKind as Error, Parser, Result, Value};
 
 // VM binds a grouped suffix before stripping parentheses. The finished
@@ -69,7 +71,7 @@ impl Parser<'_> {
         if grouping.is_none() && limit.is_none() {
             return Ok(expr);
         }
-        use super::super::templates::{AggregateModifiers, ReferenceKind, Template};
+        use super::super::templates::{AggregateModifiers, ReferenceKind};
         let Kind::Template(Template::Reference(name, args, kind)) = &expr.0.kind else {
             unreachable!()
         };
@@ -185,10 +187,35 @@ impl Parser<'_> {
                 left = self.apply(start, &name, "", "", &args)?;
             }
             if keep_names {
-                left = self.apply(start, "keep_metric_names", "", "", &[left])?;
+                left = self.keep_operation(start, left, false)?;
             }
         }
         Ok((left, top))
+    }
+
+    fn keep_operation(&mut self, start: usize, mut value: Expr, grouped: bool) -> Result<Expr> {
+        if value.0.ty == Type::String {
+            // Outside WITH, ordinary string groups have already been elided.
+            // Keep the + visible as an operator rather than one raw literal.
+            if !self.in_with {
+                if let Kind::Binary(binary) = &value.0.kind {
+                    if !binary.modified() && !matches!(binary.rhs.0.kind, Kind::Parenthesized(_)) {
+                        let rhs = self.apply(
+                            start,
+                            "parenthesize",
+                            "",
+                            "",
+                            std::slice::from_ref(&binary.rhs),
+                        )?;
+                        value = self.apply(start, "+", "", "", &[binary.lhs.clone(), rhs])?;
+                    }
+                }
+            }
+            if grouped {
+                value = self.apply(start, "parenthesize", "", "", &[value])?;
+            }
+        }
+        self.apply(start, "keep_metric_names", "", "", &[value])
     }
 
     fn signed_operand(
@@ -273,7 +300,7 @@ impl Parser<'_> {
                     && self.eat("keep_metric_names")
                     && !matches!(item.0.kind, Kind::KeepNames(_))
                 {
-                    return self.apply(start, "keep_metric_names", "", "", &[item]);
+                    return self.keep_operation(start, item, true);
                 }
                 item
             } else {
@@ -293,7 +320,17 @@ impl Parser<'_> {
             }
             // VM substitutes strings before stripping parentheses. Preserve
             // groups inside WITH until the actual use site is known.
-            if self.in_with && value.0.ty == Type::String {
+            // Keep an inner operation grouped when the next group can
+            // take a suffix. A second group then protects that suffix
+            // from binding to the inner operation instead of the outer one.
+            let closing = self.is(")") || self.is(",") && self.tokens[self.index + 1].text() == ")";
+            let shield = self.is("keep_metric_names")
+                && (matches!(value.0.kind, Kind::Template(Template::With(..)))
+                    || exposed_addition(&value)
+                    || matches!(&value.0.kind, Kind::Parenthesized(child) if exposed_addition(child)));
+            if value.0.ty == Type::String
+                && (self.in_with || closing && exposed_addition(&value) || shield)
+            {
                 return self.apply(start, "parenthesize", "", "", &[value]);
             }
             return Ok(value);

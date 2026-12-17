@@ -78,6 +78,12 @@ pub(super) fn collect<'a>(
         match &term.0.kind {
             Kind::String(text) => out.push(Piece::Text(text.as_bytes())),
             Kind::ByteString(bytes) => out.push(Piece::Text(bytes)),
+            Kind::KeepNames(child) if term.0.ty == super::super::Type::String => {
+                // VM substitutes the underlying template or string operation
+                // before evaluating the suffix. A group still blocks substitution.
+                budget.charge(1, 1, "string substitution exceeds max_output_bytes")?;
+                pending.push((child, before, depth));
+            }
             Kind::Parenthesized(_) => {
                 return Err("grouped strings cannot be substituted in string fragments".into())
             }

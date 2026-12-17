@@ -263,6 +263,7 @@ pub(super) struct StringEdges {
     // bare names is consumed by VM's string-fragment parser.
     fragment_escapes: usize,
     names_only: bool,
+    raw_literal: bool,
     leading_escape: bool,
     trailing_literal: bool,
     trailing_with: bool,
@@ -275,6 +276,7 @@ impl StringEdges {
         match &expr.0.kind {
             Kind::String(_) | Kind::ByteString(_) => Self {
                 trailing_literal: true,
+                raw_literal: true,
                 ..Self::default()
             },
             Kind::Binary(b) => b.strings,
@@ -317,6 +319,7 @@ impl StringEdges {
                 left.fragment_escapes
             },
             names_only: names_continue && right.names_only,
+            raw_literal: !modified && left.raw_literal && (right.raw_literal || right.names_only),
             leading_escape: left.leading_escape || names_continue && right.leading_escape,
             trailing_literal: !group_rhs
                 && (right.trailing_literal || right.names_only && literal_continues),
@@ -327,6 +330,45 @@ impl StringEdges {
             group_rhs,
         }
     }
+}
+
+// A raw fragment such as "a" + "b" is a single primary in MetricsQL.
+// An edit must not turn a suffix-bearing binary operation into that form.
+pub(super) fn string_operation(expr: &Expr) -> bool {
+    let child = match &expr.0.kind {
+        Kind::Parenthesized(child) => child,
+        _ => expr,
+    };
+    let Kind::Binary(binary) = &child.0.kind else {
+        return false;
+    };
+    let rhs = &binary.rhs;
+    let right = StringEdges::of(rhs);
+    // Addition flattens. A raw run of literal fragments is still one
+    // operand. Another exposed operation would take the suffix instead.
+    if exposed_addition(rhs) && !right.raw_literal {
+        return false;
+    }
+    if !matches!(expr.0.kind, Kind::Parenthesized(_)) {
+        let takes_suffix = match &rhs.0.kind {
+            Kind::Parenthesized(inner) => {
+                exposed_addition(inner) && !StringEdges::of(inner).raw_literal
+            }
+            _ => rhs.template_suffix_target() || is_with(rhs),
+        };
+        if takes_suffix {
+            return false;
+        }
+    }
+    // The left literal must not absorb the operator into its own fragment.
+    binary.modified()
+        || !StringEdges::of(&binary.lhs).trailing_literal
+        || !(right.raw_literal || right.names_only)
+}
+
+pub(super) fn exposed_addition(expr: &Expr) -> bool {
+    matches!(expr.0.kind, Kind::Binary(_))
+        || matches!(&expr.0.kind, Kind::KeepNames(child) if matches!(child.0.kind, Kind::Binary(_)))
 }
 
 fn fragment_bytes(expr: &Expr, bytes: usize) -> usize {
@@ -651,7 +693,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, fragment: bool, mut emit: impl FnMut(Pa
                 || protect_offset
                 || is_with(&binary.lhs)
                 // A flattened addition must stay together before a product.
-                || binary.lhs.0.ty == Type::String && matches!(binary.lhs.0.kind, Kind::Binary(_));
+                || binary.lhs.0.ty == Type::String && exposed_addition(&binary.lhs);
             operand(&binary.lhs, group_left, Position::Left, false, &mut emit);
             emit(Text(" "));
             emit(Text(&binary.op));
@@ -662,13 +704,15 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, fragment: bool, mut emit: impl FnMut(Pa
             // modifier. Keep literal-led string concatenation unchanged.
             let protect_rhs = binary.lhs.0.ty == Type::String && binary.rhs.0.ty != Type::String
                 || binary.rhs.0.ty == Type::String
-                    && match &binary.rhs.0.kind {
-                        Kind::Binary(_) => true,
-                        Kind::Template(Template::Reference(name, ..)) => ["bool", "on", "ignoring"]
-                            .iter()
-                            .any(|keyword| name.eq_ignore_ascii_case(keyword)),
-                        _ => false,
-                    };
+                    && (exposed_addition(&binary.rhs)
+                        || match &binary.rhs.0.kind {
+                            Kind::Template(Template::Reference(name, ..)) => {
+                                ["bool", "on", "ignoring"]
+                                    .iter()
+                                    .any(|keyword| name.eq_ignore_ascii_case(keyword))
+                            }
+                            _ => false,
+                        });
             operand(&binary.rhs, protect_rhs, position, false, &mut emit);
             emit(Text(")"));
         }

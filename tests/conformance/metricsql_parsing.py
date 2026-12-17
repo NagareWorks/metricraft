@@ -980,6 +980,36 @@ UNARY_TRANSFORMS = (
     'rad sin sinh sqrt tan tanh sgn scalar'
 ).split()
 SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
+    '("a" + ("b")) keep_metric_names',
+    '"a" + ("b" + on() "c") keep_metric_names',
+    '"a" + on() ("b" + on() "c") keep_metric_names',
+    '("a" + ("b" + on() "c")) keep_metric_names',
+    '("a" + on() ("b" + on() "c")) keep_metric_names',
+    '"a" + (("b" + on() "c")) keep_metric_names',
+    '"a" + (("b" + on() "c"),) keep_metric_names',
+    '"a" + on() (("b" + on() "c")) keep_metric_names',
+
+    '("a" + on() "b") keep_metric_names',
+    '"a" + ("b") keep_metric_names',
+    'WITH(s="x") s+"b" keep_metric_names',
+    'WITH(s="x") (s+"b") keep_metric_names',
+    'WITH(s="a", b=s+"b" keep_metric_names) up{job=b}',
+    'WITH(f(x)=x,s=f("api") keep_metric_names) up{job=s}',
+    'WITH(f(x)=x,s=f("api") keep_metric_names) up{job=~s}',
+    'WITH(s="foo") (s+"b") keep_metric_names * 1',
+    'WITH(s="a") s + "b" keep_metric_names * 1',
+    'WITH(s="a") "a" + on() s keep_metric_names',
+    'WITH(s="a") ("a" + WITH(x="b") x) keep_metric_names',
+    '"a" + on() (WITH(s="x") s) keep_metric_names',
+    '"a" + ("a") keep_metric_names * 2',
+    'WITH(f(x)=x) ("a"+f("x")) keep_metric_names',
+    'WITH(s="x",f(t)=t) s + f("b") keep_metric_names keep_metric_names',
+    'WITH(s="a",f(t)=t,b=s+"z" keep_metric_names) up{job=~b}',
+    'WITH(f(x)=x,s=f("api") keep_metric_names) {__name__=s}',
+    'WITH (s="a") (s+"b" keep_metric_names) * 2',
+    'WITH (s="a") s+"b" keep_metric_names + "c" == "abc"',
+    '("a" + ("b") keep_metric_names) * 2',
+    '("a" + ("b")) keep_metric_names == "ab"',
     'WITH (s="a",fill="b") up{job=s+fill}',
     'WITH (s="a",fill="b",Inf="c") up{job=~s+fill+Inf+fill}',
     'WITH (s="a",on="b",NaN="c") a + on(job) group_left(*) prefix s+on+NaN b',
@@ -1212,6 +1242,12 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    '"a" + "b" keep_metric_names',
+    'WITH(s="x") "a"+s keep_metric_names',
+    'WITH(s="x") ("a"+s) keep_metric_names',
+    'WITH(s="a", b=(s+"b") keep_metric_names) up{job=b}',
+    'WITH (f(x)=x,s=f("[") keep_metric_names) up{job=~s}',
+    'WITH (s="x",t=s+"[" keep_metric_names) up{job=~t}',
     'WITH (prefix="s",b="a" + on() group_left() (prefix)) up{job=b}',
     'WITH (fill="s") up or fill',
     r'WITH (on="x", b="a"+\on) up{job=b}',
@@ -1733,6 +1769,9 @@ def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        ('WITH (s="a",b=s+"pi" keep_metric_names) sum(mc_temperature{job=b})', [({}, 30)]),
+        ('WITH(f(x)=x,s=f("api") keep_metric_names) sum(mc_temperature{job=~s})', [({}, 30)]),
+        ('("a" + ("b")) keep_metric_names == "ab"', [({}, 1)]),
         ('"api" == bool "api"', [({}, 1)]),
         ('"worker" < bool "api"', [({}, 0)]),
         ('WITH (s="a" + on() "pi") sum(mc_temperature{job=s})', [({}, 30)]),

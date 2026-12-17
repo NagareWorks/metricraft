@@ -233,7 +233,10 @@ impl Expr {
             Kind::At(_, time) => unary("at", time.strip_suffix("()").unwrap_or(time), ""),
             Kind::Parenthesized(_) => unary("parenthesize", "", ""),
             Kind::Unary(sign, _) => unary(if sign == "-" { "negate" } else { "positive" }, "", ""),
-            Kind::KeepNames(_) => unary("keep_metric_names", "", ""),
+            Kind::KeepNames(_) => {
+                children[0].check_keep_names_target()?;
+                unary("keep_metric_names", "", "")
+            }
             Kind::Extra(extra) => match extra {
                 Extra::Selectors(..) => apply("selector_or", "", ""),
                 Extra::BoundSelector(..) => {

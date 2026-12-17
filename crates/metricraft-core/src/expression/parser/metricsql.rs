@@ -233,6 +233,9 @@ impl Parser<'_> {
             {
                 self.index += 2;
                 self.expect(")")?;
+                if self.is("keep_metric_names") {
+                    return Err(self.error(Error::Unsupported, "keep_metric_names on a clock call"));
+                }
                 return self.apply(start, "at", name, "", &[expr]);
             }
         }
@@ -240,7 +243,7 @@ impl Parser<'_> {
             if depth + 1 >= self.options.max_depth {
                 return Err(self.error(Error::Limit, "parse depth limit exceeded"));
             }
-            let timestamp = self.atom(-1, depth + 1)?;
+            let timestamp = self.atom(depth + 1)?;
             return self.apply(start, "at_expr", "", "", &[expr, timestamp]);
         }
         let signed = self.is("+") || self.is("-");

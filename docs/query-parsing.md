@@ -597,6 +597,14 @@ Aggregates such as `sum(up, down)` take multiple vector inputs. Each input
 is an editable child. Parameterized aggregates retain their own signatures.
 For example, `topk(3, up)` accepts one vector and `topk(3, up, down)` fails.
 
+**Unreleased.** The parser represents `keep_metric_names` as an editable
+node around a vector function or binary operation. In `a + abs(b) keep_metric_names` it applies to `abs(b)`.
+Use `(a + abs(b)) keep_metric_names` to keep names on the sum. A bare suffix
+binds before precedence balancing, so `a + b keep_metric_names * c` keeps
+names on `a + (b * c)`. Group the operation before adding a range or offset.
+The parser rejects direct suffixes on unary negations, scalar functions and
+WITH template calls, including `alias`, `ru`, `ttf` and `range_median`.
+
 Literal rollup durations stay metadata. A scalar such as `2.5i` in a WITH
 value, argument or arithmetic expression is a duration leaf. Its step
 multiplier stays intact until the backend evaluates the query.
@@ -613,7 +621,7 @@ Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
 Remaining limits include signed timestamps followed by rollup modifiers,
-`keep_metric_names`, fill modifiers, hexadecimal integer prefixes, size suffixes,
+fill modifiers, hexadecimal integer prefixes, size suffixes,
 placeholders and signed compound durations. Recognized deferred constructs
 raise `Unsupported`. Other shapes can
 fail syntax or existing AST validation. In particular, zero windows/steps,

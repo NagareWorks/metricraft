@@ -26,6 +26,36 @@ def test_parsed_query_composes_and_owns_its_source():
     assert Q.from_string("up + 1").build() == '"up + 1"'
 
 
+def test_saved_keep_names_edits_share_unmodified_branches():
+    original = Q.from_metric("requests_total").rate("5m").keep_metric_names()
+    saved = original.add(1).keep_metric_names().build()
+    parsed = Q.parse(saved, "metricsql")
+    assert parsed.node_kind() == parsed.at_path([0, 0]).node_kind() == "keep_metric_names"
+    edited = parsed.replace_at([0, 1], Q.from_scalar(2))
+    assert edited.at_path([0, 0]).shares_node(parsed.at_path([0, 0]))
+    assert parsed.build() == saved
+    assert edited.build() == "(rate(requests_total[5m]) keep_metric_names + 2) keep_metric_names"
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError):
+        parsed.replace_at([0], Q.from_metric("other"))
+    with pytest.raises(ParseError):
+        Q.parse(saved)
+
+
+@pytest.mark.parametrize("source", ["ru(free, total)", "ttf(up)", "range_median(up)", 'alias(up, "x")'])
+def test_keep_names_cannot_retarget_a_default_with_template(source):
+    saved = Q.parse("abs(up) keep_metric_names", "metricsql")
+    target = Q.parse(source, "metricsql")
+    with pytest.raises(ValueError, match="WITH template"):
+        saved.replace_at([0], target)
+    assert saved.build() == "abs(up) keep_metric_names"
+    # Existing builder output stays available independently of the input grammar.
+    with pytest.raises(ParseError) as rejected:
+        Q.parse(target.keep_metric_names().build(), "metricsql")
+    assert rejected.value.kind == "unsupported"
+    assert saved.replace_at([0], target.abs()).build() == "abs(" + target.build() + ") keep_metric_names"
+
+
 def test_parse_errors_report_utf8_byte_ranges_and_recover():
     source = '{"温度"} + @'
     with pytest.raises(ParseError) as failure:

@@ -9,6 +9,26 @@ mod matchers;
 pub(super) use matchers::computed_name;
 mod signatures;
 
+pub(super) fn default_template(name: &str) -> bool {
+    matches!(name, "ru" | "ttf" | "range_median" | "alias")
+}
+
+impl Expr {
+    // The builder can emit syntax outside the parser subset. When loading
+    // or editing a saved wrapper, its target must survive VM substitution.
+    pub(super) fn check_keep_names_target(&self) -> Result<()> {
+        match &self.0.kind {
+            Kind::Call(name, _) if default_template(name) => {
+                Err("keep_metric_names would be lost when expanding a WITH template".into())
+            }
+            Kind::Call(..) if self.0.ty != Type::Instant => {
+                Err("keep_metric_names requires a vector function".into())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Builder templates leave types open. Parsed templates keep the signature
 /// of each observed call. Only the first signature types the shared body.
 #[derive(Debug)]

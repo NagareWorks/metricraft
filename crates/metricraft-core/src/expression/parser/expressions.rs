@@ -2,6 +2,15 @@
 use super::super::{aggregation, syntax, Kind, Type};
 use super::{Expr, Mode, ParseErrorKind as Error, Parser, Result, Value};
 
+// VM binds a grouped suffix before stripping parentheses. The finished
+// node alone cannot distinguish (-x) from ((-x)).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TopLevel {
+    Primary,
+    Negation,
+    Binary,
+}
+
 pub(super) enum Arguments {
     Ordinary,
     Info,
@@ -78,15 +87,22 @@ impl Parser<'_> {
     }
 
     pub(super) fn expression(&mut self, minimum: i8, depth: usize) -> Result<Expr> {
-        self.expression_tail(minimum, depth).map(|(expr, _)| expr)
+        self.expression_tail(minimum, depth, None)
+            .map(|(expr, _)| expr)
     }
 
-    fn expression_tail(&mut self, minimum: i8, depth: usize) -> Result<(Expr, bool)> {
+    fn expression_tail(
+        &mut self,
+        minimum: i8,
+        depth: usize,
+        mut parent_keep: Option<&mut bool>,
+    ) -> Result<(Expr, TopLevel)> {
         if depth >= self.options.max_depth {
             return Err(self.error(Error::Limit, "parse depth limit exceeded"));
         }
         let start = self.current().start;
-        if self.is("with") && self.tokens[self.index + 1].text() == "(" {
+        let mut top = TopLevel::Primary;
+        let mut left = if self.is("with") && self.tokens[self.index + 1].text() == "(" {
             if self.mode != Mode::MetricsQl {
                 return Err(self.error(Error::Dialect, "WITH requires MetricsQL"));
             }
@@ -94,12 +110,32 @@ impl Parser<'_> {
             let outer = std::mem::replace(&mut self.in_with, true);
             let result = self.vm_with(start, depth);
             self.in_with = outer;
-            return result.map(|expr| (expr, false));
+            result?
+        } else {
+            let grouped = self.is("(");
+            let atom = if self.is("-") || self.is("+") {
+                let (signed, form) =
+                    self.signed_operand(minimum, depth, parent_keep.as_deref_mut())?;
+                top = form;
+                signed
+            } else {
+                self.atom(depth)?
+            };
+            self.postfix(start, atom, grouped, depth)?
+        };
+        // VM reads the modifier immediately after the right operand, before
+        // precedence balancing. In a + b keep_metric_names * c it belongs
+        // to the addition, even though the right subtree grows to b * c.
+        if let Some(keep) = parent_keep {
+            if !*keep && self.mode == Mode::MetricsQl {
+                *keep = self.eat("keep_metric_names");
+                if *keep && self.vm_rollup_start() {
+                    return Err(
+                        self.error(Error::Syntax, "group the binary operation before a rollup")
+                    );
+                }
+            }
         }
-        let grouped = self.is("(");
-        let atom = self.atom(minimum, depth)?;
-        let mut left = self.postfix(start, atom, grouped, depth)?;
-        let mut consumed_binary = false;
         loop {
             let op = self.current().text().to_ascii_lowercase();
             let power = match op.as_str() {
@@ -117,10 +153,15 @@ impl Parser<'_> {
             if power < minimum {
                 break;
             }
-            consumed_binary = true;
+            top = TopLevel::Binary;
             self.index += 1;
             let modifiers = self.modifiers(&op)?;
-            let right = self.expression(if op == "^" { power } else { power + 1 }, depth + 1)?;
+            let mut keep_names = false;
+            let (right, _) = self.expression_tail(
+                if op == "^" { power } else { power + 1 },
+                depth + 1,
+                Some(&mut keep_names),
+            )?;
             // Prometheus discards empty vector matching (including its grouping)
             // when either operand is scalar. Fill modifiers still require vectors.
             let ignore_matching = self.mode == Mode::PromQl
@@ -151,40 +192,55 @@ impl Parser<'_> {
                 args.insert(0, left);
                 left = self.apply(start, &name, "", "", &args)?;
             }
+            if keep_names {
+                left = self.apply(start, "keep_metric_names", "", "", &[left])?;
+            }
         }
-        Ok((left, consumed_binary))
+        Ok((left, top))
     }
 
-    pub(super) fn atom(&mut self, minimum: i8, depth: usize) -> Result<Expr> {
+    fn signed_operand(
+        &mut self,
+        minimum: i8,
+        depth: usize,
+        parent_keep: Option<&mut bool>,
+    ) -> Result<(Expr, TopLevel)> {
         let start = self.current().start;
-        if self.eat("-") || self.eat("+") {
-            let negative = self.tokens[self.index - 1].text() == "-";
-            // MetricsQL lowers unary minus to zero subtraction before balancing
-            // operators. Respect the enclosing RHS precedence as well.
-            let power = if self.mode == Mode::MetricsQl {
-                minimum.max(5)
-            } else {
-                6
-            };
-            let (value, consumed_binary) = self.expression_tail(power, depth + 1)?;
-            if self.mode == Mode::MetricsQl && consumed_binary && self.vm_rollup_start() {
-                // Balancing a unary minus may consume following arithmetic,
-                // but a leftover postfix belongs to its original RHS. It must
-                // not attach to the entire newly negated product.
-                return Err(self.error(Error::Syntax, "unexpected rollup after a binary operand"));
-            }
-            if !negative && self.mode == Mode::MetricsQl {
-                // Upstream removes unary plus before balancing binary nodes.
-                return Ok(value);
-            }
-            return self.apply(
-                start,
-                if negative { "negate" } else { "positive" },
-                "",
-                "",
-                &[value],
-            );
+        let negative = self.is("-");
+        self.index += 1;
+        // MetricsQL lowers unary minus to zero subtraction before balancing
+        // operators. Respect the enclosing RHS precedence as well.
+        let power = if self.mode == Mode::MetricsQl {
+            minimum.max(5)
+        } else {
+            6
+        };
+        let (value, top) = self.expression_tail(power, depth + 1, parent_keep)?;
+        if self.mode == Mode::MetricsQl
+            && top == TopLevel::Binary
+            && (self.vm_rollup_start() || self.is("keep_metric_names"))
+        {
+            // Balancing a unary minus may consume following arithmetic,
+            // but a leftover postfix belongs to its original RHS. It must
+            // not attach to the entire newly negated product.
+            return Err(self.error(Error::Syntax, "unexpected suffix after a binary operand"));
         }
+        if !negative && self.mode == Mode::MetricsQl {
+            // Upstream removes unary plus before balancing binary nodes.
+            return Ok((value, top));
+        }
+        let signed = self.apply(
+            start,
+            if negative { "negate" } else { "positive" },
+            "",
+            "",
+            &[value],
+        )?;
+        Ok((signed, TopLevel::Negation))
+    }
+
+    pub(super) fn atom(&mut self, depth: usize) -> Result<Expr> {
+        let start = self.current().start;
         if self.is("{") {
             return self.selector(start, "");
         }
@@ -196,7 +252,7 @@ impl Parser<'_> {
                 } else {
                     Arguments::Ordinary
                 };
-                let mut items = self.arguments(depth, context)?;
+                let (mut items, top) = self.argument_list(depth, context)?;
                 if items.len() != 1 {
                     let op = if !items.is_empty() && items.iter().all(|v| v.0.ty == Type::String) {
                         "tuple"
@@ -205,7 +261,25 @@ impl Parser<'_> {
                     };
                     return self.apply(start, op, "", "", &items);
                 }
-                items.pop().unwrap()
+                let item = items.pop().unwrap();
+                // Only a binary operator at this exact level owns the suffix.
+                // Extra parentheses can redirect it to an enclosing operator.
+                if top == TopLevel::Binary
+                    && self.eat("keep_metric_names")
+                    && !matches!(item.0.kind, Kind::KeepNames(_))
+                {
+                    return self.apply(start, "keep_metric_names", "", "", &[item]);
+                }
+                if top == TopLevel::Negation
+                    && self.is("keep_metric_names")
+                    && matches!(item.0.kind, Kind::Unary(..))
+                {
+                    return Err(self.error(
+                        Error::Unsupported,
+                        "keep_metric_names on a unary expression",
+                    ));
+                }
+                item
             } else {
                 self.index += 1;
                 let inner = self.expression(-1, depth + 1)?;
@@ -384,6 +458,12 @@ impl Parser<'_> {
                             &name
                         };
                     if self.in_declaration && !super::super::functions::known(&keyword) {
+                        if self.is("keep_metric_names") {
+                            return Err(self.error(
+                                Error::Unsupported,
+                                "keep_metric_names on a deferred call",
+                            ));
+                        }
                         // VM checks unknown functions after substitution. Keep a
                         // structured call, and require its declaration to be unused.
                         self.charge(1 + name.len() + args.len())?;
@@ -391,7 +471,14 @@ impl Parser<'_> {
                             .reference(&name, args, Type::Instant);
                         return self.checked_expr(start, self.tokens[self.index - 1].end, deferred);
                     }
-                    return self.apply(start, "call", function, "", &args);
+                    let call = self.apply(start, "call", function, "", &args)?;
+                    if self.mode == Mode::MetricsQl && self.is("keep_metric_names") {
+                        call.check_keep_names_target()
+                            .map_err(|message| self.error(Error::Unsupported, message))?;
+                        self.index += 1;
+                        return self.apply(start, "keep_metric_names", "", "", &[call]);
+                    }
+                    return Ok(call);
                 }
                 if let Some(reference) = self.vm_reference(start, &name)? {
                     return Ok(reference);
@@ -456,29 +543,39 @@ impl Parser<'_> {
     // or list item, or directly precedes its range. A grouped range source
     // cannot serve as the base of a filtered metric in VM.
     pub(super) fn template_argument(&mut self, depth: usize) -> Result<Expr> {
+        self.template_argument_tail(depth).map(|(value, _)| value)
+    }
+
+    fn template_argument_tail(&mut self, depth: usize) -> Result<(Expr, TopLevel)> {
         let mut first = self.index;
         while self.tokens[first].text() == "+" {
             first += 1;
         }
         let outer = self.template_group.replace(first);
-        let value = self.expression(-1, depth)?;
+        let value = self.expression_tail(-1, depth, None)?;
         self.template_group = outer;
         Ok(value)
     }
 
     pub(super) fn arguments(&mut self, depth: usize, context: Arguments) -> Result<Vec<Expr>> {
+        self.argument_list(depth, context).map(|(args, _)| args)
+    }
+
+    fn argument_list(&mut self, depth: usize, context: Arguments) -> Result<(Vec<Expr>, TopLevel)> {
         self.expect("(")?;
         let mut args = Vec::new();
+        let mut top;
         if self.eat(")") {
-            return Ok(args);
+            return Ok((args, TopLevel::Primary));
         }
         loop {
             let start = self.current().start;
             let first = self.index;
-            let value = if matches!(context, Arguments::Template) {
-                self.template_argument(depth + 1)?
+            let value;
+            (value, top) = if matches!(context, Arguments::Template) {
+                self.template_argument_tail(depth + 1)?
             } else {
-                self.expression(-1, depth + 1)?
+                self.expression_tail(-1, depth + 1, None)?
             };
             let preserve_group = matches!(context, Arguments::Info)
                 && args.len() == 1
@@ -500,7 +597,7 @@ impl Parser<'_> {
                 return Err(self.error(Error::Syntax, "trailing comma in function arguments"));
             }
         }
-        Ok(args)
+        Ok((args, top))
     }
 
     // VM uses strconv.Atoi on a decimal token, including leading zeroes.

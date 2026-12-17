@@ -21,9 +21,6 @@ impl Expr {
             Kind::Call(name, _) if default_template(name) => {
                 Err("keep_metric_names would be lost when expanding a WITH template".into())
             }
-            Kind::Call(..) if self.0.ty != Type::Instant => {
-                Err("keep_metric_names requires a vector function".into())
-            }
             _ => Ok(()),
         }
     }

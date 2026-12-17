@@ -674,12 +674,18 @@ is an editable child. Parameterized aggregates retain their own signatures.
 For example, `topk(3, up)` accepts one vector and `topk(3, up, down)` fails.
 
 **Unreleased.** The parser represents `keep_metric_names` as an editable
-node around a vector function or binary operation. In `a + abs(b) keep_metric_names` it applies to `abs(b)`.
+node around a function, binary operation or grouped negation. In `a + abs(b) keep_metric_names` it applies to `abs(b)`.
 Use `(a + abs(b)) keep_metric_names` to keep names on the sum. A bare suffix
 binds before precedence balancing, so `a + b keep_metric_names * c` keeps
 names on `a + (b * c)`. Group the operation before adding a range or offset.
-The parser rejects direct suffixes on unary negations, scalar functions and
-WITH template calls, including `alias`, `ru`, `ttf` and `range_median`.
+In `a + (-b) keep_metric_names` the negation owns the suffix. Removing
+the parentheses assigns it to the sum. In `up @ end() keep_metric_names`
+the clock owns the suffix and becomes an editable timestamp at child 1.
+The wrapper keeps its operand's type, including scalar results. The builder
+still requires a vector function or binary operation.
+
+Direct suffixes on WITH template calls, including `alias`, `ru`, `ttf`
+and `range_median`, are not supported yet.
 
 **Unreleased.** MetricsQL accepts `a + fill_left(0) fill_right(-1) b` without
 a feature flag. `fill(n)` sets both sides. Each later modifier overrides the

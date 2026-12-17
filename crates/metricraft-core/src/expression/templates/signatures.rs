@@ -46,7 +46,9 @@ impl Output {
                     super::super::Extra::Duration(_) | super::super::Extra::TemplateNumber(..),
                 ) => {}
                 Kind::Selector(_) => vector = true,
-                Kind::Unary(_, arg) | Kind::Parenthesized(arg) => pending.push(arg),
+                Kind::Unary(_, arg) | Kind::Parenthesized(arg) | Kind::KeepNames(arg) => {
+                    pending.push(arg)
+                }
                 Kind::Template(Template::Reference(
                     name,
                     _,

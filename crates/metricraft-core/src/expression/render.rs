@@ -478,7 +478,15 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
             emit(Text(")"));
         }
         Kind::KeepNames(child) => {
-            emit(Child(child));
+            // A binary child already emits parentheses. A negation needs
+            // its own pair so the suffix cannot attach to an outer binary.
+            if matches!(child.0.kind, Kind::Unary(..)) {
+                emit(Text("("));
+                emit(Child(child));
+                emit(Text(")"));
+            } else {
+                emit(Child(child));
+            }
             emit(Text(" keep_metric_names"));
         }
         Kind::Unary(sign, child) => {

@@ -63,6 +63,18 @@ FILLS = [
 ]
 
 KEEP_NAMES = [
+    'start() keep_metric_names', 'end() keep_metric_names', 'time() keep_metric_names',
+    'scalar(up) keep_metric_names', '(1 + 2) keep_metric_names', '(1 > bool 2) keep_metric_names',
+    'a + b @ end() keep_metric_names', 'a + b @ end() keep_metric_names keep_metric_names',
+    'up @ END() KEEP_METRIC_NAMES offset 1h', 'up @ -end() keep_metric_names',
+    '(-b) keep_metric_names', '(-b,) keep_metric_names', '(-b*c) keep_metric_names',
+    'a + (-b) keep_metric_names', 'a + -b keep_metric_names',
+    '(-abs(b) keep_metric_names) keep_metric_names', '(-start()) keep_metric_names',
+    'WITH (start=1) up @ START() keep_metric_names',
+    'WITH (f(x)=(-x) keep_metric_names) f(up)+f(1)',
+    'WITH (f(x)=(-x) keep_metric_names) f(1)+f(up)',
+    'WITH (f(x)=(x+1) keep_metric_names) f(up)+f(1)',
+    'WITH (f(x)=abs(x) keep_metric_names) f(up)+f(1)',
     'abs(up) keep_metric_names', 'rate(a[5m]) KEEP_METRIC_NAMES',
     'a + b keep_metric_names * c', 'a + b * c keep_metric_names',
     'a + ((-b)) keep_metric_names', 'a + (+(-b)) keep_metric_names',
@@ -1032,6 +1044,8 @@ NEGATIVE = [
     'a + fill(1h) b', 'a + fill() b', 'a + fill_left(1+2) b', 'a + fill_right(x) b',
     'a + -b * c keep_metric_names keep_metric_names',
     'up keep_metric_names', '(abs(up)) keep_metric_names', '((a+b)) keep_metric_names',
+    '-b keep_metric_names', '(+b) keep_metric_names', '((-b)) keep_metric_names',
+    '("a"+"b") keep_metric_names', 'end() keep_metric_names keep_metric_names',
     'a + -b keep_metric_names offset 1m', 'a+b keep_metric_names[5m]',
     'WITH (s=WITH(p="[") p) up{job=~s}',
     'WITH(p="[",s=WITH(q=p) q) WITH(p="a") up{job=~s}',
@@ -1355,8 +1369,6 @@ UNSUPPORTED = [
     'WITH (f(x)=abs(x)) a + f(up) keep_metric_names',
     'alias(up,"other") keep_metric_names', 'ttf(up) keep_metric_names',
     'ru(free,total) keep_metric_names', 'range_median(up) keep_metric_names',
-    'start() keep_metric_names', 'end() keep_metric_names',
-    'a + b @ end() keep_metric_names', '(-b) keep_metric_names',
 ]
 
 
@@ -1515,6 +1527,9 @@ def check_results(client, start, report, compare):
          'sum by(job)(mc_temperature{job="worker"})',
          [({'job': 'api'}, 1000030), ({'job': 'worker'}, 1000010)]),
         ('abs(mc_temperature) keep_metric_names', None),
+        ('sum(mc_temperature @ end() keep_metric_names)', [({}, 40)]),
+        ('sum((-mc_temperature) keep_metric_names)', [({}, -40)]),
+        ('step() keep_metric_names', [({}, 60)]),
         ('sum by(job)(mc_temperature{job="api"}) + fill_left(0) fill_right(-1) '
          'sum by(job)(mc_temperature{job="worker"})',
          [({'job': 'api'}, 29), ({'job': 'worker'}, 10)]),

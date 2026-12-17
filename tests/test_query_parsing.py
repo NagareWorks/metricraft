@@ -330,6 +330,40 @@ def test_metricsql_fill_overrides_are_bounded_by_the_final_sides():
     assert rejected.value.kind == "limit"
 
 
+def test_keep_metric_names_on_clocks_and_scalar_operands():
+    tree = Q.parse("a + b @ end() keep_metric_names", "metricsql")
+    clock = tree.at_path([1, 1])
+    assert clock.node_kind() == "keep_metric_names"
+    assert clock.value_type() == "scalar"
+    edited = tree.replace_at([1, 1, 0], Q.parse("start()", "metricsql"))
+    assert edited.build() == "(a + b @ (start() keep_metric_names))"
+    for path in ([0], [1, 0]):
+        assert edited.at_path(path).shares_node(tree.at_path(path))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    scalar = Q.parse("(1 + 2) keep_metric_names", "metricsql")
+    assert scalar.replace_at([0, 0], Q.from_scalar(7)).build() == "(7 + 2) keep_metric_names"
+    with pytest.raises(ValueError):
+        scalar.replace_at([0], Q.from_scalar(7))
+    with pytest.raises(ValueError):
+        clock.at_path([0]).keep_metric_names()
+
+
+def test_keep_metric_names_distinguishes_negation_and_outer_sum():
+    outer = Q.parse("a + -b keep_metric_names", "metricsql")
+    inner = Q.parse("a + (-b) keep_metric_names", "metricsql")
+    assert outer.node_kind() == inner.at_path([1]).node_kind() == "keep_metric_names"
+    assert inner.at_path([1, 0]).node_kind() == "unary"
+    edited = inner.replace_at([1, 0, 0], Q.from_metric("other"))
+    assert edited.at_path([0]).shares_node(inner.at_path([0]))
+    text = "(a + (-(other)) keep_metric_names)"
+    assert edited.build(max_output_bytes=len(text)) == text
+    assert Q.parse(text, "metricsql").build() == text
+    with pytest.raises(ValueError):
+        edited.build(max_output_bytes=len(text) - 1)
+    query = Q.parse("WITH (f(x)=(-x) keep_metric_names) f(up)+f(1)", "metricsql")
+    assert [n.value_type() for n in query.at_path([1]).children()] == ["instant", "scalar"]
+
+
 def test_saved_keep_names_edits_share_unmodified_branches():
     original = Q.from_metric("requests_total").rate("5m").keep_metric_names()
     saved = original.add(1).keep_metric_names().build()

@@ -237,15 +237,18 @@ impl Parser<'_> {
         // VM parses one operand without a rollup suffix. A following offset
         // belongs to the target, and arithmetic needs explicit parentheses.
         if let Value::Word(name) = self.tokens[self.index].value {
+            // A suffixed clock is an editable call. Only an unmodified
+            // clock can use the compact timestamp metadata.
             if (self.is("start") || self.is("end"))
                 && self.tokens[self.index + 1].text() == "("
+                && !self
+                    .tokens
+                    .get(self.index + 3)
+                    .is_some_and(|token| token.text().eq_ignore_ascii_case("keep_metric_names"))
                 && self.vm_binding_as(name, Type::Scalar)?.is_none()
             {
                 self.index += 2;
                 self.expect(")")?;
-                if self.is("keep_metric_names") {
-                    return Err(self.error(Error::Unsupported, "keep_metric_names on a clock call"));
-                }
                 return self.apply(start, "at", name, "", &[expr]);
             }
         }

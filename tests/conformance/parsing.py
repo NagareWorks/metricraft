@@ -11,6 +11,10 @@ ROOT = Path(__file__).resolve().parents[2]
 PROMQL_FEATURES = ("promql-experimental-functions",) + FEATURES
 FLAGS = "--enable-feature=" + ",".join(PROMQL_FEATURES)
 POSITIVE = [
+    r'up{job=~`(?ii)a`}', r'up{job=~`(?P<x>a)(?P<x>b)`}',
+    r'{job=~`(?P<1>a)(?<1>b)`}', r'up{job=~`(?i-i)a`}', r'up{job=~`(?imsU-ii:a)`}',
+    r'up{job=~`(?P<x>(?<x>a))`}', r'{job!~`a+(?ii)?`}', r'{job=~`a+(?i)+`}',
+    r'up{job=~`a+(?i)\Q\E??`}', r'{job!~`(?)(?i-i)`}',
     r'up{job=~"[a&&b]"}', r'up{job=~`\p{Greek}`}', r'{job=~`\p{Old_Italic}`}',
     r'up{job=~`\p{Cn}|\p{Cs}|\p{Any}`}', r'{job!~`\p{^Greek}*`}',
     r'up{job=~`\p{Beria_Erfe}|\p{Sidetic}|\p{Tai_Yo}|\p{Tolong_Siki}`}',
@@ -105,6 +109,9 @@ POSITIVE = [
     r'up{job=~`\p{L}+`}', r'up{job=~`\Qapi.+\E`}', r'up{job=~`\141`}',
 ]
 NEGATIVE = [
+    r'up{job=~`(?--i:a)`}', r'up{job=~`(?i-)`}', r'up{job=~`(?i-m-s:abc)`}',
+    r'up{job=~`(?P<>a)`}', r'up{job=~`(?P<a-b>b)`}', r'up{job=~`(?<=a)b`}',
+    r'up{job=~`a{999}(?i){2}`}', r'up{job=~`(?ii)?`}', r'{job=~`a+(?i)?`}',
     r'up{job=~`\p{Grek}`}', r'up{job=~`\p{greek}`}', r'up{job=~`\p{sc=Greek}`}',
     r'up{job=~`\p{ASCII}`}', r'up{job=~`\p{Unknown}`}', r'up{job=~`\p{^^Greek}`}',
     r'{job=~`\p{Greek}*`}', r'up{job=~`[a-\p{Greek}]`}', r'up{job=~`[a--b]`}',
@@ -162,7 +169,6 @@ NEGATIVE = [
     r'up{job=~`\u0061`}', 'up[]', 'up[:]', r'up{job="\ud800"}', 'up\v+other',
 ]
 UNSUPPORTED = [
-    r'up{job=~`(?ii)a`}', r'up{job=~`(?P<x>a)(?P<x>b)`}',
     r'up{job="\xff"}',
 ]
 
@@ -280,6 +286,9 @@ def check_names(directory):
 def check_results(directory):
     samples = lambda labels, value: [{"labels": labels, "value": value}]
     cases = [
+        (r'sum(requests_total{instance=~`(?ii)A`})', samples("{}", 600)),
+        (r'sum(requests_total{instance=~`(?i-i)A`})', []),
+        (r'sum(requests_total{instance=~`(?P<x>a)|(?P<x>b)`})', samples("{}", 1800)),
         (r'sum(requests_total{job=~`\p{Latin}+`})', samples("{}", 1800)),
         (r'sum(requests_total{job=~`\p{Greek}+`})', []),
         (r'sum(requests_total{job=~`\P{^Latin}+`})', samples("{}", 1800)),

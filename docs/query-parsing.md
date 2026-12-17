@@ -215,6 +215,12 @@ opening bracket is literal unless it starts a POSIX class such as
 backend evaluates the original pattern against label values. Regex
 compilation and nesting limits still apply.
 
+**Unreleased.** RE2 accepts repeated flags such as `(?ii)`, scoped flags
+such as `(?i-m:api)` and repeated capture names. Names in `(?P<name>...)`
+and `(?<name>...)` can use ASCII letters, digits and underscores, including
+a leading digit. The parser retains each spelling. A flag group such as
+`(?i)` adds no atom, so `a+(?i)?` can match an empty label.
+
 PromQL strings containing U+FFFD are rendered with a Unicode escape, as required
 by its lexer. MetricsQL's identifier decoder cannot decode this escape
 in grouping or vector-matching labels; building those queries in MetricsQL mode

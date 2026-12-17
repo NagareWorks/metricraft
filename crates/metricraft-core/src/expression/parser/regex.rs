@@ -21,60 +21,50 @@ pub(in crate::expression) fn append(
 }
 
 pub(in crate::expression) fn matches_empty(pattern: &str) -> super::super::Result<bool> {
-    let translated = translate::translate(pattern)
-        .map_err(|(_, message)| format!("invalid selector regex: {message}"))?;
-    let re = regex::Regex::new(&translated.text).map_err(|error| {
-        if pattern == translated.text {
-            format!("invalid selector regex: {error}")
-        } else {
-            // The compiler's caret and quoted input refer to the scratch pattern.
-            "invalid selector regex: syntax error or compilation limit".to_owned()
-        }
-    })?;
-    Ok(re.is_match(""))
+    compile(pattern, true)
+        .map(|re| re.is_match(""))
+        .map_err(|(_, message, detail)| {
+            format!(
+                "invalid selector regex: {}",
+                detail.as_deref().unwrap_or(message)
+            )
+        })
 }
 
 pub(in crate::expression) fn validate(pattern: &str) -> Result {
-    let translated = translate::translate(pattern)?;
+    compile(pattern, false)
+        .map(|_| ())
+        .map_err(|(kind, message, _)| (kind, message))
+}
+
+// The parser and empty-label checks must reject the same RE2 syntax,
+// including nested counts that Rust's regex compiler would accept.
+type CompileError = (ParseErrorKind, &'static str, Option<String>);
+
+fn compile(pattern: &str, detailed: bool) -> std::result::Result<regex::Regex, CompileError> {
+    let plain = |(kind, message)| (kind, message, None);
+    let translated = translate::translate(pattern).map_err(plain)?;
+    // A compiler diagnostic includes the scratch input and a caret.
+    // It only describes the original matcher when no translation occurred.
+    let diagnostic = |message, error: &dyn std::fmt::Display| {
+        let detail = (detailed && pattern == translated.text).then(|| error.to_string());
+        (Unsupported, message, detail)
+    };
     let tree = ast::parse::Parser::new()
         .parse(&translated.text)
-        .map_err(|_| {
-            (
-                Unsupported,
-                "matcher regex is outside the supported RE2 subset",
-            )
-        })?;
-    check(&tree, &translated.boundaries, 1)?;
-    regex::Regex::new(&translated.text).map_err(|_| {
-        (
-            Unsupported,
+        .map_err(|e| diagnostic("matcher regex is outside the supported RE2 subset", &e))?;
+    check(&tree, &translated.boundaries, 1).map_err(plain)?;
+    regex::Regex::new(&translated.text).map_err(|e| {
+        diagnostic(
             "matcher regex exceeds supported syntax or compilation limits",
+            &e,
         )
-    })?;
-    Ok(())
+    })
 }
 
 fn check(tree: &Ast, boundaries: &[usize], repetitions: u32) -> Result {
     match tree {
-        Ast::Flags(value) => flags(&value.flags)?,
-        Ast::Group(group) => {
-            if let ast::GroupKind::CaptureName { name, .. } = &group.kind {
-                if !name
-                    .name
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'_')
-                {
-                    return Err((
-                        Validation,
-                        "RE2 capture names only accept ASCII letters, digits and underscores",
-                    ));
-                }
-            }
-            if let Some(value) = group.flags() {
-                flags(value)?;
-            }
-            check(&group.ast, boundaries, repetitions)?;
-        }
+        Ast::Group(group) => check(&group.ast, boundaries, repetitions)?,
         Ast::Repetition(rep) => {
             use ast::{RepetitionKind::Range, RepetitionRange::*};
             let count = match rep.op.kind {
@@ -132,18 +122,6 @@ fn check(tree: &Ast, boundaries: &[usize], repetitions: u32) -> Result {
             }
         }
         _ => {}
-    }
-    Ok(())
-}
-
-fn flags(value: &ast::Flags) -> Result {
-    use ast::{Flag::*, FlagsItemKind::*};
-    if value
-        .items
-        .iter()
-        .any(|item| matches!(item.kind, Flag(Unicode | CRLF | IgnoreWhitespace)))
-    {
-        return Err((Validation, "RE2 only supports i, m, s and U flags"));
     }
     Ok(())
 }

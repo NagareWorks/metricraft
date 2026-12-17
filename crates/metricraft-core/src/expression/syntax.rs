@@ -660,7 +660,7 @@ impl Interval {
 // The parser still consumes only one ungrouped suffix per operand.
 pub(super) fn range_target(child: &Expr, syntax: Mode) -> bool {
     matches!(child.0.ty, Type::Instant | Type::Scalar)
-        || (syntax == Mode::MetricsQl && child.0.ty == Type::Range)
+        || (syntax == Mode::MetricsQl && matches!(child.0.ty, Type::Range | Type::String))
         || matches!(child.0.kind, Kind::Extra(Extra::BoundSelector(..)))
 }
 
@@ -678,7 +678,7 @@ pub(super) fn subquery(
         return Err("subquery requires an instant vector and positive durations".into());
     }
     let mut vm = direct
-        || matches!(child.0.ty, Type::Scalar | Type::Range)
+        || matches!(child.0.ty, Type::Scalar | Type::Range | Type::String)
         || matches!(&window,Interval::Literal(s) if s.is_empty());
     for duration in [&window, &step] {
         match duration {
@@ -706,7 +706,16 @@ pub(super) fn subquery(
 
 pub(super) fn time_input(source: &Expr, syntax: Mode) -> bool {
     matches!(source.0.ty, Type::Instant | Type::Range)
-        || syntax == Mode::MetricsQl && source.0.ty == Type::Scalar
+        || syntax == Mode::MetricsQl && matches!(source.0.ty, Type::Scalar | Type::String)
+}
+
+// Rolling up a string evaluates its NaN series. The result is no
+// longer a literal that can be substituted into a matcher.
+pub(super) fn time_output(source: &Expr) -> Type {
+    match source.0.ty {
+        Type::String => Type::Instant,
+        ty => ty,
+    }
 }
 
 pub(super) fn bound_time(source: &Expr, reference: &Expr, offset: bool) -> Result<Expr> {
@@ -717,7 +726,7 @@ pub(super) fn bound_time(source: &Expr, reference: &Expr, offset: bool) -> Resul
         }
         (
             Extra::BoundOffset(source.clone(), reference.clone()),
-            source.0.ty,
+            time_output(source),
         )
     } else {
         if !range_target(source, Mode::MetricsQl) {
@@ -811,7 +820,7 @@ pub(super) fn apply(op: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Exp
             };
             (
                 Extra::At(source.clone(), timestamp),
-                source.0.ty,
+                time_output(source),
                 Mode::MetricsQl,
             )
         }

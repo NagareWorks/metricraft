@@ -538,7 +538,7 @@ impl Expr {
                     };
                     Kind::At(args[0].clone(), value)
                 };
-                Ok(Self::new(kind, args[0].0.ty, mode))
+                Ok(Self::new(kind, syntax::time_output(&args[0]), mode))
             }
             "keep_metric_names" => {
                 arity(1)?;

@@ -1004,6 +1004,50 @@ def test_nested_pattern_edits_keep_the_original_scope_and_shared_use():
         query.replace_at([1, 0], Q.from_string("["))
 
 
+@pytest.mark.parametrize(("tail", "result"), [
+    ("[1m]", "range"), ("[5m:30s]", "range"), (" offset 1h", "instant"),
+    (" @ start()", "instant"), (" @ (end()-1)", "instant"),
+])
+def test_string_rollups_preserve_source_and_group_replacement(tail, result):
+    query = Q.parse('"s"' + tail, "metricsql")
+    assert query.value_type() == result
+    assert query.at_path([0]).value_type() == "string"
+    operand = Q.parse('"a" + on() "b"', "metricsql")
+    edited = query.replace_at([0], operand)
+    assert edited.at_path([0]).shares_node(operand)
+    if len(query.children()) > 1:
+        assert edited.at_path([1]).shares_node(query.at_path([1]))
+    assert edited.build().startswith('("a" + on () "b")')
+    again = Q.parse(edited.build(), "metricsql")
+    assert again.build() == edited.build() and again.value_type() == result
+    with pytest.raises(ParseError):
+        Q.parse('"s"' + tail, "promql")
+
+
+@pytest.mark.parametrize("tail", ["[d]", "[d:d]", " offset d"])
+def test_bound_string_rollup_edit_keeps_the_duration(tail):
+    query = Q.parse('WITH(d=5m) "s"' + tail, "metricsql")
+    edited = query.replace_at([1, 0], Q.from_string("t"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert edited.at_path([1, 1]).shares_node(query.at_path([1, 1]))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
+@pytest.mark.parametrize("tail", ["[5m]", " offset 1m", " @ 1"])
+def test_string_rollup_protects_a_matching_keyword_after_edits(tail):
+    saved = Q.parse(f'WITH(on="x") up + (on{tail})', "metricsql")
+    edited = saved.replace_at([1, 0], Q.from_metric("down"))
+    assert edited.at_path([1, 1]).shares_node(saved.at_path([1, 1]))
+    assert f"down + (on{tail})" in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
+def test_string_rollup_cannot_supply_a_matcher_or_a_literal_timestamp():
+    for source in ('WITH(x="a" offset 1m) up{job=x}', 'up @ "1"', 'up @ ("1")'):
+        with pytest.raises(ParseError):
+            Q.parse(source, "metricsql")
+
+
 def test_signed_timestamps_keep_rollups_inside_the_operand():
     saved = Q.parse("up @ -1 offset 1h", "metricsql")
     assert saved.node_kind() == "at_expression"

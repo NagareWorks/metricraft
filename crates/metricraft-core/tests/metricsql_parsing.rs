@@ -1361,6 +1361,32 @@ fn regex_budget_includes_each_use_of_a_binding() {
 }
 
 #[test]
+fn metricsql_string_sources_keep_rollups_on_the_whole_operation() {
+    let value = parse(r#""s""#);
+    for (op, arg) in [
+        ("range", "5m"),
+        ("subquery", "1m"),
+        ("offset", "1h"),
+        ("at", "1"),
+    ] {
+        assert!(Expr::apply(op, arg, "", std::slice::from_ref(&value)).is_err());
+    }
+    let query = parse(r#""s" offset 1h"#);
+    let replacement = parse(r#"("a" + ("b")) keep_metric_names"#);
+    let edited = query
+        .replace_at(&[0], &replacement, Mode::MetricsQl, BuildOptions::default())
+        .unwrap();
+    let text = edited.build(Mode::MetricsQl).unwrap();
+    assert_eq!(text, r#"(("a" + ("b")) keep_metric_names) offset 1h"#);
+    assert_eq!(
+        edited.complexity_for(Mode::MetricsQl).output_bytes,
+        text.len()
+    );
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    assert!(edited.build(Mode::PromQl).is_err());
+}
+
+#[test]
 fn timestamp_operands_obey_depth_and_numeric_limits() {
     let options = ParseOptions {
         max_depth: 3,

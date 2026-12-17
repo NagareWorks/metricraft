@@ -553,16 +553,6 @@ impl Parser<'_> {
         self.apply(start, "number", &value.to_string(), "", &[])
     }
 
-    // VM substitutes values before stripping parentheses, including
-    // when a leading unary plus precedes a grouped selector.
-    pub(super) fn grouped_template_value(&self, first: usize, value: &Expr) -> bool {
-        substitution_group(value)
-            && self.tokens[first..self.index]
-                .iter()
-                .find(|t| t.text() != "+")
-                .is_some_and(|t| t.text() == "(")
-    }
-
     // Preserve a group only when it occupies a complete argument, binding
     // or list item, or directly precedes its range. A grouped range source
     // cannot serve as the base of a filtered metric in VM.

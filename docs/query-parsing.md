@@ -763,6 +763,12 @@ the inner number while sharing `up`. VM checks that a numeric timestamp
 expression returns exactly one series with a non-NaN value at execution.
 Nested ranges require grouping, as in `(up[5m])[1m]`.
 
+**Unreleased.** A string can supply the input series for a MetricsQL time
+modifier. In `"s" offset 1h` the source at path `[0]` is a string and the
+result is an instant vector. In `"s"[5m]` the result is a range vector.
+Neither result can replace a string in a matcher. A literal string cannot
+supply the timestamp in `up @ "1"` because its samples are all NaN.
+
 Aggregates such as `sum(up, down)` take multiple vector inputs. Each input
 is an editable child. Parameterized aggregates retain their own signatures.
 For example, `topk(3, up)` accepts one vector and `topk(3, up, down)` fails.

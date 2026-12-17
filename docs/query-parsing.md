@@ -318,6 +318,14 @@ nested bindings must preserve the declared reference types. Use parsed
 definitions when rebinding parsed calls or adding calls with arguments in that
 scope because `Q.template()` does not record parameter types. Independent
 builder expressions remain dynamic.
+
+When a binding is named `Inf` or `NaN`, escape its use in an expression.
+In `WITH (Inf=up) \Inf + Inf` the first operand is the series and the
+second is infinity. String fragments and durations use bare names, as in
+`WITH (NaN="api") up{job=NaN}` and `WITH (Inf=1m) up[Inf]`. A function
+named `with` needs an escaped call, as in `WITH (with(x)=x) \with(up)`.
+The renderer chooses the spelling again after an edit.
+
 A zero-argument function such as `f()=up` can be read as `f` or `f()`. The
 definition still has a body at child 0. An empty call on an ordinary value
 or parameter renders as the shared name. In `WITH () up`, child 0 is the body.

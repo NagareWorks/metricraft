@@ -343,6 +343,45 @@ def test_vm_quoted_parameters_keep_their_bindings_when_edited(param, reference):
         Q.parse(source.replace("f(down)", "f(up,down)"), "metricsql")
 
 
+def test_numeric_keyword_references_follow_their_destination_syntax():
+    source = r'WITH (Inf="a", NaN="pi") label_set(up{job=Inf+NaN},"label",\Inf+\NaN)'
+    query = Q.parse(source, "metricsql")
+    fragment = query.at_path([2, 0, 1])
+    expression = query.at_path([2, 2])
+    for left, right in zip(fragment.children(), expression.children()):
+        assert left.shares_node(right)
+    edited = query.replace_at([2, 2], fragment)
+    assert edited.at_path([2, 0, 1]).shares_node(edited.at_path([2, 2]))
+    text = edited.build()
+    assert 'job=Inf + NaN' in text and r'"label", \Inf + \NaN' in text
+    assert query.build() == text == Q.parse(text, "metricsql").build()
+    assert edited.analyze()["complexity"]["output_bytes"] == len(text)
+    with pytest.raises(ValueError, match="max_output_bytes"):
+        edited.build(max_output_bytes=len(text) - 1)
+    with pytest.raises(ValueError, match="unbound template reference"):
+        fragment.build()
+
+
+@pytest.mark.parametrize("name", ["Inf", "NaN"])
+def test_numeric_keyword_builder_reference_still_works_in_filter_lists(name):
+    source = Q.parse('WITH (f={job="api"}) up{f}', "metricsql")
+    query = source.with_(**{name: Q.parse('{zone="eu"}', "metricsql")})
+    edited = query.replace_at([1, 1, 1], Q.reference(name))
+    assert edited.at_path([1, 1, 0]).shares_node(query.at_path([1, 1, 0]))
+    text = edited.build()
+    assert f'__name__="up",{name}}}' in text and '__name__="up",f}' in query.build()
+    assert edited.analyze()["complexity"]["output_bytes"] == len(text)
+    assert Q.parse(text, "metricsql").build() == text
+
+
+def test_reserved_binding_does_not_override_a_numeric_literal():
+    query = Q.parse(r"WITH (Inf=up) \Inf + Inf", "metricsql")
+    assert query.at_path([1, 1]).build() == "inf"
+    changed = query.replace_at([0], Q.from_metric("down"))
+    assert changed.at_path([1]).shares_node(query.at_path([1]))
+    assert changed.build() == r"WITH (Inf = down) (((\Inf) + inf))"
+
+
 def test_quoted_only_parameter_survives_shared_selector_branch_edits():
     name = "a\U000f0000"
     metric = f'__name__="{name}"'

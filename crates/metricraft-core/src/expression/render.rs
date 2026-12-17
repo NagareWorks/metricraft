@@ -62,6 +62,7 @@ pub(super) enum Part<'a> {
     Number(f64),
     Integer(i64),
     Child(&'a Expr),
+    Fragment(&'a Expr),
     BoundAlternatives(&'a Expr, &'a str, usize, usize),
     QuotedReference(&'a Expr, Option<&'a str>),
     InfoSelector(&'a Expr),
@@ -114,14 +115,14 @@ pub(super) fn identifier_ref(reference: &Expr) -> Part<'_> {
         Some(name) if super::templates::quoted_only(name) => {
             Part::QuotedReference(reference, Some(name))
         }
-        _ => Part::Child(reference),
+        _ => Part::Fragment(reference),
     }
 }
 
 fn identifier_ref_bytes(reference: &Expr) -> usize {
     match identifier_ref(reference) {
         Part::QuotedReference(_, Some(name)) => label_size(name, Mode::MetricsQl),
-        _ => reference.0.vm_output_bytes,
+        _ => fragment_bytes(reference, reference.0.vm_output_bytes),
     }
 }
 
@@ -258,6 +259,9 @@ fn is_with(value: &Expr) -> bool {
 // time. Only an escaped name in reach of a literal needs a new group.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct StringEdges {
+    // Number of expression escapes omitted when the initial run of
+    // bare names is consumed by VM's string-fragment parser.
+    numeric_prefix: usize,
     names_only: bool,
     leading_escape: bool,
     trailing_literal: bool,
@@ -275,6 +279,7 @@ impl StringEdges {
             Kind::Template(Template::Reference(name, _, kind)) if !kind.is_call() => {
                 let bare = super::parser::names::valid(name, true, true);
                 Self {
+                    numeric_prefix: usize::from(super::templates::numeric_keyword(name)),
                     names_only: bare,
                     leading_escape: !bare,
                     ..Self::default()
@@ -289,6 +294,11 @@ impl StringEdges {
         let right = Self::of(rhs);
         let group_rhs = left.trailing_literal && right.leading_escape;
         Self {
+            numeric_prefix: if left.names_only {
+                left.numeric_prefix.saturating_add(right.numeric_prefix)
+            } else {
+                left.numeric_prefix
+            },
             names_only: left.names_only && right.names_only,
             leading_escape: left.leading_escape || left.names_only && right.leading_escape,
             trailing_literal: !group_rhs
@@ -298,13 +308,26 @@ impl StringEdges {
     }
 }
 
+fn fragment_bytes(expr: &Expr, bytes: usize) -> usize {
+    if bytes == usize::MAX {
+        return bytes;
+    }
+    bytes - StringEdges::of(expr).numeric_prefix
+}
+
 enum Position {
     Left,
     Right,
     AfterJoin,
 }
 
-fn operand<'a>(value: &'a Expr, group: bool, position: Position, emit: &mut impl FnMut(Part<'a>)) {
+fn operand<'a>(
+    value: &'a Expr,
+    group: bool,
+    position: Position,
+    fragment: bool,
+    emit: &mut impl FnMut(Part<'a>),
+) {
     // Rollup suffixes leave the first token exposed, e.g. "or fill offset 1h".
     // Stop at an explicit group or any node that supplies its own leading token.
     let mut first = value;
@@ -372,7 +395,11 @@ fn operand<'a>(value: &'a Expr, group: bool, position: Position, emit: &mut impl
             Part::Text("(")
         });
     }
-    emit(Part::Child(value));
+    emit(if fragment {
+        Part::Fragment(value)
+    } else {
+        Part::Child(value)
+    });
     if group || ambiguous {
         emit(Part::Text(")"));
     }
@@ -428,9 +455,14 @@ pub(super) fn offset_parts<'a>(child: &'a Expr, window: Part<'a>, emit: &mut imp
     emit(window);
 }
 
-fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
+fn parts<'a>(kind: &'a Kind, mode: Mode, fragment: bool, mut emit: impl FnMut(Part<'a>)) {
     use Part::*;
     match kind {
+        Kind::Template(Template::Reference(name, _, kind))
+            if fragment && !kind.is_call() && super::templates::numeric_keyword(name) =>
+        {
+            emit(Symbol(name))
+        }
         Kind::Template(template) => template.parts(&mut emit),
         Kind::Extra(extra) => extra.parts(&mut emit),
         Kind::Selector(selector) => emit(Selector(selector)),
@@ -480,12 +512,21 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
             if binary.lhs.0.ty == Type::String && binary.rhs.0.ty == Type::String {
                 // String concatenations flatten, so either side may acquire
                 // a following sibling when nested inside another concatenation.
-                operand(&binary.lhs, is_with(&binary.lhs), Position::Left, &mut emit);
+                let left = StringEdges::of(&binary.lhs);
+                operand(
+                    &binary.lhs,
+                    is_with(&binary.lhs),
+                    Position::Left,
+                    fragment,
+                    &mut emit,
+                );
                 emit(Text(" + "));
                 operand(
                     &binary.rhs,
                     binary.strings.group_rhs || is_with(&binary.rhs),
                     Position::Right,
+                    !binary.strings.group_rhs
+                        && (left.trailing_literal || fragment && left.names_only),
                     &mut emit,
                 );
                 return;
@@ -505,7 +546,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
                 Kind::Extra(super::Extra::Offset(..))
             ) || matches!(&binary.lhs.0.kind, Kind::At(child, _) if matches!(child.0.kind, Kind::Extra(super::Extra::Offset(..))));
             let group_left = protect_sign || protect_offset || is_with(&binary.lhs);
-            operand(&binary.lhs, group_left, Position::Left, &mut emit);
+            operand(&binary.lhs, group_left, Position::Left, false, &mut emit);
             emit(Text(" "));
             emit(Text(&binary.op));
             if binary.return_bool {
@@ -531,7 +572,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
                     match prefix {
                         super::JoinPrefix::Literal(s) => emit(Quoted(s)),
                         super::JoinPrefix::Expression(expr) => {
-                            emit(Child(expr));
+                            emit(Fragment(expr));
                             // A final + name followed by ( or { starts the RHS
                             // in VM. A literal terminator keeps the name inside
                             // the prefix even if an edit changes the RHS shape.
@@ -576,7 +617,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
                             .any(|keyword| name.eq_ignore_ascii_case(keyword)),
                         _ => false,
                     };
-            operand(&binary.rhs, protect_rhs, position, &mut emit);
+            operand(&binary.rhs, protect_rhs, position, false, &mut emit);
             emit(Text(")"));
         }
         Kind::KeepNames(child) => {
@@ -670,7 +711,7 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
         output_bytes: 0,
         expanded_nodes: 1,
     };
-    parts(kind, Mode::MetricsQl, |part| {
+    parts(kind, Mode::MetricsQl, false, |part| {
         let mut vm_bytes = None;
         let (bytes, nodes) = match part {
             Part::Bindings(..)
@@ -692,9 +733,15 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
                         .saturating_mul(*count)
                         .saturating_add(count.saturating_sub(empty))
                 };
-                vm_bytes = Some(size(vm_label, value.0.vm_output_bytes));
+                vm_bytes = Some(size(
+                    vm_label,
+                    fragment_bytes(value, value.0.vm_output_bytes),
+                ));
                 (
-                    size(prom_label, value.0.complexity.output_bytes),
+                    size(
+                        prom_label,
+                        fragment_bytes(value, value.0.complexity.output_bytes),
+                    ),
                     value.0.complexity.expanded_nodes.saturating_mul(*count),
                 )
             }
@@ -728,6 +775,13 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
                 child.0.complexity.expanded_nodes,
             ),
             Part::QuotedReference(child, _) => (0, child.0.complexity.expanded_nodes),
+            Part::Fragment(child) => {
+                vm_bytes = Some(fragment_bytes(child, child.0.vm_output_bytes));
+                (
+                    fragment_bytes(child, child.0.complexity.output_bytes),
+                    child.0.complexity.expanded_nodes,
+                )
+            }
             Part::Child(child)
             | Part::InfoSelector(child)
             | Part::DurationChild(child, _)
@@ -889,7 +943,7 @@ pub(super) fn emit(
                     ));
                     pending.push(Part::RestoreSelectorFilters);
                 }
-                pending.push(Part::Child(value));
+                pending.push(Part::Fragment(value));
             }
             Part::RestoreSelectorFilters => {
                 (selector_filters, capture) = saved_filters.pop().expect("paired selector context");
@@ -1053,6 +1107,7 @@ pub(super) fn emit(
                 }
             }
             Part::Child(expr)
+            | Part::Fragment(expr)
             | Part::QuotedReference(expr, _)
             | Part::BoundAlternatives(expr, ..)
             | Part::InfoSelector(expr)
@@ -1199,7 +1254,8 @@ pub(super) fn emit(
                     && matches!(&expr.0.kind, Kind::At(_, at) if at.starts_with('-'))
                     && matches!(pending.last(), Some(Part::Text(" offset ")));
                 let start = pending.len();
-                parts(&expr.0.kind, mode, |part| {
+                let fragment = matches!(part, Part::Fragment(_));
+                parts(&expr.0.kind, mode, fragment, |part| {
                     pending.push(if let Some(rule) = duration {
                         if let Part::Child(c) = part {
                             Part::DurationChild(c, rule)

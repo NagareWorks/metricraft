@@ -370,10 +370,10 @@ impl<'a> TypeChecks<'a> {
     }
 }
 
-// Parsing and rebinding a selector must agree on which names can be
-// read back as references. In particular, Inf and NaN lex as numbers.
-pub(super) fn parsed_symbol(name: &str) -> bool {
-    !name.is_empty() && !matches!(name.to_ascii_lowercase().as_str(), "inf" | "nan" | "with")
+// Numeric keywords are ordinary identifiers in WITH declarations, raw
+// string fragments and durations. An expression needs an escaped reference.
+pub(super) fn numeric_keyword(name: &str) -> bool {
+    name.eq_ignore_ascii_case("inf") || name.eq_ignore_ascii_case("nan")
 }
 
 // VM accepts these runes inside quoted parameter identifiers. They have
@@ -434,12 +434,13 @@ impl Template {
                     emit(Text("}"));
                     return;
                 }
-                // An escaped aggregate name was parsed as a template call.
-                // Preserve that distinction from a native aggregation.
-                if matches!(kind, ReferenceKind::InferredCall | ReferenceKind::ValueCall)
-                    && super::aggregation::NAMES
-                        .iter()
-                        .any(|a| a.eq_ignore_ascii_case(name))
+                // Escape calls that would start an aggregate or WITH block.
+                if numeric_keyword(name)
+                    || kind.is_call() && name.eq_ignore_ascii_case("with")
+                    || matches!(kind, ReferenceKind::InferredCall | ReferenceKind::ValueCall)
+                        && super::aggregation::NAMES
+                            .iter()
+                            .any(|a| a.eq_ignore_ascii_case(name))
                 {
                     emit(Text("\\"));
                 }

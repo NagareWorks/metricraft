@@ -410,6 +410,15 @@ the items in source order. A single item in parentheses stays grouped.
 An empty list `()` has no children. The function names in `aggr_over_time`
 still require a string or a nonempty list of strings.
 
+**Unreleased.** `("s", up)` and `union("s", up)` both combine series.
+A mixed list has value type `instant`. An all-string list such as
+`("s", "t")` keeps its `tuple` type, so its items remain accessible as
+names in `aggr_over_time`. In `("s", "t") + 1` VM evaluates the same list
+as a union of NaN series. This conversion also applies to numeric function
+arguments, including `rate("s")`. Label and rollup names still have their
+own validation rules. A one-item builder tuple cannot replace a union.
+VM would treat it as a group around one expression.
+
 ### Supply grouping and matching labels
 
 A WITH function can take a label name or a flat list of names. For example,

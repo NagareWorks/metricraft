@@ -1562,6 +1562,89 @@ def test_vm_string_series_keep_aggregate_roles_and_arity():
         Q.from_string("s").sum()
 
 
+@pytest.mark.parametrize("source", ['("s",up)', 'union("s",up)', '("s",("x","y"))'])
+def test_mixed_series_list_edits_preserve_siblings(source):
+    query = Q.parse("sum(" + source + ")", "metricsql")
+    assert query.at_path([0]).value_type() == "instant"
+    edited = query.replace_at([0, 0], Q.from_string("new"))
+    assert edited.at_path([0, 1]).shares_node(query.at_path([0, 1]))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
+@pytest.mark.parametrize("source", ['("s","t") + 1', '-("s","t")', 'abs(("s","t"))'])
+def test_string_list_keeps_tuple_metadata_in_series_positions(source):
+    query = Q.parse(source, "metricsql")
+    assert query.value_type() == "instant"
+    assert query.at_path([0]).value_type() == "tuple"
+    edited = query.replace_at([0, 0], Q.from_string("x"))
+    assert edited.at_path([0, 1]).shares_node(query.at_path([0, 1]))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+
+
+def test_singleton_tuple_cannot_change_a_union_into_string_concatenation():
+    query = Q.parse('("s","t") + "v"', "metricsql")
+    single = Q.from_tuple("x")
+    for replacement in (single, single.with_(a=Q.from_metric("down")), Q.from_tuple(1)):
+        with pytest.raises(ValueError, match="series union"):
+            query.replace_at([0], replacement)
+    edited = query.replace_at([0], Q.from_tuple("a", "b"))
+    assert Q.parse(edited.build(), "metricsql").value_type() == query.value_type() == "instant"
+    via_name = Q.parse('WITH(x=("s","t")) x + "v"', "metricsql")
+    with pytest.raises(ValueError, match="series union"):
+        via_name.replace_at([0], single)
+
+
+def test_tuple_reference_checks_the_destination_binding():
+    ref = Q.parse('WITH(x=("a","b")) x', "metricsql").at_path([1])
+    query = Q.parse('("a","b") + "v"', "metricsql")
+    single = Q.from_tuple("s")
+    for value in (single, single.with_(y=1), Q.from_tuple(1)):
+        scoped = query.with_(x=value)
+        with pytest.raises(ValueError, match="series union"):
+            scoped.replace_at([1, 0], ref)
+    with pytest.raises(ValueError, match="declared type"):
+        query.with_(x=Q.from_metric("up")).replace_at([1, 0], ref)
+    scoped = query.with_(x=Q.from_tuple("c", "d"))
+    edited = scoped.replace_at([1, 0], ref)
+    assert edited.at_path([0]).shares_node(scoped.at_path([0]))
+    assert Q.parse(edited.build(), "metricsql").value_type() == edited.value_type() == "instant"
+
+
+def test_tuple_references_require_typed_parameters_and_real_union_arguments():
+    ref = Q.parse('WITH(x=("a","b")) x', "metricsql").at_path([1])
+    query = Q.parse('("a","b") + "v"', "metricsql")
+    single = Q.from_tuple("s")
+    original = Q.template_call("f", single).with_(f=Q.template("x", body=query))
+    with pytest.raises(ValueError, match="typed WITH parameter"):
+        original.replace_at([0, 0, 0], ref)
+    definition = Q.parse('WITH(f(x)=x+"v") f(("a","b"))', "metricsql").at_path([0])
+    for argument in (single, single.with_(y=1)):
+        with pytest.raises(ValueError, match="series union"):
+            Q.template_call("f", argument).with_(f=definition).build("metricsql")
+    call = Q.template_call("f", Q.from_tuple("a", "b")).with_(f=definition)
+    assert Q.parse(call.build("metricsql"), "metricsql").value_type() == "instant"
+
+
+def test_singleton_tuple_remains_valid_for_scalar_comparisons_and_rollup_names():
+    up = Q.from_metric("up")
+    for original in (up.eq_any(1, 2), up.ne_all(1, 2)):
+        changed = original.replace_at([1], Q.from_tuple(3))
+        assert changed.at_path([0]).shares_node(up)
+        assert "(3)" in changed.build("metricsql")
+    rollup = Q.parse('aggr_over_time(("sum_over_time","max_over_time"),up[5m])', "metricsql")
+    updated = rollup.replace_at([0], Q.from_tuple("min_over_time"))
+    assert updated.at_path([1]).shares_node(rollup.at_path([1]))
+    assert Q.parse(updated.build(), "metricsql").value_type() == "instant"
+
+
+def test_vm_series_conversion_does_not_apply_to_names_or_labels():
+    for source in ('aggr_over_time(("max_over_time",up),up[5m])',
+                   'aggr_over_time(("bad","max_over_time"),"s")',
+                   'label_set("s",("a","b"),"v")', 'rollup("s","bad")'):
+        with pytest.raises(ParseError):
+            Q.parse(source, "metricsql")
+
+
 def test_empty_series_list_is_not_a_rollup_name_list():
     assert Q.parse("()", "metricsql").build() == "()"
     with pytest.raises(ParseError, match="literal function names"):

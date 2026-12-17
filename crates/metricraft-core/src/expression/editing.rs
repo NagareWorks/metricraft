@@ -107,6 +107,11 @@ impl Expr {
         if current.shares_node(replacement) {
             result = self.clone();
         } else {
+            if replacement.0.ty == super::Type::Tuple {
+                if let Some((parent, index)) = parents.last() {
+                    parent.check_tuple_edit(*index, replacement)?;
+                }
+            }
             for (parent, index) in parents.into_iter().rev() {
                 if let Kind::Template(Template::Definition(signature, _)) = &parent.0.kind {
                     // Reject oversized bodies using cached costs before
@@ -119,6 +124,26 @@ impl Expr {
         }
         result.build_with_options(mode, options)?;
         Ok(result)
+    }
+
+    // A builder tuple with one item renders as grouping. It is legal
+    // for a rollup name or a scalar comparison list, never as a union.
+    fn check_tuple_edit(&self, index: usize, replacement: &Self) -> Result<()> {
+        let Some(item) = replacement.singleton_tuple() else {
+            return Ok(());
+        };
+        let allowed = match (&self.0.kind, index) {
+            (Kind::Call(name, _), 0) => name.eq_ignore_ascii_case("aggr_over_time"),
+            (Kind::Binary(b), 1) => {
+                super::operators::scalar_tuple_match(&b.op, &b.rhs)
+                    && super::operators::scalar_tuple_match(&b.op, item)
+            }
+            _ => false,
+        };
+        if !allowed {
+            return Err("a single parenthesized item is not a series union".into());
+        }
+        Ok(())
     }
 
     fn rebuild_child(&self, index: usize, replacement: Self) -> Result<Self> {
@@ -140,7 +165,9 @@ impl Expr {
             Kind::Call(name, _) => {
                 Self::apply_with_mode("call", name, "", &children, Some(syntax_mode))
             }
-            Kind::Tuple(_) if self.0.ty == super::Type::Instant => apply("series_tuple", "", ""),
+            Kind::Tuple(_) if self.0.ty == super::Type::Instant => {
+                Self::apply_with_mode("series_tuple", "", "", &children, Some(syntax_mode))
+            }
             Kind::Tuple(_) => apply("tuple", "", ""),
             Kind::Aggregate(name, _, grouping, without) => {
                 let mut expr = Self::apply_with_mode(name, "", "", &children, Some(syntax_mode))?;

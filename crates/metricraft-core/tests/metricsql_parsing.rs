@@ -1100,6 +1100,27 @@ fn modifier_parameters_preserve_the_lexical_label_and_expansion_cost() {
 }
 
 #[test]
+fn string_unions_are_vm_series_only_during_parsing() {
+    let args = [parse(r#""s""#), parse("up")];
+    for op in ["series_tuple", "union"] {
+        assert!(Expr::apply(op, "", "", &args).is_err());
+    }
+    assert!(Expr::apply("rate", "", "", &args[..1]).is_err());
+    let names = parse(r#"("s", "t")"#);
+    assert!(Expr::apply("sum", "", "", &[names]).is_err());
+    for source in [
+        r#"("s",up)"#,
+        r#"-("s","t")"#,
+        r#"("s","t") + 1"#,
+        r#"rate("s")"#,
+    ] {
+        let query = parse(source);
+        assert!(query.build(Mode::PromQl).is_err());
+        assert!(Expr::parse(source, Mode::PromQl).is_err());
+    }
+}
+
+#[test]
 fn metricsql_series_lists_remain_distinct_from_grouping() {
     for source in ["()", "(a,b)", "(a,b,)", "(up,down) or other"] {
         let query = parse(source);

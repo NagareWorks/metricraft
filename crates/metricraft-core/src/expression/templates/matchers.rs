@@ -310,6 +310,9 @@ impl<'a> TypeChecks<'a> {
         loop {
             match &term.0.kind {
                 Kind::Binary(binary) => {
+                    if binary.modified() {
+                        return Err("a string fragment cannot contain binary modifiers".into());
+                    }
                     // The only binary operator producing a string is '+'.
                     pending.push(&binary.rhs);
                     term = &binary.lhs;

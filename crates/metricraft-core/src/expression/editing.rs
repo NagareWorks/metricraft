@@ -160,14 +160,8 @@ impl Expr {
                 Ok(expr)
             }
             Kind::Binary(binary) => {
-                if binary.op == "+"
-                    && (binary.lhs.0.ty == super::Type::String)
-                        != (binary.rhs.0.ty == super::Type::String)
-                {
-                    return super::operators::vm_string_sum(&children[0], &children[1])
-                        .ok_or_else(|| "expected a numeric expression and a string".into());
-                }
-                let mut expr = Self::apply(&binary.op, "", "", &children[..2])?;
+                let mut expr =
+                    Self::apply_with_mode(&binary.op, "", "", &children[..2], Some(syntax_mode))?;
                 if binary.return_bool {
                     expr = Self::apply("bool", "", "", &[expr])?;
                 }

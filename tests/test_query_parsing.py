@@ -379,6 +379,23 @@ def test_vm_quoted_parameters_keep_their_bindings_when_edited(param, reference):
         Q.parse(source.replace("f(down)", "f(up,down)"), "metricsql")
 
 
+@pytest.mark.parametrize("name", ["fill", "FILL_LEFT", "bool", "on", "ignoring", "group_right"])
+def test_same_string_operand_has_exact_byte_counts_in_matchers_and_expressions(name):
+    source = rf'WITH (s="a",{name}="b") label_set(up{{job=s+{name}}},"label",s+\{name})'
+    query = Q.parse(source, "metricsql")
+    fragment = query.at_path([2, 0, 1])
+    edited = query.replace_at([2, 2], fragment)
+    assert edited.at_path([2, 2]).shares_node(edited.at_path([2, 0, 1]))
+    text = edited.build()
+    assert f'job=s + {name}' in text and rf'"label", s + \{name}' in text
+    assert Q.parse(text, "metricsql").build() == text == query.build()
+    limit = len(text.encode())
+    assert edited.analyze()["complexity"]["output_bytes"] == limit
+    assert edited.build(max_output_bytes=limit) == text
+    with pytest.raises(ValueError, match="max_output_bytes"):
+        edited.build(max_output_bytes=limit - 1)
+
+
 def test_numeric_keyword_references_follow_their_destination_syntax():
     source = r'WITH (Inf="a", NaN="pi") label_set(up{job=Inf+NaN},"label",\Inf+\NaN)'
     query = Q.parse(source, "metricsql")
@@ -1247,6 +1264,36 @@ def test_unused_function_body_remains_editable_and_the_same_named_metric_is_lite
     assert Q.parse(edited.build(), "metricsql").build() == edited.build()
 
 
+@pytest.mark.parametrize("source, kind, operator", [
+    ('"x" == bool "y"', "scalar", "== bool"),
+    ('"x" + fill(0) "y"', "string", "+ fill(0)"),
+    ('up == bool on(job) group_left(team) "y"', "instant", "on (job) group_left (team)"),
+    ('up * "y"', "instant", "*"),
+])
+def test_metricsql_string_operands_keep_modifiers_and_shared_siblings(source, kind, operator):
+    query = Q.parse(source, "metricsql")
+    assert query.value_type() == kind
+    edited = query.replace_at([1], Q.from_string("api"))
+    assert edited.value_type() == kind
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert '"y"' in query.build() and '"api"' in edited.build()
+    assert operator in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ParseError):
+        Q.parse(source, "promql")
+    with pytest.raises(ValueError, match="MetricsQL"):
+        edited.build("promql")
+
+
+def test_modified_concatenation_belongs_in_a_binding_outside_matcher_syntax():
+    query = Q.parse('WITH(s="a" + on() "pi") up{job=~s}', "metricsql")
+    edited = query.replace_at([0, 1], Q.from_string("bc"))
+    assert edited.at_path([1]).shares_node(query.at_path([1]))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="fragment"):
+        query.replace_at([1, 1], query.at_path([0]))
+
+
 def test_mixed_addition_keeps_the_grouped_string_after_vector_edits():
     query = Q.parse('WITH (s="a") up + (s+"c")', "metricsql")
     edited = query.replace_at([1, 0], Q.from_metric("down"))
@@ -1968,10 +2015,21 @@ def test_grouped_label_edits_are_validated_like_parsed_literals(body, index):
         source.replace_at([1, index], source.at_path([0]))
 
 
-def test_grouped_modifier_call_cannot_supply_a_matcher_string_after_edit():
+def test_modifier_names_stay_references_in_strings_after_edit():
     source = Q.parse('WITH (fill(x)=x,a=fill("b"),s="a"+"c") up{job=s}', "metricsql")
+    edited = source.replace_at([2, 1], source.at_path([1]))
+    assert edited.at_path([2, 1]).shares_node(source.at_path([1]))
+    assert r'"a" + \fill("b")' in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    grouped = Q.parse('WITH (fill(x)=x,a=(fill("b")),s="a"+"c") up{job=s}', "metricsql")
     with pytest.raises(ValueError, match="grouped strings"):
-        source.replace_at([2, 1], source.at_path([1]))
+        grouped.replace_at([2, 1], grouped.at_path([1]))
+    for text in (r'WITH (fill="s") up or \fill',
+                 r'WITH (prefix="s") "a" + on() group_left() \prefix'):
+        original = Q.parse(text, "metricsql")
+        updated = original.replace_at([0], Q.from_string("worker"))
+        assert updated.at_path([1]).shares_node(original.at_path([1]))
+        assert Q.parse(updated.build(), "metricsql").build() == updated.build()
 
 
 def test_shared_string_forwarder_rechecks_its_local_requirements():

@@ -171,17 +171,7 @@ impl Parser<'_> {
                 && modifiers.iter().any(|(name, args)| {
                     matches!(name.as_str(), "on" | "ignoring") && args.is_empty()
                 });
-            let mixed = if self.mode == Mode::MetricsQl && op == "+" && modifiers.is_empty() {
-                super::super::operators::vm_string_sum(&left, &right)
-            } else {
-                None
-            };
-            left = if let Some(expr) = mixed {
-                self.charge(3)?;
-                self.checked_expr(start, self.tokens[self.index - 1].end, expr)?
-            } else {
-                self.apply(start, &op, "", "", &[left, right])?
-            };
+            left = self.apply(start, &op, "", "", &[left, right])?;
             for (name, mut args) in modifiers {
                 if ignore_matching
                     && matches!(

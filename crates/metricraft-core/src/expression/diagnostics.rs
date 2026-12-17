@@ -10,7 +10,7 @@ pub(super) fn name(kind: &Kind) -> &'static str {
         Kind::Extra(extra) => extra.name(),
         Kind::Selector(_) => "selector",
         Kind::Number(_) => "number",
-        Kind::String(_) => "string",
+        Kind::String(_) | Kind::ByteString(_) => "string",
         Kind::Tuple(_) => "tuple",
         Kind::Range(..) => "range",
         Kind::Call(..) => "function",
@@ -324,6 +324,13 @@ pub(super) fn inspect(
                         } else {
                             out.quoted(&n.to_string())?;
                         }
+                    }
+                    Kind::ByteString(bytes) => {
+                        out.write_str(",\"value_hex\":\"")?;
+                        for byte in bytes.iter() {
+                            write!(out, "{byte:02x}")?;
+                        }
+                        out.write_char('"')?;
                     }
                     Kind::String(s)
                     | Kind::Call(s, _)

@@ -99,6 +99,37 @@ def test_selector_regex_error_hides_internal_property_translation():
     assert "^" not in str(exc.value)
 
 
+@pytest.mark.parametrize("mode", ["promql", "metricsql"])
+def test_escaped_byte_strings_preserve_content_and_budget(mode):
+    source = r'"a\377\x00\"\\\x80"'
+    text = r'"\x61\xff\x00\x22\x5c\x80"'
+    node = Q.parse(source, mode)
+    assert node.value_type() == node.node_kind() == "string"
+    assert node.build(mode, max_output_bytes=len(text)) == text
+    assert node.analyze()["complexity"]["output_bytes"] == len(text)
+    assert json.loads(node.to_debug_json())["nodes"][0]["value_hex"] == "61ff00225c80"
+    assert Q.parse(text, mode).build(mode) == text
+    assert Q.parse(r'"\xc3\xa9"', mode).build(mode) == '"é"'
+    assert Q.from_string(r"\xff").build(mode) != Q.parse(r'"\xff"', mode).build(mode)
+    with pytest.raises(ValueError):
+        node.build(mode, max_output_bytes=len(text) - 1)
+    with pytest.raises(ParseError) as error:
+        Q.parse(source, mode, max_output_bytes=len(text) - 1)
+    assert error.value.kind == "limit"
+
+
+@pytest.mark.parametrize("mode", ["promql", "metricsql"])
+def test_byte_string_arguments_survive_immutable_edits(mode):
+    original = Q.parse(r'label_replace(up,"host","\xff","job","(.*)")', mode)
+    edited = original.replace_at([0], Q.from_metric("other"), mode)
+    assert edited.at_path([2]).shares_node(original.at_path([2]))
+    assert edited.at_path([2]).build(mode) == r'"\xff"'
+    replaced = edited.replace_at([2], Q.from_string("ok"), mode)
+    assert replaced.at_path([0]).shares_node(edited.at_path([0]))
+    assert replaced.at_path([2]).build(mode) == '"ok"'
+    assert Q.parse(edited.build(mode), mode).build(mode) == edited.build(mode)
+
+
 def test_parsed_query_composes_and_owns_its_source():
     source = 'rate(requests_total{job="api"}[5m])'
     parsed = Q.parse(source)
@@ -979,6 +1010,24 @@ def test_zero_argument_filter_checks_edited_definition_body():
     assert 'tags() = {job="db"}' in edited.build()
     with pytest.raises(ValueError, match="WITH filter"):
         query.replace_at([0, 0], Q.from_metric("up"))
+
+
+def test_byte_string_prefix_edits_share_join_operands():
+    source = Q.parse(r'a + on() group_left(*) prefix "\xff" b', "metricsql")
+    assert source.at_path([2]).build() == r'"\xff"'
+    changed = source.replace_at([2], Q.parse(r'"\xfe"'))
+    assert changed.at_path([2]).build() == r'"\xfe"'
+    for index in (0, 1):
+        assert changed.at_path([index]).shares_node(source.at_path([index]))
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+
+
+def test_byte_string_argument_does_not_capture_shadowed_builtin():
+    query = Q.parse(r'WITH (abs(x)=abs(x)+1, f(s)="a"+s) f("\xff")', "metricsql")
+    assert Q.parse(query.build(), "metricsql").build() == query.build()
+    regex = Q.parse('WITH (s="api") up{job=~s}', "metricsql")
+    with pytest.raises(ValueError):
+        regex.replace_at([0], Q.parse(r'"\xff"'))
 
 
 def test_join_prefix_edits_preserve_matching_and_both_operands():

@@ -43,6 +43,7 @@ pub(super) enum Part<'a> {
     Symbol(&'a str),
     StringGroup,
     Quoted(&'a str),
+    ByteString(&'a [u8]),
     Label(&'a str, bool),
     LabelParameter(&'a Expr),
     Number(f64),
@@ -152,7 +153,7 @@ pub(super) struct StringEdges {
 impl StringEdges {
     fn of(expr: &Expr) -> Self {
         match &expr.0.kind {
-            Kind::String(_) => Self {
+            Kind::String(_) | Kind::ByteString(_) => Self {
                 trailing_literal: true,
                 ..Self::default()
             },
@@ -321,6 +322,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
         Kind::Selector(selector) => emit(Selector(selector)),
         Kind::Number(number) => emit(Number(*number)),
         Kind::String(value) => emit(Quoted(value)),
+        Kind::ByteString(value) => emit(ByteString(value)),
         Kind::Tuple(values) => {
             emit(Text("("));
             arguments(values, &mut emit);
@@ -419,7 +421,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
                             // A final + name followed by ( or { starts the RHS
                             // in VM. A literal terminator keeps the name inside
                             // the prefix even if an edit changes the RHS shape.
-                            if matches!(&expr.0.kind, Kind::Binary(b) if !matches!(b.rhs.0.kind, Kind::String(_)))
+                            if matches!(&expr.0.kind, Kind::Binary(b) if !matches!(b.rhs.0.kind, Kind::String(_) | Kind::ByteString(_)))
                             {
                                 emit(Text(" + \"\""));
                             }
@@ -587,6 +589,7 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
             }
             Part::StringGroup => (1, 0),
             Part::Quoted(s) => (quote_len(s), 0),
+            Part::ByteString(bytes) => (bytes.len().saturating_mul(4).saturating_add(2), 0),
             Part::Label(s, true) => (quote_len(s), 0),
             Part::Label(s, false) => {
                 let base = label_size(s, Mode::PromQl);
@@ -729,7 +732,7 @@ pub(super) fn emit(
                         checks.metric_name(&scopes, value)?;
                     }
                     if *origin == super::syntax::MatcherMode::Bound {
-                        checks.matcher_value(&scopes, value, matches!(*op, "=~" | "!~"), budget)?;
+                        checks.matcher_value(&scopes, value, Some(op), budget)?;
                     }
                 }
                 if let super::Extra::FilterRef(_, reference, _) = filter {
@@ -743,7 +746,7 @@ pub(super) fn emit(
             Part::SelectorValue(value) => {
                 // Isolate computed values from the outer selector. The saved
                 // context also marks the matcher boundary during traversal.
-                let leaf = matches!(value.0.kind, Kind::String(_))
+                let leaf = matches!(value.0.kind, Kind::String(_) | Kind::ByteString(_))
                     || matches!(&value.0.kind, Kind::Template(Template::Reference(_, args, _)) if args.is_empty());
                 if !leaf {
                     saved_filters.push((
@@ -777,6 +780,13 @@ pub(super) fn emit(
                 out.push('(');
             }
             Part::Quoted(s) => quote(s, &mut out),
+            Part::ByteString(bytes) => {
+                out.push('"');
+                for byte in bytes {
+                    write!(out, "\\x{byte:02x}").unwrap();
+                }
+                out.push('"');
+            }
             Part::LabelParameter(reference) => {
                 checks.label_parameter(&scopes, reference)?;
                 pending.push(Part::Child(reference));
@@ -959,7 +969,7 @@ pub(super) fn emit(
                     }
                     Kind::Binary(binary) => {
                         if let Some(prefix) = binary.prefix_expr() {
-                            checks.matcher_value(&scopes, prefix, false, budget)?;
+                            checks.matcher_value(&scopes, prefix, None, budget)?;
                         }
                     }
                     Kind::Template(Template::With(..)) if !saved_filters.is_empty() => {

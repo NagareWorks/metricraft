@@ -878,6 +878,16 @@ INTERVALS = [
     )
 ]
 SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
+    r'a + on() group_left(*) prefix "\xff" b',
+    r'a + on() group_left(*) prefix "x"+"\xff" b',
+    r'WITH (abs(x)=abs(x)+1, f(s)="a"+s) f("\xff")',
+    r'WITH (s="a") a + on() group_left(*) prefix s+"\xff" b',
+    r'a + on() group_left(*) prefix "\xff"+"a" b',
+    r'"\xff"', r'"\377"', r'"\xc3\xa9"', r'"\xc3a\xa9"', r'"a\xfe\x22\x5c\000\xfe"',
+    r'label_replace(up,"abc","\xff","job","(.*)")', r'label_join(up,"job","\xff","a","b")',
+    r'count_values("\xff",up)', r'label_replace(up,"\xff","abc","job","(.*)")',
+    r'"\xff" + "\xfe"', r'WITH (s="\xff") s', r'WITH (s="\xff") up{job=s}',
+    r'alias(up,"\xff")', r'"\xc3" + "\xa9"',
     'sum by(job,job)(up)',
     'sum without(zone,zone,job,zone)(up)',
     'sum by("job",job)(up)',

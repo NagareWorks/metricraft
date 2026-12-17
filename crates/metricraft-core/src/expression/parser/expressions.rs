@@ -241,6 +241,17 @@ impl Parser<'_> {
         Ok((signed, TopLevel::Negation))
     }
 
+    pub(super) fn byte_string(&mut self, bytes: std::sync::Arc<[u8]>) -> Result<Expr> {
+        let token = &self.tokens[self.index];
+        self.charge(bytes.len().saturating_add(1))?;
+        self.index += 1;
+        self.checked_expr(
+            token.start,
+            token.end,
+            Expr::new(Kind::ByteString(bytes), Type::String, None),
+        )
+    }
+
     pub(super) fn atom(&mut self, depth: usize) -> Result<Expr> {
         let start = self.current().start;
         if self.is("{") {
@@ -311,7 +322,7 @@ impl Parser<'_> {
         }
         match &self.current().value {
             Value::QuotedIdent(error) => Err(*error.clone()),
-            Value::String(_) if self.mode == Mode::MetricsQl => {
+            Value::String(_) | Value::Bytes(_) if self.mode == Mode::MetricsQl => {
                 // VM reads literal-led + name fragments before considering
                 // binary modifiers. An ordinary string isn't a matcher.
                 let saved = self.matcher_references;
@@ -319,6 +330,7 @@ impl Parser<'_> {
                 self.matcher_references = saved;
                 expr
             }
+            Value::Bytes(bytes) => self.byte_string(bytes.clone()),
             Value::String(value) => {
                 let value = value.clone();
                 self.index += 1;

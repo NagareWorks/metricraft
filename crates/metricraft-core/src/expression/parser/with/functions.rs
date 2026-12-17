@@ -80,7 +80,7 @@ impl<'a> Parser<'a> {
             return Ok(None);
         };
         let Some(mut call) = self.vm_template_at(slot, start, name, depth)? else {
-            return Ok(None);
+            return Err(self.error(Error::Validation, "invalid argument count for WITH value"));
         };
         if self.eat("keep_metric_names") {
             // A bare value cannot own the suffix. Preserve the original

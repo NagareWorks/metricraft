@@ -23,17 +23,6 @@ pub(super) enum Binding {
 }
 
 impl<'a> Parser<'a> {
-    // VM resolves calls against case-sensitive bindings before it recognizes
-    // built-ins. Check both spellings before the shared AST normalizes a call.
-    pub(super) fn vm_check_call(&mut self, name: &str, normalized: &str) -> Result<()> {
-        if self.vm_binding(name)?.is_some()
-            || name != normalized && self.vm_binding(normalized)?.is_some()
-        {
-            return Err(self.error(Error::Unsupported, "WITH binding conflicts with a call"));
-        }
-        Ok(())
-    }
-
     pub(super) fn vm_binding(&mut self, name: &str) -> Result<Option<usize>> {
         self.vm_binding_as(name, Type::Instant)
     }

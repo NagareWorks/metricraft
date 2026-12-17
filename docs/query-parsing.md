@@ -373,11 +373,17 @@ In `WITH (now(a)=now()+a) now(1)`, the definition calls the built-in
 `now()`. The outer expression calls the local function. Passing one call's
 result as another argument can expose an earlier built-in to a later binding.
 
-Keep aliases and non-final parameter names distinct from normalized built-ins
-regardless of case. For example, `ABS(up)` can become a local `abs` call
-when VM expands an argument again. Parsing and editing reject this ambiguity.
-The clocks `start()` and `end()` retain their spelling, including after `@`.
-For these calls only an exact name match can capture the built-in.
+**Unreleased.** Ordinary MetricsQL calls inside `WITH` keep their spelling.
+In `WITH (abs=up) ABS(other)` the call uses the built-in transform. Only
+an exact name can bind it. This also applies to `start()` and `end()` after
+`@`. Unescaped aggregations are different. VM looks up `SUM(other)` as
+`sum` even inside `WITH (SUM=up) ...`. A preceding backslash selects a
+regular call, as in `WITH (SUM(x)=x) \SUM(other)`.
+
+Passing an argument through another template can resolve a built-in
+again. For example, `WITH (a=ABS(up), ABS(x)=down, f(y)=y) f(a)`
+expands to `down`. The typed AST rejects this capture. Changing the
+declaration to `abs(x)=down` keeps the original `ABS(up)` call.
 An edit that would turn a metric or built-in call into a parameter reference fails.
 Computed exact `__name__` matchers are rejected in typed scopes because
 the resulting metric name could refer to a parameter.

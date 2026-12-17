@@ -543,9 +543,17 @@ impl Expr {
         }
     }
     fn call(name: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Self> {
-        let (ty, required_mode) = if clock_name(name) && !matches!(name, "start" | "end") {
-            let (ty, _) = functions::validate(&name.to_ascii_lowercase(), args, parsed)?;
-            (ty, Some(Mode::MetricsQl))
+        let (ty, required_mode) = if (parsed == Some(Mode::MetricsQl) || clock_name(name))
+            && name.bytes().any(|b| b.is_ascii_uppercase())
+        {
+            let keyword = name.to_ascii_lowercase();
+            if templates::default_template(&keyword) {
+                return Err("unknown MetricsQL template".into());
+            }
+            // Spelling restricts portable calls to VM, but cannot make
+            // a PromQL-only signature available in MetricsQL.
+            let (ty, required) = functions::validate(&keyword, args, parsed)?;
+            (ty, required.or(Some(Mode::MetricsQl)))
         } else {
             functions::validate(name, args, parsed)?
         };

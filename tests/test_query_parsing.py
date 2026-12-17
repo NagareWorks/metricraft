@@ -1145,9 +1145,36 @@ def test_lexical_builtin_shadowing_rechecks_edited_arguments():
         query.replace_at([1, 0], query.at_path([1]))
 
 
-def test_intervening_binding_cannot_capture_a_normalized_call():
+def test_scoped_builtin_spelling_survives_edits_and_rejects_exact_capture():
+    query = Q.parse("WITH (abs=up) ABS(other)", "metricsql")
+    changed = query.replace_at([1, 0], Q.from_metric("worker"))
+    assert changed.at_path([0]).shares_node(query.at_path([0]))
+    assert changed.build() == "WITH (abs = up) (ABS(worker))"
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+    with pytest.raises(ValueError, match="capture"):
+        query.replace_at([1], Q.parse("abs(other)"))
+    with pytest.raises(ValueError):
+        query.at_path([1]).build("promql")
+    assert query.build() == "WITH (abs = up) (ABS(other))"
+
+
+@pytest.mark.parametrize("call", [
+    "HISTOGRAM_COUNT(x)", "histogram_count(x)", "Histogram_Sum(x)", "INFO(x)",
+    'HISTOGRAM_QUANTILES(x,"q",0.99)', 'histogram_quantiles(x,"q",0.99)',
+])
+def test_scoped_builtin_spelling_cannot_change_the_dialect(call):
+    with pytest.raises(ParseError) as error:
+        Q.parse(f"WITH (x=up) {call}", "metricsql")
+    assert error.value.kind == "dialect"
+
+
+def test_intervening_binding_requires_an_exact_call_name():
+    original = Q.parse("WITH (a=ABS(up), abs(x)=down, f(y)=y) f(a) + abs(up)", "metricsql")
+    edited = original.replace_at([0, 0], Q.from_metric("other"))
+    assert "a = ABS(other)" in edited.build()
+    assert original.at_path([3]).shares_node(edited.at_path([3]))
     with pytest.raises(ParseError, match="capture"):
-        Q.parse("WITH (a=ABS(up), abs(x)=down, f(y)=y) f(a) + abs(up)", "metricsql")
+        Q.parse("WITH (a=ABS(up), ABS(x)=down, f(y)=y) f(a) + ABS(up)", "metricsql")
     source = Q.parse("WITH (a=up, abs(x)=down, f(y)=y) f(a) + abs(up)", "metricsql")
     with pytest.raises(ValueError, match="capture"):
         source.replace_at([0], Q.parse("abs(up)"))

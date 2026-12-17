@@ -1454,7 +1454,6 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
         r#"WITH (x = {}) x{job="api"}"#,
         "WITH (x = job) sum by(x) (up)",
-        "WITH (abs = up) ABS(other)",
     ] {
         assert_eq!(
             Expr::parse(source, Mode::MetricsQl).unwrap_err().kind,
@@ -1578,6 +1577,30 @@ fn aggregate_metric_names_and_exact_name_constraints_follow_vm() {
     // PromQL permits contradictory unnamed exact-name filters (an empty match).
     let source = "{__name__=\"up\",__name__=\"down\"}";
     assert!(Expr::parse(source, Mode::PromQl).is_ok());
+}
+
+#[test]
+fn scoped_builtins_keep_their_spelling_but_aggregates_normalize() {
+    for source in [
+        "WITH (abs=up) ABS(other)",
+        r"WITH (abs=up) \ABS(other)",
+        "WITH (SUM=up) SUM(other)",
+    ] {
+        let expr = parse(source);
+        let text = expr.build(Mode::MetricsQl).unwrap();
+        let expected = if source.contains("SUM") {
+            "sum (other)"
+        } else {
+            "ABS(other)"
+        };
+        assert!(text.contains(expected));
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+        assert_eq!(
+            expr.complexity_for(Mode::MetricsQl).output_bytes,
+            text.len()
+        );
+        assert!(expr.build(Mode::PromQl).is_err());
+    }
 }
 
 #[test]

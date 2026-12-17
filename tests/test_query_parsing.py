@@ -67,6 +67,8 @@ def test_promql_nan_in_arithmetic_is_scoped_to_parsed_offsets():
 
 @pytest.mark.parametrize("pattern, op", [
     (r"a+\Q\E?", "!~"), ("a{00}", "=~"), (r"\12", "=~"),
+    (r"\p{Greek}+", "=~"), (r"\P{^Sidetic}*", "!~"), ("[a&&b]", "=~"),
+    (r"[\p{Latin}-\p{Greek}]", "=~"), ("[[:alpha:]-z]", "=~"),
 ])
 def test_re2_matcher_roundtrip_and_empty_label_checks(pattern, op):
     source = Q.parse(f"{{job{op}`{pattern}`}} + down")
@@ -77,6 +79,13 @@ def test_re2_matcher_roundtrip_and_empty_label_checks(pattern, op):
     assert matcher.build("promql") == built
     assert json.dumps(pattern) in built
     assert Q.parse(edited.build("promql")).build("promql") == edited.build("promql")
+
+
+def test_selector_regex_error_hides_internal_property_translation():
+    with pytest.raises(ValueError, match="invalid selector regex") as exc:
+        Q.from_labels().where_regex("job", r"\p{L}(")
+    assert r"\p{Cc}" not in str(exc.value)
+    assert "^" not in str(exc.value)
 
 
 def test_parsed_query_composes_and_owns_its_source():

@@ -205,11 +205,15 @@ modifies. For example, `a+\Q\E?` matches the empty string, while `a+?`
 requires at least one `a`. The selector check uses these rules and keeps
 the original pattern when rendering the query.
 
-Regex validation still has a conservative RE2 subset. Unicode properties
-beyond general categories, nested or ambiguous bracket classes,
-and patterns beyond the regex compiler's syntax or limits
-are rejected without replacing or escaping their meaning. Matcher text is
-preserved. These limits are tested against the pinned upstream parser.
+**Unreleased.** Use the exact Unicode 17 category and script names
+recognized by Prometheus 3.16.0, such as `\p{Greek}`, `\p{Old_Italic}`
+or `\P{Latin}`. RE2 also accepts `Any` and a leading `^` inside braces.
+Aliases such as `Grek` and assignments such as `sc=Greek` are invalid.
+Inside a character class, `[a&&b]` matches `a`, `&` or `b`. A second
+opening bracket is literal unless it starts a POSIX class such as
+`[[:digit:]]`. The SDK checks syntax and empty-string matching. The
+backend evaluates the original pattern against label values. Regex
+compilation and nesting limits still apply.
 
 PromQL strings containing U+FFFD are rendered with a Unicode escape, as required
 by its lexer. MetricsQL's identifier decoder cannot decode this escape

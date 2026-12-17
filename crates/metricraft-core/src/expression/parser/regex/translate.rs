@@ -15,8 +15,9 @@ enum Class {
     Outside,
     Start,
     Negated,
-    Item,
-    Posix,
+    Scalar,
+    RangeEnd,
+    Complete,
 }
 
 pub(super) fn translate(source: &str) -> Result<Pattern, (ParseErrorKind, &'static str)> {
@@ -25,6 +26,8 @@ pub(super) fn translate(source: &str) -> Result<Pattern, (ParseErrorKind, &'stat
     let mut boundaries = Vec::new();
     let mut chars = source.chars();
     let mut class = Outside;
+    // After a failed scan no later [: can have a closing :].
+    let mut posix_possible = true;
     while let Some(c) = chars.next() {
         let tail = chars.as_str();
         if c == '\\' {
@@ -70,22 +73,43 @@ pub(super) fn translate(source: &str) -> Result<Pattern, (ParseErrorKind, &'stat
                     }
                     write!(text, r"\x{{{n:x}}}").unwrap();
                 }
+                'x' | 'p' | 'P' => {
+                    let rest = chars.as_str();
+                    let len = if rest.starts_with('{') {
+                        rest.find('}').map(|i| i + 1)
+                    } else {
+                        Some(if escape == 'x' { 2 } else { 1 })
+                    };
+                    let body = token(&mut chars, len)?;
+                    if escape == 'x' {
+                        text.push_str(r"\x");
+                        text.push_str(body);
+                    } else {
+                        if !super::properties::known(body) {
+                            return Err((Validation, "unknown RE2 Unicode property"));
+                        }
+                        // This buffer only checks structure and nullability.
+                        // Every property consumes one rune on success, even
+                        // when Go and Rust have different Unicode tables.
+                        text.push_str(r"\p{Cc}");
+                    }
+                }
                 _ => {
                     text.push('\\');
                     text.push(escape);
-                    if matches!(escape, 'x' | 'p' | 'P') {
-                        let rest = chars.as_str();
-                        let len = if rest.starts_with('{') {
-                            rest.find('}').map(|i| i + 1)
-                        } else {
-                            Some(if escape == 'x' { 2 } else { 1 })
-                        };
-                        text.push_str(token(&mut chars, len)?);
-                    }
                 }
             }
             if class != Outside {
-                class = Item;
+                class = if matches!(escape, 'p' | 'P' | 'd' | 'D' | 's' | 'S' | 'w' | 'W') {
+                    if class == RangeEnd {
+                        return Err((Validation, "class cannot end a regex character range"));
+                    }
+                    Complete
+                } else if class == RangeEnd {
+                    Complete
+                } else {
+                    Scalar
+                };
             }
             continue;
         }
@@ -100,16 +124,30 @@ pub(super) fn translate(source: &str) -> Result<Pattern, (ParseErrorKind, &'stat
             (Outside, '{') if !counted(tail) => text.push('\\'),
             (Outside, _) => {}
             (Start, '^') => class = Negated,
-            (Posix, ':') if tail.starts_with(']') => {
-                chars.next();
-                text.push_str(":]");
-                class = Item;
-                continue;
+            (Scalar | Complete, ']') => class = Outside,
+            (Scalar, '-') if !tail.starts_with(']') => class = RangeEnd,
+            _ => {
+                if c == '[' && class != RangeEnd && posix_possible && tail.starts_with(':') {
+                    if let Some(end) = tail[1..].find(":]") {
+                        let name = &tail[1..1 + end];
+                        if !super::properties::posix(name) {
+                            return Err((Validation, "unknown RE2 POSIX class"));
+                        }
+                        text.push('[');
+                        text.push_str(token(&mut chars, Some(end + 3))?);
+                        class = Complete;
+                        continue;
+                    }
+                    posix_possible = false;
+                }
+                class = if class == RangeEnd { Complete } else { Scalar };
+                // RE2 has no nested sets or set operations. A leading ] is
+                // literal, and a dash after a class or range starts a new atom.
+                if matches!(c, '[' | ']' | '-' | '&' | '~') {
+                    write!(text, r"\x{:02x}", c as u32).unwrap();
+                    continue;
+                }
             }
-            (Posix, _) => {}
-            (_, '[') if tail.starts_with(':') => class = Posix,
-            (Item, ']') => class = Outside,
-            _ => class = Item, // A leading ] (also after ^) is literal.
         }
         text.push(c);
     }

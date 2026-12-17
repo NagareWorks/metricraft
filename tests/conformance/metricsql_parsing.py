@@ -864,10 +864,24 @@ NUMBERS = [
     '0x1E', '0XFF', '0x7fffffffffffffff', '0o17_2', '0O_7', '0b1_01', '0B_10',
     '1_000m', '.5m', '0_10K', '1.5KiB', '1.2TI', '1mB', '1M', '1.ki',
 ] + ['2' + prefix + unit for prefix in 'kMgT' for unit in ('', 'i', 'B', 'ib')]
-SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + [
+INTERVALS = [
+    form.replace('STEP', name)
+    for name in ('$__interval', '$__rate_interval')
+    for form in (
+        'STEP', 'STEPif up', 'STEP-1m', 'up[STEP]', 'up[STEP:]', 'up[STEP:2m]',
+        'up[STEP:STEP]', 'up[:STEP]', 'up[5m:STEP]', 'up[5m: STEP]',
+        'up offset STEP', 'up offset -STEP', 'up @ STEP', 'up @ +STEP offset 1m',
+        'rate(up[STEP])', 'up[STEP] offset 1m', 'up[STEP] @ 1',
+        '(up offset 2m)[STEP] offset 1m', 'WITH (w=STEP) up[w]',
+        'WITH (f(w)=up[w]) f(STEP)', 'WITH (m=up[STEP]) m{job="api"}',
+        'up{job="STEP"} # STEP', 'up # STEP', '1h -STEP', '1h-STEP + 0',
+    )
+]
+SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
     '(' + number + ') + 0' for number in NUMBERS
 ] + ['0x1E+2', '0xE+2', 'WITH (n=1MiB) n + 1', 'WITH (n=0x20) n + 1']
 POSITIVE = SCOPED + NUMBERS + [
+    '1m$__interval', '1h-5m$__interval', 'sum(mc_temperature) offset 1i$__interval',
     '1MiB', '1MiBif up', '1KiBdefault up', '1Kiif up', '1kbifnot up',
     '0b1if up', '0xABif up', '1e2default up', '1e2if up', 'up @ +1MiB offset 1m',
     'a + fill(1m) b', 'a + fill(-1KiB) b', 'up @ 0xff', 'WITH (n=1MiB) up @ n',
@@ -944,6 +958,10 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    '$__range', '$__interval_ms', '$__rate_interval_ms', '$__INTERVAL', '$job',
+    'up[$__interval][1m]', 'up[$__rate_interval-1m]', 'up[1m:$__range]',
+    'a + fill($__interval) b', '1h-$__interval', '1h$__rate_interval',
+    'up[1h$__interval]', 'up offset $__intervalX',
     '1.2.', '1.2e3.', '1KiB.', '0o7.', '0b11.0',
     '0x', '0x_FF', '0x1_E', '0xF.Fp2', '0x1p2', '0x8000000000000000', '0x10Mi',
     '0o8', '0b12', '0b1__0', '0o__7', '0b1_', '0b1.2', '00k', '010.0M',
@@ -1286,7 +1304,6 @@ UNSUPPORTED = [
     'ru(free,total) keep_metric_names', 'range_median(up) keep_metric_names',
     'start() keep_metric_names', 'end() keep_metric_names',
     'a + b @ end() keep_metric_names', '(-b) keep_metric_names',
-    'up[$__interval]',
 ]
 
 
@@ -1424,6 +1441,13 @@ def check_results(client, start, report, compare):
         ('sum(mc_temperature offset 3m-30s30s)', [({}, 34)]),
         ('WITH (delay=3i-1i) sum(mc_temperature offset delay)', [({}, 34)]),
         ('vector(1h-5m30s)', [({}, 3270)]),
+        ('vector($__rate_interval)', [({}, 60)]),
+        ('1m$__interval', [({}, 120)]),
+        ('1h-5m$__interval', [({}, 3240)]),
+        ('sum(mc_temperature) offset 1i$__interval', [({}, 34)]),
+        ('sum(mc_temperature offset $__interval)', [({}, 37)]),
+        ('sum by(job)(rate(mc_requests_total[$__rate_interval]))',
+         [({'job': 'api'}, 15), ({'job': 'worker'}, 3)]),
         ('vector(0x1E+2)', [({}, 32)]),
         ('vector(0b1_010+0o_77)', [({}, 73)]),
         ('vector(1MiB+1MB)', [({}, 2048576)]),

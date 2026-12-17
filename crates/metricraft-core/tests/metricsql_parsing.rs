@@ -1244,6 +1244,24 @@ fn vm_duration_components_survive_edits_and_keep_their_dialect() {
 }
 
 #[test]
+fn vm_interval_placeholders_keep_automatic_windows_distinct_from_steps() {
+    for (source, expected) in [
+        ("rate(up[$__rate_interval])", "rate(up[$__rate_interval])"),
+        ("up[$__interval:$__rate_interval]", "(up)[:1i]"),
+        ("up offset -$__interval", "up offset -1i"),
+        ("up @ $__interval", "up @ (1i)"),
+        ("1m$__interval", "1m1i"),
+    ] {
+        let expr = parse(source);
+        assert_eq!(expr.build(Mode::MetricsQl).unwrap(), expected);
+        assert_eq!(parse(expected).build(Mode::MetricsQl).unwrap(), expected);
+        assert!(expr.build(Mode::PromQl).is_err());
+        assert!(Expr::parse(source, Mode::PromQl).is_err());
+    }
+    assert!(Expr::apply("range", "$__interval", "", &[parse("up")]).is_err());
+}
+
+#[test]
 fn vm_integers_and_multipliers_are_numeric_leaves() {
     for (text, decimal) in [
         ("0x1E", "30"),
@@ -1280,7 +1298,6 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
         "end() keep_metric_names",
         "ru(free, total) keep_metric_names",
         "WITH (f(\"a\u{f0000}\")=up) f(up)",
-        "up[$__interval]",
     ] {
         assert_eq!(
             Expr::parse(source, Mode::MetricsQl).unwrap_err().kind,

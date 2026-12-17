@@ -19,6 +19,8 @@ pub use render::{BuildLimits, BuildOptions, Complexity};
 use selector::Selector;
 use syntax::Extra;
 
+const VM_INTERVALS: [&str; 2] = ["$__interval", "$__rate_interval"];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     PromQl,
@@ -420,7 +422,13 @@ impl Expr {
             }
             "range" => {
                 arity(1)?;
-                let mut mode = literals::mode(a, false, syntax_mode)?;
+                // Automatic lookbehind isn't one fixed step. Keep the
+                // explicit range marker on parsed selectors through edits.
+                let mut mode = if syntax_mode == Mode::MetricsQl && VM_INTERVALS.contains(&a) {
+                    Some(Mode::MetricsQl)
+                } else {
+                    literals::mode(a, false, syntax_mode)?
+                };
                 if !syntax::range_target(&args[0], syntax_mode) {
                     return Err(
                         "range requires a metric selector; use subquery() for expressions".into(),

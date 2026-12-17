@@ -324,10 +324,14 @@ impl Parser<'_> {
                 self.index += 1;
                 self.apply(start, "string", &value, "", &[])
             }
+            Value::VmInterval(_) => {
+                self.index += 1;
+                self.vm_duration_scalar(start, "1i".into())
+            }
             Value::Number(value)
                 if self.mode == Mode::MetricsQl && super::metricsql::vm_duration_token(value) =>
             {
-                let text = (*value).to_owned();
+                let text = super::metricsql::vm_duration_text(value);
                 self.index += 1;
                 self.vm_duration_scalar(start, text)
             }

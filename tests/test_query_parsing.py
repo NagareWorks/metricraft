@@ -69,6 +69,7 @@ def test_promql_nan_in_arithmetic_is_scoped_to_parsed_offsets():
     (r"a+\Q\E?", "!~"), ("a{00}", "=~"), (r"\12", "=~"),
     (r"\p{Greek}+", "=~"), (r"\P{^Sidetic}*", "!~"), ("[a&&b]", "=~"),
     (r"[\p{Latin}-\p{Greek}]", "=~"), ("[[:alpha:]-z]", "=~"),
+    ("(?ii)A", "=~"), ("(?P<x>a)(?<x>b)", "=~"), ("a+(?ii)?", "!~"),
 ])
 def test_re2_matcher_roundtrip_and_empty_label_checks(pattern, op):
     source = Q.parse(f"{{job{op}`{pattern}`}} + down")
@@ -79,6 +80,16 @@ def test_re2_matcher_roundtrip_and_empty_label_checks(pattern, op):
     assert matcher.build("promql") == built
     assert json.dumps(pattern) in built
     assert Q.parse(edited.build("promql")).build("promql") == edited.build("promql")
+
+
+@pytest.mark.parametrize("pattern", ["a{999}(?i){2}", "a{999}(?ii){2}", r"a{999}\Q\E{2}"])
+def test_selector_builder_checks_nested_re2_counts_across_empty_groups(pattern):
+    with pytest.raises(ValueError, match="repeat count"):
+        Q.from_labels().where_regex("job", pattern)
+    with pytest.raises(ParseError, match="repeat count"):
+        Q.parse(f'{{job=~{json.dumps(pattern)}}}')
+    valid = Q.from_labels().where_not_regex("job", "a{999}(?i){0}(?i){2}")
+    assert Q.parse(valid.build("promql")).build("promql") == valid.build("promql")
 
 
 def test_selector_regex_error_hides_internal_property_translation():

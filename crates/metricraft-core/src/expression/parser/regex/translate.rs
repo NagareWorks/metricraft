@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 pub(super) struct Pattern {
     pub text: String,
-    // In RE2 an empty quoted block resets the consecutive-repeat check
+    // Empty quoted blocks and bare flag groups reset the repeat check
     // without pushing an atom. Offsets refer to the scratch pattern.
     pub boundaries: Vec<usize>,
 }
@@ -47,12 +47,7 @@ pub(super) fn translate(source: &str) -> Result<Pattern, (ParseErrorKind, &'stat
                     let (literal, after) = rest.split_once(r"\E").unwrap_or((rest, ""));
                     chars = after.chars();
                     if literal.is_empty() {
-                        boundaries.push(text.len());
-                        if after.starts_with('?') {
-                            // `a+\Q\E?` makes `a+` optional, not lazy.
-                            chars.next();
-                            text.push_str("{0,1}");
-                        }
+                        boundary(&mut chars, &mut text, &mut boundaries);
                     } else {
                         text.push_str(&regex::escape(literal));
                     }
@@ -116,8 +111,12 @@ pub(super) fn translate(source: &str) -> Result<Pattern, (ParseErrorKind, &'stat
         match (class, c) {
             (Outside, '(') if tail.starts_with('?') => {
                 let end = tail.find([':', '>', ')']).map(|i| i + 1);
-                text.push('(');
-                text.push_str(token(&mut chars, end)?);
+                let header = token(&mut chars, end)?;
+                if opens_group(header)? {
+                    text.push_str("(?:");
+                } else {
+                    boundary(&mut chars, &mut text, &mut boundaries);
+                }
                 continue;
             }
             (Outside, '[') => class = Start,
@@ -152,6 +151,43 @@ pub(super) fn translate(source: &str) -> Result<Pattern, (ParseErrorKind, &'stat
         text.push(c);
     }
     Ok(Pattern { text, boundaries })
+}
+
+// Empty blocks do not create an atom. In `a+(?i)?` and `a+\Q\E?` the
+// final ? applies to a+ instead of changing its greediness.
+fn boundary(chars: &mut std::str::Chars<'_>, text: &mut String, boundaries: &mut Vec<usize>) {
+    boundaries.push(text.len());
+    if chars.as_str().starts_with('?') {
+        chars.next();
+        text.push_str("{0,1}");
+    }
+}
+
+// Capture names and flags affect the backend's matching or submatches,
+// but not whether the expression matches the empty string. Keep their
+// original spelling in the AST. Only grouping survives in the scratch text.
+fn opens_group(header: &str) -> Result<bool, (ParseErrorKind, &'static str)> {
+    if let Some(name) = header
+        .strip_prefix("?P<")
+        .or_else(|| header.strip_prefix("?<"))
+    {
+        if let Some(name) = name.strip_suffix('>') {
+            if !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+                return Ok(true);
+            }
+        }
+        return Err((Validation, "invalid RE2 capture name"));
+    }
+
+    let flags = &header[1..];
+    if let Some(flags) = flags.strip_suffix([':', ')']) {
+        let valid = |s: &str| s.bytes().all(|c| matches!(c, b'i' | b'm' | b's' | b'U'));
+        let (on, off) = flags.split_once('-').unwrap_or((flags, ""));
+        if !flags.ends_with('-') && valid(on) && valid(off) {
+            return Ok(header.ends_with(':'));
+        }
+    }
+    Err((Validation, "invalid RE2 group flags"))
 }
 
 // An escape or group header is a single token. Dropping an empty

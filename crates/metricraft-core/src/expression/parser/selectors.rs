@@ -1,12 +1,12 @@
 //! Selector values remain decoded data; no query fragments cross into the AST.
-use super::super::{syntax, Extra, Kind, Type};
+use super::super::{syntax, Kind, Type};
 use super::with::Binding;
 use super::{Expr, Mode, ParseError, ParseErrorKind as Error, Parser, Result, Value};
 use std::borrow::Cow;
 
 struct SelectorGroup<'a> {
     expr: Expr,
-    exact_name: Cow<'a, str>,
+    exact_name: Cow<'a, [u8]>,
     has_name_filter: bool,
     shared: bool,
     computed_name: bool,
@@ -237,9 +237,12 @@ impl Parser<'_> {
         &mut self,
         start: usize,
         selector: Expr,
-        name: &str,
+        name: &[u8],
         conditional: bool,
     ) -> Result<Expr> {
+        // Only a decoded WITH identifier can become a symbolic alternative.
+        let name = std::str::from_utf8(name)
+            .map_err(|_| self.error(Error::Validation, "invalid symbolic metric name"))?;
         let value = self.apply(start, "string", name, "", &[])?;
         self.charge("__name__".len() + 4)?;
         let branch = syntax::alternative_name(&[selector, value], conditional)
@@ -316,7 +319,7 @@ impl Parser<'_> {
         metric: &'a str,
         mut selector: Expr,
     ) -> Result<SelectorGroup<'a>> {
-        let mut exact_name = Cow::Borrowed(metric);
+        let mut exact_name = Cow::Borrowed(metric.as_bytes());
         let mut has_name_filter = !metric.is_empty();
         let mut computed_name = false;
         let mut shared = false;
@@ -365,9 +368,10 @@ impl Parser<'_> {
                         self.error(Error::Validation, "built-in template requires arguments")
                     );
                 }
-                self.check_metric_name(&mut exact_name, &label)?;
+                self.check_metric_name(&mut exact_name, label.as_bytes())?;
                 has_name_filter = true;
-                selector = self.literal_matcher(start, selector, "__name__", "=", &label)?;
+                selector =
+                    self.literal_matcher(start, selector, "__name__", "=", label.as_bytes())?;
             } else {
                 let op = self.current().text().to_owned();
                 if !matches!(op.as_str(), "=" | "!=" | "=~" | "!~") {
@@ -392,38 +396,27 @@ impl Parser<'_> {
                     selector = self.matcher_expression(start, selector, &label, &op)?;
                 } else if let Value::Bytes(value) = &self.current().value {
                     if label == "__name__" && op == "=" {
-                        return Err(
-                            self.error(Error::Unsupported, "MetricsQL metric name requires UTF-8")
-                        );
+                        self.check_metric_name(&mut exact_name, value)?;
                     }
                     has_name_filter |= label == "__name__";
                     let value = value.clone();
-                    if let Kind::Selector(base) = &selector.0.kind {
-                        self.charge(label.len() + value.len() + 2)?;
-                        let next = base
-                            .with_value(&label, &op, &value)
-                            .map_err(|message| self.error(Error::Validation, message))?;
-                        self.index += 1;
-                        selector = self.checked_expr(
-                            start,
-                            self.tokens[self.index - 1].end,
-                            Expr::new(Kind::Selector(next), Type::Instant, None),
-                        )?;
-                    } else {
-                        let literal = self.byte_string(value)?;
-                        selector = self.checked_matcher(start, &label, &op, selector, literal)?;
-                    }
+                    self.index += 1;
+                    selector = self.literal_matcher(start, selector, &label, &op, &value)?;
                 } else if let Value::String(value) = &self.current().value {
                     let value = value.clone();
                     let mut symbolic = false;
                     if label == "__name__" {
                         has_name_filter = true;
                         if op == "=" {
-                            self.check_metric_name(&mut exact_name, &value)?;
+                            self.check_metric_name(&mut exact_name, value.as_bytes())?;
                             if let Some(slot) = self.vm_value_slot(&value)? {
                                 if metric.is_empty() && computed_name {
-                                    selector =
-                                        self.vm_alternative_name(start, selector, &value, false)?;
+                                    selector = self.vm_alternative_name(
+                                        start,
+                                        selector,
+                                        value.as_bytes(),
+                                        false,
+                                    )?;
                                 } else {
                                     symbol = Some(slot);
                                 }
@@ -438,7 +431,8 @@ impl Parser<'_> {
                     }
                     self.index += 1;
                     if !symbolic {
-                        selector = self.literal_matcher(start, selector, &label, &op, &value)?;
+                        selector =
+                            self.literal_matcher(start, selector, &label, &op, value.as_bytes())?;
                     }
                 } else {
                     if let Value::QuotedIdent(error) = &self.current().value {
@@ -469,17 +463,32 @@ impl Parser<'_> {
         selector: Expr,
         label: &str,
         op: &str,
-        value: &str,
+        value: &[u8],
     ) -> Result<Expr> {
-        if matches!(
-            selector.0.kind,
-            Kind::Extra(Extra::Matcher(..) | Extra::FilterRef(..))
-        ) {
-            let literal = self.apply(start, "string", value, "", &[])?;
-            self.checked_matcher(start, label, op, selector, literal)
-        } else {
-            self.apply(start, op, label, value, &[selector])
+        if let Kind::Selector(base) = &selector.0.kind {
+            self.charge(label.len() + value.len() + 2)?;
+            let end = self.tokens[self.index - 1].end;
+            let next = base
+                .with_value(label, op, value)
+                .map_err(|message| ParseError::kind(Error::Validation, start, end, message))?;
+            return self.checked_expr(
+                start,
+                end,
+                Expr::new(Kind::Selector(next), Type::Instant, None),
+            );
         }
+        let literal = match std::str::from_utf8(value) {
+            Ok(text) => self.apply(start, "string", text, "", &[])?,
+            Err(_) => {
+                self.charge(value.len() + 1)?;
+                self.checked_expr(
+                    start,
+                    self.tokens[self.index - 1].end,
+                    Expr::new(Kind::ByteString(value.into()), Type::String, None),
+                )?
+            }
+        };
+        self.checked_matcher(start, label, op, selector, literal)
     }
 
     // MetricsQL parseStringExpr accepts a flat sequence of literals and
@@ -652,7 +661,7 @@ impl Parser<'_> {
         self.checked_expr(start, self.tokens[self.index - 1].end, result)
     }
 
-    fn check_metric_name(&self, previous: &mut Cow<'_, str>, value: &str) -> Result<()> {
+    fn check_metric_name(&self, previous: &mut Cow<'_, [u8]>, value: &[u8]) -> Result<()> {
         super::super::selector::check_exact_name(previous, value)
             .map_err(|message| self.error(Error::Validation, message))?;
         if previous.is_empty() {

@@ -929,7 +929,13 @@ SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
     r'label_replace(up,"abc","\xff","job","(.*)")', r'label_join(up,"job","\xff","a","b")',
     r'count_values("\xff",up)', r'label_replace(up,"\xff","abc","job","(.*)")',
     r'up{job="\xff"}', r'up{job!="\xff"}', r'up{job="\xff" or job="api"}',
-    r'up{__name__!="\xff"}',
+    r'up{__name__!="\xff"}', r'{__name__="\xff"}', r'{__name__="\xfe"}',
+    r'{__name__="\xff" or job="api"}', r'{__name__="",__name__="\xff"}',
+    r'WITH (s="api") {job=s or __name__="\xff"}',
+    r'WITH (s="\xff") {__name__=s+"b"}',
+    r'WITH (f(s)={job=s,__name__="\xff"}) f("api")',
+    r'WITH (f(s)={__name__="\xff",job=s}) f("api")',
+    r'WITH (s=up) {__name__="s" or __name__="\xff" or job="api"}',
     r'WITH (f={env="x"}) up{f,job="\xff"}', r'WITH (s="api") up{job=s+"\xff"}',
     r'up{job="\xc3"+"\xa9"}', r'up{job="\xff"+"a"}',
     r'"\xff" + "\xfe"', r'WITH (s="\xff") s', r'WITH (s="\xff") up{job=s}',
@@ -1042,6 +1048,8 @@ NEGATIVE = [
     'WITH (x=unknown(up) keep_metric_names) x',
     r'up{job=~"\xc3"+"x"}',
     r'WITH (s="\xff") up{job=~s}',
+    r'{__name__="\xff",__name__="\xfe"}', r'{__name__="\xff",__name__=""}',
+    r'WITH (s="\xff") {__name__=s,__name__="\xfe"}', r'up{__name__="\xff"}',
     r'WITH (s="\xc3") up{job=~s+"x"}',
     r'WITH (f(a,b)=up{job=~a+b}) f("\xc3","x")',
     r'up{job=~"\xc3"+"\xa9["}',
@@ -1483,6 +1491,8 @@ def check(env):
     for (source, text, reference), result in zip(normalized, rendered):
         if not result['ok']:
             failures.append((source, text, result))
+        elif source in SCOPED and result['exactNames'] != reference['exactNames']:
+            failures.append((source, text, reference['exactNames'], result['exactNames']))
         elif source in SCOPED and result['expanded'] != reference['expanded']:
             failures.append((source, text, reference['expanded'], result['expanded']))
     assert not failures, failures
@@ -1550,6 +1560,8 @@ def check_results(client, start, report, compare):
         ('WITH (f(x)=abs(x)) sum(f("s")) default sum(f(mc_temperature))', [({}, 40)]),
         ('scalar("1.25")', [({}, 1.25)]),
         ('sgn("s")', [({}, 0)]),
+        (r'{__name__="\xff" or job="api"}', []),
+        (r'WITH (s="\xff") {__name__=s+"b"}', []),
         ('abs(mc_temperature) keep_metric_names', None),
         ('WITH (f(x)=abs(x)) sum(f(mc_temperature) keep_metric_names)', [({}, 40)]),
         ('sum(alias(mc_temperature,"renamed") keep_metric_names)', [({}, 40)]),

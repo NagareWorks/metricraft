@@ -163,13 +163,54 @@ def test_byte_matcher_moves_metric_inside_braces_in_promql():
 
 
 def test_byte_matcher_rechecks_dialect_after_adding_filters():
-    for source in [r'{__name__="\xff"}', r'up{job=~"\xff|a"}']:
-        filtered = Q.parse(source).where_eq("zone", "eu")
-        assert Q.parse(filtered.build("promql")).build("promql") == filtered.build("promql")
-        with pytest.raises(ValueError):
-            filtered.build("metricsql")
-        with pytest.raises(ParseError):
-            Q.parse(source, "metricsql")
+    source = r'up{job=~"\xff|a"}'
+    filtered = Q.parse(source).where_eq("zone", "eu")
+    assert Q.parse(filtered.build("promql")).build("promql") == filtered.build("promql")
+    with pytest.raises(ValueError):
+        filtered.build("metricsql")
+    with pytest.raises(ParseError):
+        Q.parse(source, "metricsql")
+
+
+def test_exact_byte_names_survive_branch_edits_and_recheck_conflicts():
+    source = r'{__name__="\xff" or job="api"}'
+    query = Q.parse(source, "metricsql")
+    sibling = query.at_path([1])
+    assert sibling.build() == r'{job="api",__name__="\xff"}'
+    edited = query.replace_at([0], Q.parse(r'{__name__="\xfe"}', "metricsql"))
+    assert edited.at_path([1]).shares_node(sibling)
+    assert edited.build() == r'{__name__="\xfe" or job="api",__name__="\xff"}'
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    assert query.at_path([0]).build("promql") == r'{__name__="\xff"}'
+    conflict = Q.parse(r'{__name__="\xff",__name__="\xfe"}')
+    with pytest.raises(ValueError, match="conflicting exact metric names"):
+        conflict.build("metricsql")
+
+
+@pytest.mark.parametrize("source", [r'{__name__="\xff"}', r'{__name__="\xff" or job="api"}', None])
+def test_byte_names_validate_appended_expression_matchers(source):
+    same = Q.parse(r'"\xff"', "metricsql")
+    if source is None:
+        query = Q.from_labels().where_eq("__name__", same)
+    else:
+        query = Q.parse(source, "metricsql" if " or " in source else "promql")
+    checked = query.where_eq("__name__", same).build("metricsql")
+    assert Q.parse(checked, "metricsql").build() == checked
+    for name in (Q.from_string("up"), Q.from_string(""), Q.parse(r'"\xfe"', "metricsql"),
+                 Q.from_string("u") + Q.from_string("p")):
+        with pytest.raises(ValueError, match="conflicting exact metric names"):
+            query.where_eq("__name__", name).build("metricsql")
+
+
+def test_computed_byte_names_validate_after_string_replacement():
+    query = Q.parse(r'WITH (s="\xff") {__name__=s,__name__="\xff"}', "metricsql")
+    text = query.build()
+    assert query.build(max_output_bytes=len(text)) == text
+    with pytest.raises(ValueError, match="max_output_bytes"):
+        query.build(max_output_bytes=len(text) - 1)
+    with pytest.raises(ValueError, match="conflicting exact metric names"):
+        query.replace_at([0], Q.parse(r'"\xfe"', "metricsql"))
+    assert Q.parse(text, "metricsql").build() == text
 
 
 @pytest.mark.parametrize("source", [r'up{job=~".*\xff"}', r'up{"区"=~".*\xff",zone="a"}'])

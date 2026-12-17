@@ -24,12 +24,26 @@ func main() {
 		expr, err := metricsql.Parse(expression)
 		message := ""
 		expanded := ""
+		var exactNames [][]string
 		if err != nil {
 			message = err.Error()
 		} else if *jsonOutput {
 			expanded = string(expr.AppendString(nil))
+			// AppendString escapes the metric as runes and loses invalid UTF-8.
+			// Compare exact names from the parsed filters in each OR branch.
+			if me, ok := expr.(*metricsql.MetricExpr); ok {
+				for _, group := range me.LabelFilterss {
+					var names []string
+					for _, f := range group {
+						if f.Label == "__name__" && !f.IsNegative && !f.IsRegexp {
+							names = append(names, fmt.Sprintf("%x", f.Value))
+						}
+					}
+					exactNames = append(exactNames, names)
+				}
+			}
 		}
-		results = append(results, map[string]interface{}{"ok": err == nil, "error": message, "expanded": expanded})
+		results = append(results, map[string]interface{}{"ok": err == nil, "error": message, "expanded": expanded, "exactNames": exactNames})
 		if err != nil && !*jsonOutput {
 			fmt.Fprintf(os.Stderr, "case %d: %s: %v\n", i, expression, err)
 			failed = true

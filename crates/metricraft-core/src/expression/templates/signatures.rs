@@ -3,6 +3,7 @@
 use super::{Expr, HashMap, HashSet, Kind, ReferenceKind, Signature, Template, Type};
 use std::sync::Arc;
 
+mod forward;
 mod scalars;
 mod time;
 use super::super::Extra;
@@ -35,6 +36,7 @@ enum Role {
 #[derive(Debug, PartialEq, Eq)]
 enum Output {
     Parameter(usize),
+    Forwarded(forward::Dependencies),
     Series {
         used: Vec<Usage>,
         vector: bool,
@@ -210,6 +212,7 @@ impl Output {
     fn resolve(&self, types: &[Type]) -> Option<Type> {
         match self {
             Self::Parameter(i) => types.get(*i).copied(),
+            Self::Forwarded(_) => None,
             Self::Series {
                 used,
                 vector,
@@ -259,6 +262,7 @@ impl Output {
         types.iter().enumerate().all(|(i, ty)| {
             matches!(ty, Type::Instant | Type::Scalar)
                 || match original {
+                    Self::Forwarded(_) => false,
                     Self::Parameter(_) => dependent && !used[i].arithmetic,
                     Self::Series { used: prior, .. } => !used[i].arithmetic || prior[i].arithmetic,
                 }
@@ -352,6 +356,9 @@ impl Signature {
     }
 
     pub(in crate::expression) fn redefine(self: &Arc<Self>, body: Expr) -> super::Result<Expr> {
+        if self.forwarded() {
+            return Err("edited body cannot preserve forwarded signatures".into());
+        }
         if let Some(calls) = &self.variants {
             let revised = Output::analyze(&self.names, &body)
                 .ok_or("edited body cannot preserve the call signatures")?;

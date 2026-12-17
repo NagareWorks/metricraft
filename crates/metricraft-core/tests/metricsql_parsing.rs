@@ -1626,6 +1626,22 @@ fn mixed_calls_cannot_supply_strings_as_timestamps() {
 }
 
 #[test]
+fn forwarded_signatures_cache_repeated_nested_calls() {
+    let calls = vec!["g(2)"; 512].join(",");
+    let source = format!("WITH(f(x)=x+1,g(y)=f(y)+y) sum(g(up),{calls})");
+    let options = ParseOptions {
+        max_work: 12_000,
+        ..ParseOptions::default()
+    };
+    let tree = Expr::parse_with_options(&source, Mode::MetricsQl, options).unwrap();
+    assert_eq!(tree.children().len(), 3);
+    assert_eq!(tree.at_path(&[2, 0]).unwrap().value_type(), "instant");
+    assert_eq!(tree.at_path(&[2, 512]).unwrap().value_type(), "scalar");
+    let text = tree.build(Mode::MetricsQl).unwrap();
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+}
+
+#[test]
 fn mixed_arithmetic_uses_the_actual_argument_types() {
     for (source, expected) in [
         (

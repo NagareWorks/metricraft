@@ -161,23 +161,22 @@ impl<'a> Parser<'a> {
                 let prefer_string = result == Some(Type::String)
                     && body.0.ty != Type::String
                     && signature.string_addition();
-                let kind = result.ok_or_else(|| {
-                    self.error(
-                        Error::Unsupported,
-                        "MetricsQL WITH function requires compatible argument types",
-                    )
-                })?;
-                if prefer_string {
-                    // Numeric rendering groups additions. VM binds strings
-                    // before removing parentheses, so replay the declaration
-                    // once with the real string call, never once per use.
+                if prefer_string || result.is_none() && signature.forward_calls(body) {
+                    // Replay a string-producing addition to preserve grouping,
+                    // or a new forwarded signature to check its nested calls.
+                    // Repeated calls reuse the already verified result.
                     self.vm_type_function(
                         slot,
                         Some(args.iter().map(|arg| arg.0.ty).collect()),
                         depth,
                     )?
                 } else {
-                    kind
+                    result.ok_or_else(|| {
+                        self.error(
+                            Error::Unsupported,
+                            "MetricsQL WITH function requires compatible argument types",
+                        )
+                    })?
                 }
             }
         } else {
@@ -217,12 +216,18 @@ impl<'a> Parser<'a> {
         let Binding::Function(function) = &mut caller[0].1 else {
             unreachable!()
         };
-        let previous = function.typed.take().map(|(mut signature, _)| {
+        let previous = function.typed.take().map(|(mut signature, body)| {
             function.params = signature.take_names();
-            signature
+            (signature, body)
         });
         let resume = self.index;
         self.index = function.body.start;
+        if previous.is_some() {
+            // Literal decoding and numeric normalization read the source,
+            // even if the resulting value renders as just one character.
+            let bytes = self.tokens[function.body.end - 1].end - self.current().start;
+            self.charge(bytes)?;
+        }
         // Anchor parameter errors at the first body token.
         let span = self.current().start..self.current().end;
         self.charge(function.params.len() + 1)?;
@@ -234,7 +239,7 @@ impl<'a> Parser<'a> {
             self.bindings.push((param, binding));
         }
         let enclosing = std::mem::replace(&mut self.in_declaration, true);
-        let body = self.expression(-1, depth + 1)?;
+        let mut body = self.expression(-1, depth + 1)?;
         self.in_declaration = enclosing;
         if self.index != function.body.end {
             return Err(self.error(Error::Syntax, "unexpected token in WITH function body"));
@@ -254,11 +259,16 @@ impl<'a> Parser<'a> {
         // copy or separate symbol table survives the first call.
         let names = self.bindings.drain(slot..).map(|(name, _)| name).collect();
         let mut signature = Signature::inferred(names, types);
-        if let Some(prior) = previous {
-            signature.select_string_body(prior, &body).ok_or_else(|| {
+        if let Some((prior, original)) = previous {
+            if prior.forwarded() {
+                signature.record_forwarded(prior, &mut body, original)
+            } else {
+                signature.select_string_body(prior, &body)
+            }
+            .ok_or_else(|| {
                 self.error(
                     Error::Validation,
-                    "incompatible string addition in WITH function",
+                    "incompatible signatures in WITH function",
                 )
             })?;
         }

@@ -5,6 +5,25 @@ import subprocess
 from parsing import ROOT, native
 
 TIMESTAMPS = [
+    'WITH(on="x") up + (on[5m])',
+    'WITH(prefix="x") up + on() group_left() (prefix @ 1)',
+    'WITH(fill="x") up or (fill offset 1h)',
+    'WITH(on="x") up + (on @ 1)',
+    'WITH(ignoring="x") up + (ignoring[5m])',
+    '"x"[5m]',
+    '"x"[5m:1m]',
+    '"x" @ 123',
+    '"x" @ start()',
+    '"x" @ (end()-1)',
+    '"x" offset 1h-5m',
+    '("a" + on() "b") offset 1m',
+    '("a" + ("b") keep_metric_names)[5m]',
+    'WITH(s="s",d=1h) s offset d',
+    'WITH(d=1h) "s"[d]',
+    'WITH(s="s",z=s[5m:1m]) sum(z)',
+    'WITH(s="s") (s+"x") @ end() offset 1h',
+    'WITH(m=(up)[1m:30s]) m',
+    'WITH(m=(up @ 1) offset 1h) m',
     'WITH (f(t)=up @ t{} + (down offset t)) down',
     'WITH (f(t)=up @ +(t{}) + (down offset t)) down',
     'WITH (f(t)=up @ +t{job="api"}) down',
@@ -1253,6 +1272,11 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH(x="a" offset 1m) up{job=x}',
+    'WITH(x="a" @ 1) up{job=x}',
+    '"s" @ 1 @ 2',
+    '"s" offset 1h offset 2h',
+    '"s"[1m][2m]',
     '"a" + "b" keep_metric_names',
     'WITH(s="x") "a"+s keep_metric_names',
     'WITH(s="x") ("a"+s) keep_metric_names',
@@ -1791,6 +1815,9 @@ def check_results(client, start, report, compare):
         ('WITH (s="s") sum by(job)(mc_temperature,s)',
          [({"job": "api"}, 30), ({"job": "worker"}, 10)]),
         ('sum("s")', []),
+        ('"s" offset 1m', []),
+        ('WITH(s="s") (s+"x") @ end() offset 1m', []),
+        ('sum(mc_temperature,"s"[5m])', [({}, 40)]),
         ('WITH(abs(x)=abs(x)+1) abs(abs(sum(mc_temperature)))', [({}, 42)]),
         ('WITH (f(job,x)=x) sum(f(1,mc_temperature)) + sum(sum by(job)(mc_temperature))',
          [({}, 80)]),

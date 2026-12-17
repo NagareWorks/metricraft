@@ -203,12 +203,9 @@ impl<'a> Parser<'a> {
                 let bare = self.is("{");
                 let direct =
                     bare || matches!(self.current().value, Value::Word(_) | Value::Escaped(_));
-                let first = self.index;
-                let mut value = self.template_argument(depth + 1)?;
-                // Grouping survives VM substitution through a forwarded argument.
-                if self.grouped_template_value(first, &value) {
-                    value = self.apply(at, "parenthesize", "", "", &[value])?;
-                }
+                // template_argument preserves whole-value groups and
+                // distinguishes them from groups around a rollup source.
+                let value = self.template_argument(depth + 1)?;
                 let (filter_list, direct_selector) = if direct {
                     self.vm_selector_flags(&value, bare)?
                 } else {

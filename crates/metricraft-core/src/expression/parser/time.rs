@@ -13,7 +13,10 @@ impl Parser<'_> {
         if self.mode == Mode::MetricsQl {
             // A grouped time target starts a new rollup layer. Flattening
             // `(up @ 100) offset 1h` into `up @ 100 offset 1h` changes its time.
-            if grouped && (self.is("offset") || self.is("@")) {
+            if grouped
+                && (self.is("offset") || self.is("@"))
+                && !matches!(expr.0.kind, Kind::Parenthesized(_))
+            {
                 expr = self.apply(start, "parenthesize", "", "", &[expr])?;
             }
             return self.vm_postfix(start, expr, grouped, depth);

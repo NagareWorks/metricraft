@@ -445,7 +445,13 @@ fn ambiguous_operand(value: &Expr, position: Position) -> bool {
                 && modifier_name(name, position)
         }
         Kind::Template(Template::Reference(name, ..)) => {
-            first.0.ty != Type::String && !identifier(name, true)
+            // A direct string can escape its name. A rollup exposes
+            // that name through a non-string operand, so group the rollup.
+            if first.0.ty == Type::String {
+                value.0.ty != Type::String && modifier_name(name, position)
+            } else {
+                !identifier(name, true)
+            }
         }
         _ => false,
     }
@@ -488,6 +494,12 @@ fn operand<'a>(
     }
 }
 
+// Keep a time modifier on the complete string operation, including
+// any keep_metric_names suffix already attached to a grouped addition.
+fn group_string_source(child: &Expr) -> bool {
+    child.0.ty == Type::String && matches!(child.0.kind, Kind::Binary(_) | Kind::KeepNames(_))
+}
+
 pub(super) fn range_parts<'a>(child: &'a Expr, window: Part<'a>, emit: &mut impl FnMut(Part<'a>)) {
     use Part::*;
 
@@ -503,6 +515,7 @@ pub(super) fn range_parts<'a>(child: &'a Expr, window: Part<'a>, emit: &mut impl
             | Kind::At(..)
             | Kind::Extra(super::Extra::BoundOffset(..) | super::Extra::At(..))
     ) || matches!(child.0.kind, Kind::Number(n) if n.is_sign_negative())
+        || group_string_source(child)
         || is_with(child);
     if grouped {
         emit(Text("("));
@@ -521,6 +534,7 @@ pub(super) fn time_target<'a>(child: &'a Expr, emit: &mut impl FnMut(Part<'a>)) 
 
     let grouped = matches!(child.0.kind, Kind::Unary(..))
         || matches!(child.0.kind, Kind::Number(n) if n.is_sign_negative())
+        || group_string_source(child)
         || is_with(child);
     if grouped {
         emit(Text("("));

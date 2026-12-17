@@ -99,14 +99,20 @@ impl Extra {
                 emit(Text("}"));
             }
             Self::BoundSelector(reference, filters) => {
-                emit(Child(reference));
-                // VM keeps a name-only branch when the binding supplies
-                // matchers. Spell it with the current symbol after an edit.
-                match &filters.0.kind {
-                    Kind::Extra(Self::Selectors(_, _, empty)) if *empty > 0 => emit(
-                        BoundAlternatives(filters, selector_reference(reference).unwrap(), *empty),
-                    ),
-                    _ => emit(Child(filters)),
+                let name = selector_reference(reference).unwrap();
+                let (branches, empty) = selector_counts(filters).unwrap();
+                if super::templates::quoted_only(name) {
+                    // The metric has to be inside each branch. Visit the shared
+                    // reference once, then emit its exact name with the filters.
+                    emit(QuotedReference(reference, None));
+                    emit(BoundAlternatives(filters, name, branches, branches - empty));
+                } else {
+                    emit(Child(reference));
+                    if empty > 0 && branches > 1 {
+                        emit(BoundAlternatives(filters, name, empty, 0));
+                    } else {
+                        emit(Child(filters));
+                    }
                 }
             }
             Self::Duration(text) | Self::TemplateNumber(text, _) => emit(Text(text)),
@@ -186,7 +192,7 @@ impl Extra {
     pub fn filter_parts<'a>(&'a self, emit: &mut impl FnMut(super::render::Part<'a>)) {
         use super::render::Part::*;
         if let Self::FilterRef(_, reference, _) = self {
-            emit(Child(reference));
+            emit(super::render::identifier_ref(reference));
             return;
         }
         let Self::Matcher(_, label, op, value, ..) = self else {
@@ -348,6 +354,7 @@ pub(super) fn alternative_name(args: &[Expr], conditional: bool) -> Result<Expr>
 #[derive(Default)]
 pub(super) struct FilterCapture<'a> {
     pub(super) fallback: Option<&'a str>,
+    pub(super) repeated_name: Option<&'a str>,
     shared: bool,
     conditional: bool,
     protected: bool,

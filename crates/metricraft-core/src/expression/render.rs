@@ -62,7 +62,8 @@ pub(super) enum Part<'a> {
     Number(f64),
     Integer(i64),
     Child(&'a Expr),
-    BoundAlternatives(&'a Expr, &'a str, usize),
+    BoundAlternatives(&'a Expr, &'a str, usize, usize),
+    QuotedReference(&'a Expr, Option<&'a str>),
     InfoSelector(&'a Expr),
     DurationChild(&'a Expr, super::literals::DurationRule),
     Bindings(&'a [(String, Expr)], Option<&'a Expr>),
@@ -106,6 +107,22 @@ fn push_matchers<'a>(
         super::selector::check_exact_name(selector.name.as_bytes(), later)?;
     }
     Ok(())
+}
+
+pub(super) fn identifier_ref(reference: &Expr) -> Part<'_> {
+    match super::syntax::selector_reference(reference) {
+        Some(name) if super::templates::quoted_only(name) => {
+            Part::QuotedReference(reference, Some(name))
+        }
+        _ => Part::Child(reference),
+    }
+}
+
+fn identifier_ref_bytes(reference: &Expr) -> usize {
+    match identifier_ref(reference) {
+        Part::QuotedReference(_, Some(name)) => label_size(name, Mode::MetricsQl),
+        _ => reference.0.vm_output_bytes,
+    }
 }
 
 fn labels<'a>(values: &'a [super::ModifierLabel], emit: &mut impl FnMut(Part<'a>)) {
@@ -662,7 +679,7 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
             | Part::EndSelectorFilter => (0, 0),
             Part::SelectorFilter(super::Extra::FilterRef(source, reference, count)) => {
                 let (_, empty) = super::syntax::selector_counts(source).unwrap();
-                let bytes = reference.0.complexity.output_bytes.saturating_mul(*count);
+                let bytes = identifier_ref_bytes(reference).saturating_mul(*count);
                 (bytes.saturating_add(count.saturating_sub(empty)), *count)
             }
             Part::SelectorFilter(super::Extra::Matcher(source, label, op, value, count, _)) => {
@@ -706,8 +723,12 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
                 write!(count, "{n}").unwrap();
                 (count.0, 0)
             }
-            Part::LabelParameter(child)
-            | Part::Child(child)
+            Part::LabelParameter(child) => (
+                identifier_ref_bytes(child),
+                child.0.complexity.expanded_nodes,
+            ),
+            Part::QuotedReference(child, _) => (0, child.0.complexity.expanded_nodes),
+            Part::Child(child)
             | Part::InfoSelector(child)
             | Part::DurationChild(child, _)
             | Part::SelectorValue(child) => {
@@ -717,11 +738,12 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
                     child.0.complexity.expanded_nodes,
                 )
             }
-            Part::BoundAlternatives(child, name, empty) => {
+            Part::BoundAlternatives(child, name, copies, commas) => {
                 let extra = "__name__="
                     .len()
                     .saturating_add(quote_len(name))
-                    .saturating_mul(empty);
+                    .saturating_mul(copies)
+                    .saturating_add(commas);
                 vm_bytes = Some(child.0.vm_output_bytes.saturating_add(extra));
                 (
                     child.0.complexity.output_bytes.saturating_add(extra),
@@ -896,7 +918,7 @@ pub(super) fn emit(
             Part::ByteString(bytes) => quote_bytes(bytes, &mut out),
             Part::LabelParameter(reference) => {
                 checks.label_parameter(&scopes, reference)?;
-                pending.push(Part::Child(reference));
+                pending.push(identifier_ref(reference));
             }
             Part::Label(s, quoted) => {
                 if !scopes.is_empty() {
@@ -961,7 +983,14 @@ pub(super) fn emit(
                     let start = pending.len();
                     pending.push(Part::SelectorBody(s));
                     let mut nonempty = !s.name.is_empty() || s.matchers.is_some();
-                    if !nonempty && selector_filters.is_empty() {
+                    if let Some(name) = capture.repeated_name {
+                        out.push_str("__name__=");
+                        quote(name, &mut out);
+                        if nonempty {
+                            out.push(',');
+                        }
+                        nonempty = true;
+                    } else if !nonempty && selector_filters.is_empty() {
                         let name = capture
                             .fallback
                             .ok_or("empty selector alternative requires a WITH metric reference")?;
@@ -1024,6 +1053,7 @@ pub(super) fn emit(
                 }
             }
             Part::Child(expr)
+            | Part::QuotedReference(expr, _)
             | Part::BoundAlternatives(expr, ..)
             | Part::InfoSelector(expr)
             | Part::DurationChild(expr, _) => {
@@ -1046,9 +1076,6 @@ pub(super) fn emit(
                     ) => {
                         let (branches, _) = super::syntax::selector_counts(expr).unwrap();
                         capture = super::syntax::FilterCapture::new(branches);
-                        if let Part::BoundAlternatives(_, name, _) = part {
-                            capture.fallback = Some(name);
-                        }
                     }
                     Kind::Subquery { window, step, .. } => {
                         for value in [window, step].into_iter().filter_map(|v| v.reference()) {
@@ -1068,6 +1095,19 @@ pub(super) fn emit(
                         if let Some(prefix) = binary.prefix_expr() {
                             checks.matcher_value(&scopes, prefix, None, budget)?;
                         }
+                    }
+                    // A parsed parameter moved into a builder matcher must
+                    // still be a plain string fragment. A leaf uses the active
+                    // selector stack, while a concatenation saves that stack.
+                    Kind::Template(Template::Reference(
+                        name,
+                        _,
+                        super::templates::ReferenceKind::ParsedValue,
+                    )) if expr.0.ty == Type::String
+                        && (!saved_filters.is_empty() || !selector_filters.is_empty())
+                        && !super::parser::names::valid(name, true, true) =>
+                    {
+                        return Err("expected an unescaped WITH name in string fragment".into());
                     }
                     Kind::Template(Template::With(..)) if !saved_filters.is_empty() => {
                         return Err("a WITH block cannot appear inside a matcher value. Bind the string outside the selector and reference it by name".into());
@@ -1114,6 +1154,24 @@ pub(super) fn emit(
                         }
                         .into());
                     }
+                }
+                if let Part::QuotedReference(_, name) = part {
+                    if let Some(name) = name {
+                        write_label(name, &mut out, mode)?;
+                    }
+                    continue;
+                }
+                if let Part::BoundAlternatives(_, name, ..) = part {
+                    if super::templates::quoted_only(name) {
+                        let (branches, _) = super::syntax::selector_counts(expr).unwrap();
+                        capture = super::syntax::FilterCapture::new(branches);
+                        capture.repeated_name = Some(name);
+                        out.push('{');
+                        pending.push(Part::Text("}"));
+                        pending.push(Part::SelectorInside(expr));
+                        continue;
+                    }
+                    capture.fallback = Some(name);
                 }
                 if let Kind::Binary(binary) = &expr.0.kind {
                     if mode == Mode::PromQl

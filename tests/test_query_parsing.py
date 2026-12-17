@@ -343,6 +343,43 @@ def test_vm_quoted_parameters_keep_their_bindings_when_edited(param, reference):
         Q.parse(source.replace("f(down)", "f(up,down)"), "metricsql")
 
 
+def test_quoted_only_parameter_survives_shared_selector_branch_edits():
+    name = "a\U000f0000"
+    metric = f'__name__="{name}"'
+    original = Q.parse(
+        f'WITH (f("{name}")={{{metric},job="api" or zone="eu"}}) f(up)', "metricsql"
+    )
+    edited = original.replace_at([0, 0, 1, 1], Q.parse('{job="db"}', "metricsql"))
+    for path in ([0, 0, 0], [0, 0, 1, 0], [1]):
+        assert original.at_path(path).shares_node(edited.at_path(path))
+    text = edited.build()
+    assert text.count(metric) == 2 and 'job="db"' in text and 'zone="eu"' in original.build()
+    size = len(text.encode())
+    assert Q.parse(text, "metricsql", max_output_bytes=size).build() == text
+    with pytest.raises(ValueError, match="max_output_bytes"):
+        edited.build(max_output_bytes=size - 1)
+    with pytest.raises(ValueError, match="unbound WITH"):
+        edited.at_path([0, 0]).build()
+    with pytest.raises(ValueError, match="unnamed"):
+        edited.replace_at([0, 0, 1], Q.from_metric("down"))
+
+
+@pytest.mark.parametrize("name", ["a\U000f0000", "a-b"])
+def test_parsed_parameter_moved_to_builder_matcher_needs_a_plain_identifier(name):
+    query = Q.parse(
+        f'WITH (f("{name}")=label_set(up,"job",{{__name__="{name}"}})) f("api")',
+        "metricsql",
+    )
+    reference = query.at_path([0, 0, 2])
+    for value in (reference, reference + "x", "x" + reference):
+        matcher = Q.from_metric("up").where_eq("job", value)
+        with pytest.raises(ValueError, match="unescaped WITH name"):
+            query.replace_at([0, 0], matcher)
+        with pytest.raises(ValueError, match="unescaped WITH name"):
+            matcher.build("metricsql")
+    assert Q.parse(query.build(), "metricsql").build() == query.build()
+
+
 def test_parsed_query_composes_and_owns_its_source():
     source = 'rate(requests_total{job="api"}[5m])'
     parsed = Q.parse(source)

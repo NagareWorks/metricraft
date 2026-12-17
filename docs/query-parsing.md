@@ -448,6 +448,12 @@ zone. Pass `()` to supply no labels. The same rule applies to `without`,
 `on`, `ignoring`, `group_left` and `group_right`. Use plain names without
 filters. Edit the call argument to change the labels while sharing the body.
 
+**Unreleased.** In `WITH(f(x,k)=x + on(k) x) f(up,(job,zone))+f(2,job)`
+each call supplies its own matching labels and series input. The second
+call returns `4`. A label list cannot contain a filtered selector. A join
+prefix or a label argument such as `k` in `count_values(k,x)` must stay
+a string even when the series argument changes type.
+
 ### Reuse a WITH filter list
 
 Bind an unnamed selector once and reuse its label filters across metrics.

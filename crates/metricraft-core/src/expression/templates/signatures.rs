@@ -112,21 +112,21 @@ impl Output {
                     }
                 }
                 Kind::Binary(b) => {
-                    // Label and prefix parameters have independent constraints.
-                    if matches!(b.op.as_str(), "</" | ">/")
-                        || b.prefix_expr().is_some()
-                        || b.matching.iter().chain(&b.grouping).any(|m| {
-                            m.1.iter().any(|label| {
-                                matches!(label, super::super::ModifierLabel::Parameter(_))
-                            })
-                        })
-                    {
+                    if matches!(b.op.as_str(), "</" | ">/") {
                         return None;
+                    }
+                    // TypeChecks resolves symbolic label lists at each call.
+                    // A prefix must also remain a string for every signature.
+                    if let Some(prefix) = b.prefix_expr() {
+                        pending.push((prefix, Role::Fragment));
                     }
                     additive &= !contributes || b.op == "+";
                     // A literal consumes bare names as raw string fragments
                     // before VM can treat + as a numeric operator.
-                    let right = if b.strings.raw_literal || role == Role::Fragment {
+                    if role == Role::Fragment {
+                        operand = Role::Fragment;
+                    }
+                    let right = if b.strings.raw_literal {
                         Role::Fragment
                     } else {
                         operand
@@ -134,27 +134,17 @@ impl Output {
                     pending.extend([(&b.lhs, operand), (&b.rhs, right)]);
                 }
                 Kind::Aggregate(name, args, ..) => {
-                    // Labels are not series arguments. Retain only literal
-                    // labels when checking shared parameter uses.
-                    let literal = |arg: &Expr| {
-                        matches!(
-                            arg.ungrouped().0.kind,
-                            Kind::String(_) | Kind::ByteString(_)
-                        )
-                    };
+                    // The output is independent of a label's value. Keep
+                    // the string constraint separate from series arguments.
                     let args = match name.as_str() {
                         "count_values" | "quantiles" if !args.is_empty() => {
-                            if !literal(&args[0]) {
-                                return None;
-                            }
+                            pending.push((&args[0], Role::Fragment));
                             &args[1..]
                         }
                         _ if args.len() == 3
                             && (name.starts_with("topk_") || name.starts_with("bottomk_")) =>
                         {
-                            if !literal(&args[2]) {
-                                return None;
-                            }
+                            pending.push((&args[2], Role::Fragment));
                             &args[..2]
                         }
                         _ => &args[..],

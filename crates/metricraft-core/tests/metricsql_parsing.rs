@@ -1573,6 +1573,25 @@ fn mixed_additions_share_one_string_body_across_many_calls() {
 }
 
 #[test]
+fn mixed_signatures_preserve_string_label_requirements() {
+    for body in [
+        "count_values(k,x)",
+        r#"count_values(k+"s",x)"#,
+        "topk_avg(1,x,k)",
+        "quantiles(k,0.5,x)",
+        "x + on(job) group_left(*) prefix k up",
+    ] {
+        let source = format!(r#"WITH(f(x,k)={body}) f(up,"a")+f(2,"b")"#);
+        let text = parse(&source).build(Mode::MetricsQl).unwrap();
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+        for invalid in [r#"f(up,"a")+f(2,1)"#, r#"f(up,1)+f(2,"a")"#] {
+            let source = format!("WITH(f(x,k)={body}) {invalid}");
+            assert!(Expr::parse(&source, Mode::MetricsQl).is_err(), "{source}");
+        }
+    }
+}
+
+#[test]
 fn mixed_arithmetic_uses_the_actual_argument_types() {
     for (source, expected) in [
         (

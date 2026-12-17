@@ -1115,6 +1115,37 @@ def test_byte_string_prefix_edits_share_join_operands():
     assert Q.parse(changed.build(), "metricsql").build() == changed.build()
 
 
+def test_vm_regex_fragments_are_decoded_together_after_edits():
+    source = r'WITH (f(a,b)=up{job=~a+b}) f("\xc3","\xa9")'
+    query = Q.parse(source, "metricsql")
+    edited = query.replace_at([1, 1], Q.parse(r'"\xaa"'))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert edited.at_path([1, 0]).shares_node(query.at_path([1, 0]))
+    assert edited.build().endswith(r'(f("\xc3", "\xaa"))')
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="UTF-8"):
+        query.replace_at([1, 1], Q.from_string("x"))
+    with pytest.raises(ValueError, match="regex"):
+        query.replace_at([1, 1], Q.parse(r'"\xa9["'))
+    with pytest.raises(ParseError) as error:
+        Q.parse(source, "metricsql", max_work=100)
+    assert error.value.kind == "limit"
+    assert query.build().endswith(r'(f("\xc3", "\xa9"))')
+
+
+def test_vm_regex_fragments_stay_editable_in_aliases_and_metric_names():
+    for matcher in ("job=~", "__name__="):
+        source = r'WITH (s="\xc3",t="\xa9") {' + matcher + 's+t}'
+        original = Q.parse(source, "metricsql")
+        updated = original.replace_at([1], Q.parse(r'"\xaa"'))
+        assert updated.at_path([2]).shares_node(original.at_path([2]))
+        assert Q.parse(updated.build(), "metricsql").build() == updated.build()
+    direct = Q.parse(r'up{job=~"\xc3"+"\xa9"}', "metricsql")
+    assert direct.at_path([1, 0]).build() == r'"\xc3"'
+    with pytest.raises(ValueError, match="UTF-8"):
+        direct.replace_at([1, 0], Q.from_string("a"))
+
+
 def test_byte_string_argument_does_not_capture_shadowed_builtin():
     query = Q.parse(r'WITH (abs(x)=abs(x)+1, f(s)="a"+s) f("\xff")', "metricsql")
     assert Q.parse(query.build(), "metricsql").build() == query.build()

@@ -878,6 +878,17 @@ INTERVALS = [
     )
 ]
 SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
+    r'up{job=~"\xc3"+"\xa9"}',
+    r'WITH (s="\xc3") up{job=~s+"\xa9"}',
+    r'WITH (s="\xc3",t="\xa9") up{job=~s+t}',
+    r'WITH (s="\xc3"+"\xa9") up{job=~s}',
+    r'WITH (f(a,b)=up{job=~a+b}) f("\xc3","\xa9")',
+    r'WITH (s="\xc3",t="\xa9") {__name__=s+t}',
+    r'{__name__="\xc3"+"\xa9"}',
+    r'WITH (s="\xc3",p=s) up{job!~p+"\xa9"}',
+    r'WITH (s=WITH (p="\xc3") p+"\xa9") up{job=~s}',
+    r'WITH (f(a,b)=up{job=~a+b},g(x,y)=f(x,y)) g("\xc3","\xa9")',
+    r'up{job=~"\xe6"+"\xb8"+"\xa9"}',
     r'a + on() group_left(*) prefix "\xff" b',
     r'a + on() group_left(*) prefix "x"+"\xff" b',
     r'WITH (abs(x)=abs(x)+1, f(s)="a"+s) f("\xff")',
@@ -993,6 +1004,12 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    r'up{job=~"\xc3"+"x"}',
+    r'WITH (s="\xff") up{job=~s}',
+    r'WITH (s="\xc3") up{job=~s+"x"}',
+    r'WITH (f(a,b)=up{job=~a+b}) f("\xc3","x")',
+    r'up{job=~"\xc3"+"\xa9["}',
+    r'WITH (s="\xc3",t="\xa9") up{__name__=s+t}',
     r'up{job=~"\xff"}', r'up{job!~"\xff|api"}',
     '$__range', '$__interval_ms', '$__rate_interval_ms', '$__INTERVAL', '$job',
     'up[$__interval][1m]', 'up[$__rate_interval-1m]', 'up[1m:$__range]',
@@ -1445,6 +1462,8 @@ def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        (r'sum(mc_temperature{job=~"api|\xc3"+"\xa9"})', [({}, 30)]),
+        (r'WITH (f(a,b)=mc_temperature{job=~a+b}) sum(f("worker|\xc3","\xa9"))', [({}, 10)]),
         ('WITH (s=WITH(p="api") p) sum(mc_temperature{job=~s})', [({}, 30)]),
         ('WITH (t=end()) sum(mc_temperature @ t)', [({}, 40)]),
         ('sum by(job,job)(mc_temperature)', [({'job': 'api'}, 30), ({'job': 'worker'}, 10)]),

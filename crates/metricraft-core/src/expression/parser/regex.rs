@@ -8,16 +8,23 @@ type Result = std::result::Result<(), (ParseErrorKind, &'static str)>;
 // A short reference can stand for a large literal. Charge each substitution
 // before extending the scratch buffer during both parsing and edited builds.
 pub(in crate::expression) fn append(
-    pattern: &mut String,
-    piece: &str,
+    pattern: &mut Vec<u8>,
+    piece: &[u8],
     remaining: &mut usize,
 ) -> Result {
     *remaining = remaining.checked_sub(piece.len()).ok_or((
         ParseErrorKind::Limit,
         "concatenated regex values exceed max_output_bytes",
     ))?;
-    pattern.push_str(piece);
+    pattern.extend_from_slice(piece);
     Ok(())
+}
+
+pub(in crate::expression) fn pattern_text(
+    bytes: &[u8],
+) -> std::result::Result<&str, (ParseErrorKind, &'static str)> {
+    std::str::from_utf8(bytes)
+        .map_err(|_| (Validation, "invalid UTF-8 in MetricsQL regular expression"))
 }
 
 pub(in crate::expression) fn matches_empty(pattern: &str) -> super::super::Result<bool> {

@@ -522,6 +522,12 @@ For example,
 `WITH (s="ab") up{job=~"["+s+"]"}` matches either `a` or `b`. The total size of
 joined patterns after substitution is bounded by `max_output_bytes`.
 
+**Unreleased.** VM joins matcher fragments as bytes before decoding the
+result. In `WITH (f(a,b)=up{job=~a+b}) f("\xc3","\xa9")` the pattern is
+`é`. Replacing the second argument with `"\xaa"` changes it to `ê`.
+An incomplete UTF-8 sequence or invalid regex fails validation. Each
+argument stays separately editable.
+
 When a function shadows an aggregate, a call such as
 `WITH (sum(x)=x) sum(up)` resolves to the template. The renderer escapes
 the unmodified call name to disambiguate it. The parser preserves grouping

@@ -116,8 +116,8 @@ impl Extra {
                 }
             }
             Self::Duration(text) | Self::TemplateNumber(text, _) => emit(Text(text)),
-            Self::BoundRange(a, b) => super::render::range_parts(a, Child(b), emit),
-            Self::BoundOffset(a, b) => super::render::offset_parts(a, Child(b), emit),
+            Self::BoundRange(a, b) => super::render::range_parts(a, Fragment(b), emit),
+            Self::BoundOffset(a, b) => super::render::offset_parts(a, Fragment(b), emit),
             Self::Range(a, b) => {
                 emit(Child(a));
                 emit(Text("["));
@@ -262,7 +262,12 @@ pub(super) fn selector_reference(reference: &Expr) -> Option<&str> {
 }
 
 pub(super) fn bound_selector(reference: &Expr, filters: &Expr) -> Result<Expr> {
-    if !selector_reference(reference).is_some_and(super::templates::parsed_symbol) {
+    use super::templates::{numeric_keyword, ReferenceKind, Template};
+    // Preserve the builder's metric-name restriction. A filter reference
+    // may use the same name inside braces without any escaping.
+    if selector_reference(reference).is_none()
+        || matches!(&reference.0.kind, Kind::Template(Template::Reference(name, _, ReferenceKind::Value)) if numeric_keyword(name))
+    {
         return Err("expected a WITH metric reference".into());
     }
     if selector_counts(filters).is_none() {
@@ -618,7 +623,7 @@ impl Interval {
     pub(super) fn part(&self) -> super::render::Part<'_> {
         match self {
             Self::Literal(s) => super::render::Part::Text(s),
-            Self::Binding(value) => super::render::Part::Child(value),
+            Self::Binding(value) => super::render::Part::Fragment(value),
         }
     }
 }

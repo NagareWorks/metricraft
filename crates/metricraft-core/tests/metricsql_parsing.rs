@@ -1404,6 +1404,29 @@ fn keep_names_preserves_template_calls_in_their_original_scope() {
 }
 
 #[test]
+fn numeric_binding_escapes_count_only_in_expression_positions() {
+    for source in [
+        r#"WITH (Inf=up) \Inf{job="a" or zone="b"}"#,
+        "WITH (NaN=1m) up[NaN:NaN] offset NaN",
+        r#"WITH (Inf="x") a + on() group_left(*) prefix Inf+Inf+"x" b"#,
+        r#"WITH (Inf="x") up{job=Inf+Inf+"z" or zone="y"+Inf}"#,
+        r#"WITH (Inf="x") \Inf + "z" + Inf"#,
+        r#"WITH (with(x)=x) \with(up)"#,
+    ] {
+        let expr = parse(source);
+        let text = expr.build(Mode::MetricsQl).unwrap();
+        assert_eq!(
+            expr.complexity_for(Mode::MetricsQl).output_bytes,
+            text.len()
+        );
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+        let mut options = BuildOptions::default();
+        options.limits.max_output_bytes = text.len() - 1;
+        assert!(expr.build_with_options(Mode::MetricsQl, options).is_err());
+    }
+}
+
+#[test]
 fn quoted_only_parameter_names_survive_each_reference_position() {
     let name = "a\u{f0000}";
     for (body, argument) in [

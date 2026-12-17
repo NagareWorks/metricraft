@@ -153,7 +153,7 @@ impl<'a> Parser<'a> {
             }
             _ => return Err(self.error(Error::Syntax, "expected a WITH name")),
         };
-        if !super::super::templates::parsed_symbol(&name) {
+        if name.is_empty() {
             return Err(self.error(Error::Unsupported, "unsupported MetricsQL WITH name"));
         }
         Ok(name)

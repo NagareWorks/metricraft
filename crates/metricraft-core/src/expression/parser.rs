@@ -3,6 +3,7 @@ mod durations;
 mod expressions;
 mod lexer;
 mod metricsql;
+pub(super) use metricsql::vm_duration_literal;
 pub(super) mod names;
 mod numbers;
 pub(super) mod regex;
@@ -232,7 +233,7 @@ impl Parser<'_> {
             self.charge(args.len().saturating_mul(bytes))?;
         }
         let end = self.tokens[self.index.saturating_sub(1)].end.max(start);
-        let expr = Expr::apply_with_fill_mode(op, a, b, args, self.mode)
+        let expr = Expr::apply_with_mode(op, a, b, args, self.mode)
             .map_err(|message| ParseError::kind(ParseErrorKind::Validation, start, end, message))?;
         self.checked_expr(start, end, expr)
     }

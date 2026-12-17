@@ -584,7 +584,7 @@ decimal/octal scalars, supported function calls (including implicit rollup windo
 and trailing commas), aggregations with optional `limit N` (a decimal integer
 from 0 to 9223372036854775807), vector matching, and binary
 operators including `default`, `if` and `ifnot`. Literal ranges/subqueries accept
-lowercase fractional and step-relative durations such as `[2.5m]`, `[5m:2i]`,
+fractional and step-relative durations such as `[2.5m]`, `[5m:2i]`,
 `[:1m]` and `[:]`. Offsets and literal or `start()`/`end()` timestamps are supported.
 MetricsQL also accepts a scalar WITH reference, a template call or a grouped
 scalar expression after `@`. In `WITH (lag=60) up @ (end()-lag)`, the second
@@ -612,6 +612,15 @@ Set operators reject fill. PromQL needs `promql-binop-fill-modifiers` on both
 parse and build and rejects repeated sides. The existing Python `.fill()`,
 `.fill_left()` and `.fill_right()` builder methods still target PromQL.
 
+**Unreleased.** MetricsQL preserves signed duration components. In
+`up offset 1h-5m30s` the offset is 54 minutes and 30 seconds. In
+`up offset 1h - 5m` the subtraction applies to samples. Use a space after
+the colon for a signed step such as `up[5m: 2i-1s]`. Unit case matters.
+For example, `1H` means one hour and `1m` means one minute.
+The VM parser accepts zero windows and steps. The server checks their
+execution semantics, including positivity at the actual query step.
+The builder still requires positive durations for new windows and steps.
+
 Literal rollup durations stay metadata. A scalar such as `2.5i` in a WITH
 value, argument or arithmetic expression is a duration leaf. Its step
 multiplier stays intact until the backend evaluates the query.
@@ -629,10 +638,9 @@ independently calculated values. These checks are separate from unit tests.
 
 Remaining limits include signed timestamps followed by rollup modifiers,
 hexadecimal integer prefixes, size suffixes,
-placeholders and signed compound durations. Recognized deferred constructs
+and placeholders. Recognized deferred constructs
 raise `Unsupported`. Other shapes can
-fail syntax or existing AST validation. In particular, zero windows/steps,
-duplicate grouping labels and some implicit type conversions remain subject to
+fail syntax or existing AST validation. In particular, duplicate grouping labels and some implicit type conversions remain subject to
 builder constraints. PromQL computed-duration syntax is not accepted in
 MetricsQL mode. The PromQL experimental flags do not enable additional MetricsQL
 grammar. This is a supported subset, not full MetricsQL text compatibility.

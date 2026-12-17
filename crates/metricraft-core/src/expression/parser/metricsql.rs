@@ -5,6 +5,23 @@
 use super::super::{syntax::Interval, Type};
 use super::{Expr, ParseError, ParseErrorKind as Error, Parser, Result, Value};
 
+// Keep the whole token. VM evaluates step multiples at query time and
+// propagates a minus to subsequent components (1h-5m30s = 54m30s).
+pub(in super::super) fn vm_duration_literal(text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    if super::lexer::vm_duration_end(text.as_bytes(), 0).is_ok_and(|end| end == text.len()) {
+        return true;
+    }
+    // Bare seconds use decimal spelling, even when a scalar would be octal.
+    !text.starts_with(['+', '-'])
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b"._eE+-".contains(&b))
+        && super::numbers::number(text).is_ok_and(f64::is_finite)
+}
+
 impl Parser<'_> {
     pub(super) fn vm_rollup_start(&self) -> bool {
         self.is("[") || self.is("offset") || self.is("@")
@@ -19,6 +36,21 @@ impl Parser<'_> {
             && !text.eq_ignore_ascii_case("inf")
             && !text.eq_ignore_ascii_case("nan")
         {
+            // The numeric scanner accepts size multipliers before an exponent,
+            // never a duration unit after an exponent or a separator.
+            let magnitude = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+            let unit = &text.as_bytes()[magnitude.len()..];
+            let size = !unit.is_empty()
+                && super::lexer::vm_multiplier_len(unit) == unit.len()
+                && !magnitude.contains(['e', 'E'])
+                && super::numbers::number(magnitude).is_ok();
+            if !size && !vm_duration_literal(text) {
+                return Err(ParseError::new(
+                    start,
+                    start + text.len(),
+                    "invalid MetricsQL number",
+                ));
+            }
             return Err(ParseError::kind(
                 Error::Unsupported,
                 start,
@@ -65,14 +97,14 @@ impl Parser<'_> {
                     return Err(ParseError::new(
                         token.start,
                         token.end,
-                        "separate a signed exponent step from the colon",
+                        "separate a signed step from the colon",
                     ));
                 }
                 self.expect("]")?;
                 let direct = self.in_with && !grouped && super::super::syntax::direct_target(&expr);
                 self.charge(2 + window.as_str().len() + step.as_str().len())?;
                 let end = self.tokens[self.index - 1].end;
-                let value = super::super::syntax::subquery(&expr, window, step, direct)
+                let value = super::super::syntax::subquery(&expr, window, step, direct, self.mode)
                     .map_err(|message| ParseError::kind(Error::Validation, start, end, message))?;
                 expr = self.checked_expr(start, end, value)?;
             } else {
@@ -96,7 +128,7 @@ impl Parser<'_> {
                 expr = self.vm_bound_time(start, &expr, &reference, true)?;
             } else {
                 let negative = self.eat("-");
-                let duration = self.vm_duration(true)?;
+                let duration = self.vm_duration()?;
                 let duration = if negative {
                     format!("-{duration}")
                 } else {
@@ -118,7 +150,7 @@ impl Parser<'_> {
         if matches!(self.current().value, Value::Word(_)) {
             return self.vm_duration_name().map(Interval::Binding);
         }
-        self.vm_duration(false).map(Interval::Literal)
+        self.vm_duration().map(Interval::Literal)
     }
 
     fn vm_duration_name(&mut self) -> Result<Expr> {
@@ -149,8 +181,7 @@ impl Parser<'_> {
 
     // Step multiples depend on the evaluation interval. Never substitute a
     // fixed number of seconds or a PromQL duration expression for them.
-    pub(super) fn vm_duration_scalar(&mut self, start: usize) -> Result<Expr> {
-        let text = self.vm_duration(true)?;
+    pub(super) fn vm_duration_scalar(&mut self, start: usize, text: String) -> Result<Expr> {
         let end = self.tokens[self.index - 1].end;
         self.charge(1 + text.len())?;
         let literal = Expr::new(
@@ -161,7 +192,7 @@ impl Parser<'_> {
         self.checked_expr(start, end, literal)
     }
 
-    fn vm_duration(&mut self, zero: bool) -> Result<String> {
+    fn vm_duration(&mut self) -> Result<String> {
         let Value::Number(text) = &self.current().value else {
             return Err(self.error(
                 Error::Unsupported,
@@ -169,30 +200,19 @@ impl Parser<'_> {
             ));
         };
         let text = (*text).to_owned();
-        // Lowercase fractional/step durations can remain literal metadata. The
-        // backend retains responsibility for millisecond truncation and steps.
-        // Uppercase M means a numeric multiplier, so never lowercase blindly.
-        if text.bytes().any(|c| c.is_ascii_uppercase() && c != b'E') || text.contains('_') {
-            return Err(self.error(
-                Error::Unsupported,
-                "uppercase or separated MetricsQL durations are not implemented yet",
-            ));
-        }
-        // The unitless number `.5` is valid, but each unit-bearing duration
-        // component needs an integer part: `.5m` and `1h.5m` are not VM tokens.
-        if text.parse::<f64>().is_err()
-            && text
-                .bytes()
-                .enumerate()
-                .any(|(i, c)| c == b'.' && (i == 0 || !text.as_bytes()[i - 1].is_ascii_digit()))
+        // An attached step is lexed as part of the colon identifier before
+        // VM reads its value, so 1e1_0 is legal only in this position.
+        let attached = self.index > 0
+            && self.tokens[self.index - 1].text() == ":"
+            && self.tokens[self.index - 1].end == self.current().start;
+        if !vm_duration_literal(&text)
+            || !attached
+                && text
+                    .split_once(['e', 'E'])
+                    .is_some_and(|(_, exp)| exp.contains('_'))
         {
-            return Err(self.error(
-                Error::Syntax,
-                "MetricsQL duration components require a digit before the decimal point",
-            ));
+            return Err(self.error(Error::Syntax, "invalid MetricsQL duration"));
         }
-        super::super::literals::duration(&text, zero)
-            .map_err(|message| self.error(Error::Validation, message))?;
         self.index += 1;
         Ok(text)
     }

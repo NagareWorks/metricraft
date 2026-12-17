@@ -605,6 +605,7 @@ pub(super) fn subquery(
     window: Interval,
     step: Interval,
     direct: bool,
+    syntax: Mode,
 ) -> Result<Expr> {
     if direct && !direct_target(child) {
         return Err("expected a direct MetricsQL subquery selector".into());
@@ -624,7 +625,7 @@ pub(super) fn subquery(
                 vm = true;
             }
             Interval::Literal(s) if !s.is_empty() => {
-                vm |= super::literals::mode(s, false)?.is_some()
+                vm |= super::literals::mode(s, false, syntax)?.is_some()
             }
             _ => {}
         }

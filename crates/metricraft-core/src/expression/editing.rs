@@ -126,8 +126,9 @@ impl Expr {
         *children
             .get_mut(index)
             .ok_or("AST child index out of range")? = replacement;
+        let syntax_mode = self.0.required_mode.unwrap_or(Mode::PromQl);
         let apply = |op, a, b| Self::apply(op, a, b, &children);
-        let unary = |op, a, b| Self::apply(op, a, b, &children[..1]);
+        let unary = |op, a, b| Self::apply_with_mode(op, a, b, &children[..1], syntax_mode);
         match &self.0.kind {
             // The portable constructor stores VM's argument order internally,
             // with no VM-only requirement. Revalidate through that constructor.
@@ -195,12 +196,12 @@ impl Expr {
                 if let Some(extra) = &binary.extra {
                     for (op, value) in extra.fills() {
                         if let Some(value) = value {
-                            expr = Self::apply_with_fill_mode(
+                            expr = Self::apply_with_mode(
                                 op,
                                 "",
                                 "",
                                 &[expr, Self::apply("number", &value.to_string(), "", &[])?],
-                                self.0.required_mode.expect("fill has a dialect"),
+                                syntax_mode,
                             )?;
                         }
                     }
@@ -225,7 +226,13 @@ impl Expr {
                     }
                 };
                 let direct = *direct && super::syntax::direct_target(&children[0]);
-                super::syntax::subquery(&children[0], update(window), update(step), direct)
+                super::syntax::subquery(
+                    &children[0],
+                    update(window),
+                    update(step),
+                    direct,
+                    syntax_mode,
+                )
             }
             Kind::Offset(_, offset) => unary("offset", offset, ""),
             Kind::At(_, time) => unary("at", time.strip_suffix("()").unwrap_or(time), ""),

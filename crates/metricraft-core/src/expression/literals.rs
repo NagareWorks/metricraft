@@ -69,8 +69,15 @@ pub(super) fn duration(text: &str, zero: bool) -> Result<(f64, f64)> {
     Ok((seconds, steps))
 }
 
-pub(super) fn mode(text: &str, zero: bool) -> Result<Option<Mode>> {
-    duration(text, zero)?;
+pub(super) fn mode(text: &str, zero: bool, syntax: Mode) -> Result<Option<Mode>> {
+    if let Err(error) = duration(text, zero) {
+        // VM accepts zero windows and signed components at parse time. The
+        // builder keeps its positive-duration contract for new expressions.
+        if syntax == Mode::MetricsQl && super::parser::vm_duration_literal(text) {
+            return Ok(Some(Mode::MetricsQl));
+        }
+        return Err(error);
+    }
     Ok(
         if super::classic_duration(text)
             || text.parse::<f64>().is_ok()

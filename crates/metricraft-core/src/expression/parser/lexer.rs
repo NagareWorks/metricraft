@@ -107,6 +107,42 @@ pub(super) fn lex(
                 pos += 1;
                 while pos < source.len() {
                     let b = source.as_bytes()[pos];
+                    if mode == Mode::MetricsQl && b.is_ascii_alphabetic() {
+                        let len = vm_multiplier_len(&source.as_bytes()[pos..]);
+                        if len > 0 {
+                            pos += len;
+                            // An adjacent identifier must be a modifier or an
+                            // operator. In particular, .5ms cannot become an
+                            // unsupported .5m followed by an unrelated s.
+                            let rest = &source[pos..];
+                            let word = rest
+                                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                                .next()
+                                .unwrap_or_default();
+                            if !word.is_empty()
+                                && ![
+                                    "if",
+                                    "ifnot",
+                                    "default",
+                                    "and",
+                                    "atan2",
+                                    "or",
+                                    "unless",
+                                    "offset",
+                                    "keep_metric_names",
+                                ]
+                                .iter()
+                                .any(|op| word.eq_ignore_ascii_case(op))
+                            {
+                                return Err(ParseError::new(
+                                    start,
+                                    pos + word.len(),
+                                    "invalid numeric suffix",
+                                ));
+                            }
+                            break;
+                        }
+                    }
                     // VM numbers may touch an operator. The words and,
                     // atan2, or, unless and offset start outside its unit
                     // alphabet. Keep d and i attached for durations.
@@ -189,10 +225,23 @@ pub(super) fn lex(
     Ok(tokens)
 }
 
+// A multiplier can touch the next operator (1MiBif up). Read its
+// longest spelling before deciding where the identifier starts.
+pub(super) fn vm_multiplier_len(bytes: &[u8]) -> usize {
+    match bytes {
+        [b'k' | b'K' | b'm' | b'M' | b'g' | b'G' | b't' | b'T', rest @ ..] => match rest {
+            [b'i' | b'I', b'b' | b'B', ..] => 3,
+            [b'i' | b'I' | b'b' | b'B', ..] => 2,
+            _ => 1,
+        },
+        _ => 0,
+    }
+}
+
 // VM reads a duration before it tries an ordinary number. End at the
 // last whole component, so 1sif and 1sdefault leave the operator intact.
 // A contiguous minus can start a component even in front of an identifier.
-fn vm_duration_end(bytes: &[u8], start: usize) -> Result<usize, ParseError> {
+pub(super) fn vm_duration_end(bytes: &[u8], start: usize) -> Result<usize, ParseError> {
     let mut end = start;
     loop {
         let signed = end != start && bytes.get(end) == Some(&b'-');
@@ -225,16 +274,14 @@ fn vm_duration_end(bytes: &[u8], start: usize) -> Result<usize, ParseError> {
             }
             _ => break,
         };
-        if signed {
-            if i == digits {
-                return Err(ParseError::new(end, i + size, "missing duration magnitude"));
-            }
-            return Err(ParseError::kind(
-                ParseErrorKind::Unsupported,
-                end,
-                i + size,
-                "signed compound MetricsQL durations are not implemented yet",
-            ));
+        // The sign on a later component belongs to this same token. VM
+        // allows -.5m there, but not an empty or non-finite magnitude.
+        if !std::str::from_utf8(&bytes[digits..i])
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+            .is_some_and(f64::is_finite)
+        {
+            return Err(ParseError::new(end, i + size, "invalid duration magnitude"));
         }
         end = i + size;
     }

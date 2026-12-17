@@ -3,6 +3,9 @@
 use super::{Expr, HashMap, HashSet, Kind, ReferenceKind, Signature, Template, Type};
 use std::sync::Arc;
 
+mod scalars;
+use scalars::{Group, Groups};
+
 #[derive(Debug)]
 pub(super) struct Calls {
     output: Output,
@@ -14,14 +17,14 @@ struct Usage {
     fragment: bool,
     input: bool,
     arithmetic: bool,
-    contributes: bool,
+    scalar: Option<Group>,
 }
 
 // A fixed-output function stops return-type propagation, but an
 // operator inside its argument still consumes its operands as arithmetic.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Role {
-    Result,
+    Result(Group),
     Operand,
     Input,
     Fragment,
@@ -53,30 +56,38 @@ impl Output {
         }
         let indices: HashMap<_, _> = names.iter().enumerate().map(|(i, n)| (n, i)).collect();
         let mut used = vec![Usage::default(); names.len()];
-        let mut vector = false;
+        let mut groups = Groups::new(names.len());
         let mut additive = true;
-        let mut pending = vec![(body, Role::Result)];
+        let mut pending = vec![(body, Role::Result(Group::NUMBER))];
         let mut seen = HashSet::new();
         while let Some((expr, role)) = pending.pop() {
             if !seen.insert((Arc::as_ptr(&expr.0), role)) {
                 continue;
             }
-            let contributes = role == Role::Result;
-            let operand = if contributes {
-                Role::Result
-            } else {
-                Role::Operand
-            };
+            let contributes = matches!(role, Role::Result(_));
+            let mut operand = Role::Operand;
+            if let Role::Result(group) = role {
+                match &expr.0.kind {
+                    Kind::Parenthesized(_) | Kind::KeepNames(_) | Kind::Template(_) => {}
+                    Kind::Binary(b) if b.op == "+" => operand = role,
+                    Kind::Binary(b) if super::super::comparison(&b.op) => {
+                        groups.require(group, Type::Scalar);
+                        operand = Role::Result(groups.comparison());
+                    }
+                    Kind::Binary(_) | Kind::Unary(..) => {
+                        groups.require(group, Type::Scalar);
+                        operand = Role::Result(Group::NUMBER);
+                    }
+                    _ => groups.require(group, expr.0.ty),
+                }
+            }
             match &expr.0.kind {
                 Kind::Number(_)
                 | Kind::Extra(
                     super::super::Extra::Duration(_) | super::super::Extra::TemplateNumber(..),
-                ) => additive &= !contributes,
-                Kind::Selector(_) => {
-                    vector |= contributes;
-                    additive &= !contributes;
-                }
-                Kind::String(_) | Kind::ByteString(_) => vector |= contributes,
+                )
+                | Kind::Selector(_) => additive &= !contributes,
+                Kind::String(_) | Kind::ByteString(_) => {}
                 Kind::Unary(_, arg) => {
                     additive &= !contributes;
                     pending.push((arg, operand));
@@ -91,18 +102,27 @@ impl Output {
                         used[index].fragment |= role == Role::Fragment;
                         used[index].input |= role == Role::Input;
                         used[index].arithmetic |= role != Role::Input;
-                        used[index].contributes |= contributes;
-                    } else {
-                        vector |= contributes && expr.0.ty != Type::Scalar;
-                        additive &= !contributes || expr.0.ty == Type::String;
+                        if let Role::Result(group) = role {
+                            groups.bind(group, index);
+                            used[index].scalar = Some(group);
+                        }
+                    } else if let Role::Result(group) = role {
+                        groups.require(group, expr.0.ty);
+                        additive &= expr.0.ty == Type::String;
                     }
                 }
-                Kind::Binary(b)
-                    if b.matching.is_none()
-                        && b.grouping.is_none()
-                        && b.extra.is_none()
-                        && matches!(b.op.as_str(), "+" | "-" | "*" | "/" | "%" | "^" | "atan2") =>
-                {
+                Kind::Binary(b) => {
+                    // Label and prefix parameters have independent constraints.
+                    if matches!(b.op.as_str(), "</" | ">/")
+                        || b.prefix_expr().is_some()
+                        || b.matching.iter().chain(&b.grouping).any(|m| {
+                            m.1.iter().any(|label| {
+                                matches!(label, super::super::ModifierLabel::Parameter(_))
+                            })
+                        })
+                    {
+                        return None;
+                    }
                     additive &= !contributes || b.op == "+";
                     // A literal consumes bare names as raw string fragments
                     // before VM can treat + as a numeric operator.
@@ -139,7 +159,6 @@ impl Output {
                         }
                         _ => &args[..],
                     };
-                    vector |= contributes;
                     additive &= !contributes;
                     pending.extend(args.iter().map(|arg| (arg, Role::Input)));
                 }
@@ -154,16 +173,20 @@ impl Output {
                     if !super::super::functions::series_arguments(keyword) {
                         return None;
                     }
-                    vector |= contributes && expr.0.ty == Type::Instant;
                     additive &= !contributes;
                     pending.extend(args.iter().map(|arg| (arg, Role::Input)));
                 }
                 _ => return None,
             }
         }
+        for (index, usage) in used.iter_mut().enumerate() {
+            if usage.scalar.is_some() {
+                usage.scalar = Some(groups.rule(index));
+            }
+        }
         Some(Self::Series {
             used,
-            vector,
+            vector: groups.vector,
             additive,
         })
     }
@@ -185,8 +208,8 @@ impl Output {
                     if usage.fragment && *ty != Type::String {
                         return None;
                     }
-                    if usage.contributes {
-                        scalar &= *ty == Type::Scalar;
+                    if let Some(group) = usage.scalar {
+                        scalar &= group.accepts(*ty, types);
                         string &= *ty == Type::String;
                     }
                 }

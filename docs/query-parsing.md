@@ -378,6 +378,14 @@ Explicitly grouping the body as `(x+x)` makes the substitution invalid.
 A literal followed by a bare name, as in `"a"+x`, requires a string
 fragment. The reverse order `x+"a"` also accepts series arguments.
 
+**Unreleased.** A comparison between two strings or two numbers yields
+a scalar. In `WITH(f(x)=x == bool x) f(up)+f("s")` the first call returns
+a vector and the second returns `1`. Independent comparisons can use
+different types in a single call. For example, `(x==x)+(y==y)` is scalar
+when `x` is a string and `y` is a number. The parser also checks set
+operators and `default`, `if` and `ifnot` per call. Editing a shared
+definition must preserve the result type of every call.
+
 VM checks function names after substitution. In
 `WITH (x=custom(up), y=x) down`, an unknown call can remain in the unused
 declaration. Its arguments are editable and it has a provisional instant

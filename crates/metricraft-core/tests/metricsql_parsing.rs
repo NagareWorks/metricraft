@@ -1575,6 +1575,18 @@ fn mixed_additions_share_one_string_body_across_many_calls() {
 #[test]
 fn mixed_arithmetic_uses_the_actual_argument_types() {
     for (source, expected) in [
+        (
+            r#"WITH(f(x,y)=(x==x)+(y==y)) f("s",2)+f(up,2)"#,
+            ["scalar", "instant"],
+        ),
+        (
+            r#"WITH(f(x,y)=(x==y)+(y=="s")) f(2,"s")+f("s","s")"#,
+            ["instant", "scalar"],
+        ),
+        (
+            r#"WITH(f(x,y,z)=(x==y)+(y==z)) f(1,1,"a")+f("a","b","c")"#,
+            ["instant", "scalar"],
+        ),
         (r#"WITH(f(x)=x+1) f(2)+f(up[5m])"#, ["scalar", "instant"]),
         (r#"WITH(f(x)=x+x) f("a")+f(2)"#, ["string", "scalar"]),
         (r#"WITH(f(x)=sum(x)) f(up)+f(2)"#, ["instant", "instant"]),

@@ -605,7 +605,7 @@ impl Parser<'_> {
             let target = self.vm_pattern_source(slot)?;
             if matches!(self.bindings[target].1, Binding::Parameter(_))
                 || matches!(&self.bindings[target].1, Binding::Value { value, .. }
-                    if matches!(value.0.kind, Kind::Binary(_) | Kind::Template(super::super::templates::Template::With(..))))
+                    if matches!(value.0.kind, Kind::Binary(_) | Kind::Template(_)))
             {
                 // The final validation pass resolves calculated fragments and
                 // arguments together, before checking the complete pattern.

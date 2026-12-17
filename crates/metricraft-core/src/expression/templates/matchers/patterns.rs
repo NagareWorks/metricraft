@@ -20,25 +20,55 @@ pub(super) fn collect<'a>(
     let mut pending = vec![(value, (scopes.len(), usize::MAX), 0)];
     let mut nested = Vec::new();
     let mut computed = false;
-    while let Some((mut term, mut before, depth)) = pending.pop() {
+    'next: while let Some((mut term, mut before, depth)) = pending.pop() {
         // A sibling may need a local scope that the previous fragment
         // skipped while following an alias. Restore its stack depth first.
         nested.truncate(depth);
-        if let Kind::Template(Template::Reference(name, args, kind)) = &term.0.kind {
-            if !args.is_empty() || *kind == super::super::ReferenceKind::DeferredCall {
+        while let Kind::Template(Template::Reference(name, args, kind)) = &term.0.kind {
+            if *kind == super::super::ReferenceKind::DeferredCall {
                 return Err("expected a string fragment".into());
             }
-            match locate_slot(scopes, &nested, name, true, &mut before, |units| {
-                budget.charge(
-                    units,
-                    units,
-                    "computed string lookup exceeds max_output_bytes",
-                )
-            })? {
+            let caller = before;
+            match locate_slot(
+                scopes,
+                &nested,
+                name,
+                args.is_empty(),
+                &mut before,
+                |units| {
+                    budget.charge(
+                        units,
+                        units,
+                        "computed string lookup exceeds max_output_bytes",
+                    )
+                },
+            )? {
+                Some(Target::Value(expr)) if !args.is_empty() => {
+                    let Kind::Template(Template::Definition(signature, body)) = &expr.0.kind else {
+                        return Err("expected a string function".into());
+                    };
+                    if signature.names.len() != args.len() {
+                        return Err("invalid string function argument count".into());
+                    }
+                    budget.charge(1, 1, "string function expansion exceeds max_output_bytes")?;
+                    computed = true;
+                    nested.push(super::Nested::Call {
+                        names: &signature.names,
+                        args,
+                        outer: before,
+                        caller,
+                    });
+                    pending.push((
+                        body,
+                        (scopes.len() + nested.len(), usize::MAX),
+                        nested.len(),
+                    ));
+                    continue 'next;
+                }
                 Some(Target::Value(expr)) => term = binding_body(expr),
                 Some(Target::Parameter(decl, index)) => {
                     out.push(Piece::Parameter(decl, index));
-                    continue;
+                    continue 'next;
                 }
                 None => return Err("unbound string reference".into()),
             }
@@ -54,7 +84,7 @@ pub(super) fn collect<'a>(
             Kind::Template(Template::With(bindings, body)) => {
                 budget.charge(1, 1, "nested string scopes exceed max_output_bytes")?;
                 computed = true;
-                nested.push(super::Nested {
+                nested.push(super::Nested::Bindings {
                     bindings,
                     outer: before,
                 });

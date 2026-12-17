@@ -587,6 +587,13 @@ A string binding can introduce a nested scope. In
 the pattern `api.*`. Editing its definition revalidates the assembled
 pattern while keeping the matcher reference shared.
 
+**Unreleased.** A template can return part of a regex. In
+`WITH (p="[", f(x)=p+x, s=WITH (p="a]") f(p)) up{job=~s}`, the
+function body reads `[` from the outer declaration. Its argument reads
+`a]` from the inner scope. The resulting pattern is `[a]`. Editing the
+argument to `"a"` fails validation because it leaves the class open.
+The AST retains a single function body and the original references.
+
 Each lexical lookup and forwarded fragment consumes the validation budget,
 even for an empty string. During a build, this budget uses `max_output_bytes`.
 

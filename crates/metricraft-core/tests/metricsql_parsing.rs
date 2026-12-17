@@ -121,6 +121,29 @@ fn empty_string_aliases_charge_each_lexical_lookup() {
 }
 
 #[test]
+fn regex_template_calls_charge_each_forwarded_empty_argument() {
+    let source = r#"WITH (dup(x)=x+x,s=dup(dup(dup(dup(dup(dup(""))))))) up{job=~s}"#;
+    let expr = parse(source);
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    assert_eq!(text.matches("dup(").count(), 7);
+
+    let mut options = ParseOptions::default();
+    options.build.limits.max_output_bytes = 256;
+    assert!(text.len() < 256);
+    assert_eq!(
+        Expr::parse_with_options(source, Mode::MetricsQl, options)
+            .unwrap_err()
+            .kind,
+        ParseErrorKind::Limit
+    );
+    assert!(expr
+        .build_with_options(Mode::MetricsQl, options.build)
+        .unwrap_err()
+        .contains("max_output_bytes"));
+}
+
+#[test]
 fn computed_string_aliases_charge_repeated_and_empty_fragments() {
     for first in ["", "abc"] {
         let mut bindings = format!(r#"s0="{first}""#);

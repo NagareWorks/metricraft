@@ -1455,6 +1455,32 @@ def test_byte_string_prefix_edits_share_join_operands():
     assert Q.parse(changed.build(), "metricsql").build() == changed.build()
 
 
+def test_regex_return_values_keep_caller_and_definition_scopes_separate():
+    query = Q.parse('WITH (p="[",f(x)=p+x,s=WITH(p="a]") f(p)) up{job=~s}', "metricsql")
+    changed = query.replace_at([2, 0], Q.from_string("b]"))
+    for path in ([0], [1], [2, 1], [3]):
+        assert changed.at_path(path).shares_node(query.at_path(path))
+    text = changed.build()
+    assert 'p = "b]"' in text and 'p = "a]"' in query.build()
+    assert Q.parse(text, "metricsql").build() == text
+    with pytest.raises(ValueError, match="regex"):
+        query.replace_at([2, 0], Q.from_string("a"))
+
+
+def test_regex_return_values_recheck_each_call_after_edits():
+    query = Q.parse(
+        'WITH (wrap(t)="^"+t+"$", g(y)=up{job=~y}) g(wrap("api"))+g(wrap("db"))',
+        "metricsql",
+    )
+    changed = query.replace_at([2, 1, 0, 0], Q.from_string("worker"))
+    for path in ([0], [1], [2, 0]):
+        assert changed.at_path(path).shares_node(query.at_path(path))
+    assert 'wrap("worker")' in changed.build()
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+    with pytest.raises(ValueError, match="regex"):
+        query.replace_at([2, 1, 0, 0], Q.from_string("["))
+
+
 def test_vm_regex_fragments_are_decoded_together_after_edits():
     source = r'WITH (f(a,b)=up{job=~a+b}) f("\xc3","\xa9")'
     query = Q.parse(source, "metricsql")

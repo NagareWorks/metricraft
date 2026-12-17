@@ -1791,8 +1791,66 @@ def test_grouped_string_validation_is_scoped_and_keeps_label_checks():
         assert Q.parse(combined.build(), "metricsql").build() == combined.build()
     with pytest.raises(ParseError, match="label name"):
         Q.parse('label_set(up, (""), "value")', "metricsql")
-    with pytest.raises(ParseError, match="grouped strings"):
-        Q.parse('WITH (s="api") label_set(up{job=s},"team","a" + WITH (b="b") b)', "metricsql")
+    with pytest.raises(ParseError, match="label name"):
+        Q.parse('WITH (s="api") label_set(up{job=s}, (""), "v")', "metricsql")
+    valid = Q.parse(
+        'WITH (s="api") label_set(up{job=s},"team","a" + WITH (b="b") b)', "metricsql"
+    )
+    assert Q.parse(valid.build(), "metricsql").build() == valid.build()
+
+
+def test_only_the_substituted_string_must_be_ungrouped():
+    query = Q.parse('WITH (f(a,b)=up{job=a}) f("api",("unused"))', "metricsql")
+    unused = query.at_path([1, 1])
+    changed = query.replace_at([1, 0], Q.from_string("db"))
+    assert changed.at_path([1, 1]).shares_node(unused)
+    assert changed.at_path([0]).shares_node(query.at_path([0]))
+    assert 'f("db", ("unused"))' in changed.build()
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+    with pytest.raises(ValueError, match="grouped strings"):
+        query.replace_at([1, 0], unused)
+    assert 'f("api", ("unused"))' in query.build()
+
+
+@pytest.mark.parametrize(
+    "body,index",
+    [('label_set(up,"team","v")', 1), ('quantiles("team",0.5,up)', 0),
+     ('count_values("team",up)', 0)],
+)
+def test_grouped_label_edits_are_validated_like_parsed_literals(body, index):
+    source = Q.parse(f'WITH (s=("")) {body}', "metricsql")
+    with pytest.raises(ValueError, match="label"):
+        source.replace_at([1, index], source.at_path([0]))
+
+
+def test_grouped_modifier_call_cannot_supply_a_matcher_string_after_edit():
+    source = Q.parse('WITH (fill(x)=x,a=fill("b"),s="a"+"c") up{job=s}', "metricsql")
+    with pytest.raises(ValueError, match="grouped strings"):
+        source.replace_at([2, 1], source.at_path([1]))
+
+
+def test_shared_string_forwarder_rechecks_its_local_requirements():
+    source = Q.parse(
+        'WITH (z=up) (WITH (f(a)=up{job=a},s="ok") WITH (g(x)=f(x)) g(s)) + '
+        '(WITH (f(a)=up,s=("ok")) WITH (g(x)=f(x)) g(s))',
+        "metricsql",
+    )
+    forwarder = source.at_path([1, 0, 2])
+    changed = source.replace_at([1, 1, 2], forwarder)
+    assert changed.at_path([1, 1, 2]).shares_node(forwarder)
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+
+
+def test_string_with_at_end_keeps_its_scope_when_an_operand_is_appended():
+    query = Q.parse('WITH (s="a"+WITH(t="pi") t) up{job=s}', "metricsql")
+    fragment = query.at_path([0])
+    extended = fragment + Q.from_string("!")
+    assert extended.at_path([0]).shares_node(fragment)
+    text = extended.build()
+    assert text == '("a" + WITH (t = "pi") t) + "!"'
+    assert Q.parse(text, "metricsql").build() == text
+    with pytest.raises(ValueError, match="grouped strings"):
+        query.replace_at([0], extended)
 
 
 def test_mixed_matchers_keep_validation_and_unique_diagnostics():

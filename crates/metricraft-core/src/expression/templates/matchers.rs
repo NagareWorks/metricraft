@@ -14,6 +14,7 @@ pub(super) struct Requirements {
     single: bool,
     bare: bool,
     filters: bool,
+    string: bool,
 }
 
 impl<'a> TypeChecks<'a> {
@@ -67,11 +68,36 @@ impl<'a> TypeChecks<'a> {
         Ok(())
     }
 
+    // A literal-led sum, matcher or prefix requires an ungrouped string.
+    // Retain just the parameter slots that actually reach such a position.
+    pub(in crate::expression) fn string_fragment(
+        &mut self,
+        scopes: &[Scope<'a>],
+        value: &'a Expr,
+        budget: &mut regex::Budget,
+    ) -> Result<()> {
+        if !self.saw_string_group && !self.inferred {
+            return Ok(());
+        }
+        let mut pieces = Vec::new();
+        patterns::collect(scopes, value, &mut pieces, budget)?;
+        for piece in pieces {
+            if let patterns::Piece::Parameter(decl, index) = piece {
+                self.argument_requirements
+                    .entry((decl, index))
+                    .or_default()
+                    .string = true;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn check_arguments(
         &mut self,
         scopes: &[Scope<'a>],
         decl: &Expr,
         args: &'a [Expr],
+        budget: &mut regex::Budget,
     ) -> Result<()> {
         for (index, arg) in args.iter().enumerate() {
             // Literals, selectors and direct parameter forwarding cannot
@@ -95,6 +121,10 @@ impl<'a> TypeChecks<'a> {
                 .get(&(decl as *const Expr, index))
                 .copied()
             {
+                if required.string {
+                    self.string_fragment(scopes, arg, budget)?;
+                    continue;
+                }
                 // VM can attach filters through one rollup. Once a forwarding
                 // call supplies that layer, all outer arguments must be bare.
                 let mut target = arg;
@@ -290,8 +320,6 @@ impl<'a> TypeChecks<'a> {
                     if !crate::expression::parser::names::valid(name, true, true) {
                         return Err("expected an unescaped WITH name in string fragment".into());
                     }
-                    self.matcher_reference = true;
-                    self.validate()?;
                 }
                 Kind::String(_) | Kind::ByteString(_) => {}
                 _ => return Err("matcher value requires string literals or WITH references".into()),

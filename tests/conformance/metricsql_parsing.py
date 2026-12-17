@@ -100,6 +100,19 @@ WITH_EXPRESSIONS = [
     'WITH (delay=3i-1i) up offset delay',
     'WITH (m=up) abs(m) keep_metric_names',
     'WITH (s=WITH (inner=up) "api") up{job=~s}',
+    'WITH (s="api") label_set(up{job=s},"team","a" + WITH (b="b") b)',
+    'WITH (s="api") label_set(up{job=s},"team","a" + (WITH (b="b") b))',
+    'WITH (s="api",z=("a")) up{job=s}',
+    'WITH (s="a",f(x)=label_set(up,"l",("t"))) f("api") + down{job=s}',
+    'WITH (s="a",f(x)=up{job=s}) f(("a"))',
+    'WITH (f(x)="api",s=f(("ignored"))) up{job=s}',
+    'WITH (f(x)="api",s=f(("ignored"))) up{job=~s}',
+    'WITH (a=("x"), b=WITH (a="y") a) up{job=b}',
+    'WITH (s=WITH (p=("a")) "x") up{job=s}',
+    'WITH (f(a,b)=up{job=a}) f("api",("unused"))',
+    'WITH (s="a"+WITH(t="pi") t) up{job=s}',
+    'WITH (s=("a")) "x"+(s)',
+    'WITH (s=("a")) s+"x"',
     'WITH (f(x)=x,s=f("api")) up{job=~s}',
     'WITH (f(x)="^"+x+"$", s=f("api")) up{job=~s}',
     'WITH (f(x)=x,g(s)=up{job=~s}) g(f("api"))',
@@ -940,6 +953,7 @@ WITH_EXPRESSIONS = [
     'WITH (sum = up) (sum) or down', 'WITH (fill = up) down or (fill)',
     'WITH (fill = up) down or (fill offset 1h)', 'WITH (fill = up) down or (fill @ 100)',
     'WITH (s = "outer") ("a" + (WITH (s = "inner") s)) + s',
+    'WITH (s = "outer") "a" + (WITH (s = "inner") s) + s',
 ]
 
 # Adding zero forces upstream constant folding, so a normalized decimal
@@ -1112,6 +1126,14 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (s=("a")) "x"+s',
+    'WITH (s="a"+(WITH(t="b") t)) up{job=s}',
+    'WITH (s="a"+("pi")) up{job=s}',
+    'WITH (f(x)=("a"),s=f("x")) up{job=s}',
+    'WITH (f(a,b)=up{job=a}) f(("api"),"unused")',
+    'WITH (f(x)=x,s=f(("api"))) up{job=s}',
+    'WITH (f(s)=up{job=s}, g(a)=f(a)) g(("api"))',
+    'WITH (s=WITH (k="a") (k)) up{job=s}',
     'WITH (f(x)="^"+x+"$", s=f("[")) up{job=~s}',
     'WITH (f(x)=x,g(s)=up{job=~s}) g(f("["))',
     'WITH (f(x)=x, g(a)=f(a), h(t)=up{job=~t}) h(g("["))',
@@ -1644,6 +1666,8 @@ def check_results(client, start, report, compare):
         ('scalar("1.25")', [({}, 1.25)]),
         ('sgn("s")', [({}, 0)]),
         ('WITH (f(x)=x+"i",s=f("ap")) sum(mc_temperature{job=~s})', [({}, 30)]),
+        ('WITH (s="api", t=("x")) sum(mc_temperature{job=s})', [({}, 30)]),
+        ('WITH (s="work"+WITH(t="er") t) sum(mc_temperature{job=s})', [({}, 10)]),
         ('WITH (f(x)="^"+x+"$",g(y)=mc_temperature{job=~y}) sum(g(f("worker")))', [({}, 10)]),
         ('WITH (abs=down) sum(ABS(mc_temperature))', [({}, 40)]),
         ('WITH (a=ABS(mc_temperature), abs(x)=0, f(y)=y) sum(f(a))+abs(mc_temperature)', [({}, 40)]),

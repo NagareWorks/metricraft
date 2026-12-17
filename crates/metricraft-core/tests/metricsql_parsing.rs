@@ -121,6 +121,24 @@ fn empty_string_aliases_charge_each_lexical_lookup() {
 }
 
 #[test]
+fn a_grouped_string_is_checked_at_its_substitution_site() {
+    let source = r#"WITH (s="api", t=("unused"), a=s) up{job=a}"#;
+    let expr = parse(source);
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(
+        expr.complexity_for(Mode::MetricsQl).output_bytes,
+        text.len()
+    );
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    let grouped = expr.at_path(&[1]).unwrap();
+    assert!(expr
+        .replace_at(&[0], &grouped, Mode::MetricsQl, BuildOptions::default())
+        .unwrap_err()
+        .contains("grouped strings"));
+    assert_eq!(expr.build(Mode::MetricsQl).unwrap(), text);
+}
+
+#[test]
 fn regex_template_calls_charge_each_forwarded_empty_argument() {
     let source = r#"WITH (dup(x)=x+x,s=dup(dup(dup(dup(dup(dup(""))))))) up{job=~s}"#;
     let expr = parse(source);
@@ -679,6 +697,10 @@ fn with_scope_ends_before_an_outer_operator_or_range() {
         ),
         (
             r#"WITH (s = "outer") ("a" + (WITH (s = "inner") s)) + s"#,
+            r#"WITH (s = "outer") ("a" + (WITH (s = "inner") s)) + s"#,
+        ),
+        (
+            r#"WITH (s = "outer") "a" + (WITH (s = "inner") s) + s"#,
             r#"WITH (s = "outer") "a" + (WITH (s = "inner") s) + s"#,
         ),
         ("(WITH (x = up) x) + x", "((WITH (x = up) (x)) + x)"),

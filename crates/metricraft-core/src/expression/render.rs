@@ -265,6 +265,8 @@ pub(super) struct StringEdges {
     names_only: bool,
     leading_escape: bool,
     trailing_literal: bool,
+    trailing_with: bool,
+    group_lhs: bool,
     group_rhs: bool,
 }
 
@@ -276,6 +278,10 @@ impl StringEdges {
                 ..Self::default()
             },
             Kind::Binary(b) => b.strings,
+            Kind::Template(Template::With(..)) => Self {
+                trailing_with: true,
+                ..Self::default()
+            },
             Kind::Template(Template::Reference(name, _, kind)) if !kind.is_call() => {
                 let bare = super::parser::names::valid(name, true, true);
                 Self {
@@ -287,6 +293,10 @@ impl StringEdges {
             }
             _ => Self::default(),
         }
+    }
+
+    pub(super) fn grouped(self, rhs: &Expr) -> bool {
+        self.group_lhs || self.group_rhs || ambiguous_operand(rhs, Position::Right)
     }
 
     pub(super) fn join(lhs: &Expr, rhs: &Expr) -> Self {
@@ -303,6 +313,10 @@ impl StringEdges {
             leading_escape: left.leading_escape || left.names_only && right.leading_escape,
             trailing_literal: !group_rhs
                 && (right.trailing_literal || right.names_only && left.trailing_literal),
+            // A terminal WITH may supply a raw string. Delimit the whole
+            // left operand only when a following sibling would enter its scope.
+            trailing_with: right.trailing_with && !group_rhs,
+            group_lhs: left.trailing_with,
             group_rhs,
         }
     }
@@ -321,13 +335,7 @@ enum Position {
     AfterJoin,
 }
 
-fn operand<'a>(
-    value: &'a Expr,
-    group: bool,
-    position: Position,
-    fragment: bool,
-    emit: &mut impl FnMut(Part<'a>),
-) {
+fn ambiguous_operand(value: &Expr, position: Position) -> bool {
     // Rollup suffixes leave the first token exposed, e.g. "or fill offset 1h".
     // Stop at an explicit group or any node that supplies its own leading token.
     let mut first = value;
@@ -363,7 +371,7 @@ fn operand<'a>(
             first = &binary.lhs;
         }
     }
-    let ambiguous = match &first.0.kind {
+    match &first.0.kind {
         Kind::Template(Template::Reference(name, _, kind)) if kind.is_call() => {
             // Unlike fill(), prefix() is only a modifier immediately after
             // group_left or group_right. Ordinary string addition needs it bare.
@@ -387,7 +395,17 @@ fn operand<'a>(
             first.0.ty != Type::String && !identifier(name, true)
         }
         _ => false,
-    };
+    }
+}
+
+fn operand<'a>(
+    value: &'a Expr,
+    group: bool,
+    position: Position,
+    fragment: bool,
+    emit: &mut impl FnMut(Part<'a>),
+) {
+    let ambiguous = ambiguous_operand(value, position);
     if group || ambiguous {
         emit(if value.0.ty == Type::String {
             Part::StringGroup
@@ -515,7 +533,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, fragment: bool, mut emit: impl FnMut(Pa
                 let left = StringEdges::of(&binary.lhs);
                 operand(
                     &binary.lhs,
-                    is_with(&binary.lhs),
+                    binary.strings.group_lhs,
                     Position::Left,
                     fragment,
                     &mut emit,
@@ -523,7 +541,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, fragment: bool, mut emit: impl FnMut(Pa
                 emit(Text(" + "));
                 operand(
                     &binary.rhs,
-                    binary.strings.group_rhs || is_with(&binary.rhs),
+                    binary.strings.group_rhs,
                     Position::Right,
                     !binary.strings.group_rhs
                         && (left.trailing_literal || fragment && left.names_only),
@@ -545,7 +563,10 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, fragment: bool, mut emit: impl FnMut(Pa
                 &binary.lhs.0.kind,
                 Kind::Extra(super::Extra::Offset(..))
             ) || matches!(&binary.lhs.0.kind, Kind::At(child, _) if matches!(child.0.kind, Kind::Extra(super::Extra::Offset(..))));
-            let group_left = protect_sign || protect_offset || is_with(&binary.lhs);
+            let group_left = protect_sign
+                || protect_offset
+                || is_with(&binary.lhs)
+                || binary.lhs.0.ty == Type::String && StringEdges::of(&binary.lhs).trailing_with;
             operand(&binary.lhs, group_left, Position::Left, false, &mut emit);
             emit(Text(" "));
             emit(Text(&binary.op));
@@ -962,9 +983,7 @@ pub(super) fn emit(
             Part::Text(s) => out.push_str(s),
             Part::VmStepSpace => out.push(' '),
             Part::StringGroup => {
-                if !scopes.is_empty() {
-                    checks.grouped_string()?;
-                }
+                checks.saw_string_group = true;
                 out.push('(');
             }
             Part::Quoted(s) => quote(s, &mut out),
@@ -1122,7 +1141,7 @@ pub(super) fn emit(
                 observe(expr, out.len())?;
                 match &expr.0.kind {
                     Kind::Parenthesized(_) if expr.0.ty == Type::String && !scopes.is_empty() => {
-                        checks.grouped_string()?
+                        checks.saw_string_group = true;
                     }
                     Kind::Extra(
                         super::Extra::Selectors(..)
@@ -1168,7 +1187,13 @@ pub(super) fn emit(
                         return Err("a WITH block cannot appear inside a matcher value. Bind the string outside the selector and reference it by name".into());
                     }
                     Kind::Template(template) => {
-                        template.check(expr.0.ty, &scopes, &mut checks, budget)?
+                        template.check(expr.0.ty, &scopes, &mut checks, budget)?;
+                        if matches!(part, Part::Fragment(_))
+                            && expr.0.ty == Type::String
+                            && matches!(template,Template::Reference(_, _, kind) if !kind.is_call())
+                        {
+                            checks.string_fragment(&scopes, expr, budget)?;
+                        }
                     }
                     Kind::Call(name, _) | Kind::Aggregate(name, ..) => {
                         checks.check_capture(&scopes, name, true)?

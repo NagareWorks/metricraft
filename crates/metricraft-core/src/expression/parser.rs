@@ -131,8 +131,6 @@ impl Expr {
             in_with: false,
             template_group: None,
             in_declaration: false,
-            grouped_strings: 0,
-            matcher_references: 0,
             pattern_bytes: options.build.limits.max_output_bytes,
         };
         let expr = parser.expression(-1, 0)?;
@@ -174,10 +172,6 @@ struct Parser<'a> {
     template_group: Option<usize>,
     in_declaration: bool,
     bindings: Vec<(String, with::Binding)>,
-    // Compare counters at WITH boundaries, before normalization discards
-    // parentheses. Independent sibling expressions never share a window.
-    grouped_strings: usize,
-    matcher_references: usize,
     pattern_bytes: usize,
 }
 

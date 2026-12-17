@@ -24,7 +24,7 @@ pub(in crate::expression) fn quantiles(name: &str, args: &[Expr]) -> Result<(Typ
         (0, &args[1..args.len() - 1], args.last().unwrap())
     };
     if args[label_index].0.ty != Type::String
-        || matches!(&args[label_index].0.kind, Kind::String(s) if !valid_name(s))
+        || matches!(&args[label_index].ungrouped().0.kind, Kind::String(s) if !valid_name(s))
     {
         return Err("quantiles require a string label name".into());
     }
@@ -64,7 +64,7 @@ fn rollups(args: &[Expr]) -> Result<(Type, Option<Mode>)> {
         &args[..1]
     };
     for name in names {
-        let Kind::String(name) = &name.0.kind else {
+        let Kind::String(name) = &name.ungrouped().0.kind else {
             return Err("aggr_over_time requires literal function names".into());
         };
         // The backend accepts a specific subset, not every rollup function.

@@ -980,6 +980,13 @@ UNARY_TRANSFORMS = (
     'rad sin sinh sqrt tan tanh sgn scalar'
 ).split()
 SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
+    r'up{job=~`\Qapi\E`}',
+    r'up{job!~`\\Q`}',
+    r'up{job=~`\Q\\E`}',
+    r'up{job=~`\Q\E\Qok\E`}',
+    r'up{job=`\Q`}',
+    r'WITH (f(a,b)=up{job=~a+b}) f(`\Q`, `api\E`)',
+    r'WITH (s=`\Qapi`) up{job=~s+`\E`}',
     'WITH (f(x)=abs(x)) f(up)+f("s")',
     'WITH (f(x)=abs(x)) f("s")+f(up[1m])',
     'WITH (f(x)=scalar(abs(x))) f("s")+f(up)',
@@ -1126,6 +1133,13 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    r'up{job=~`\Q`}',
+    r'up{job!~`\Qapi`}',
+    r'up{job=~`\\\Qapi`}',
+    r'up{job=~`\Q\E\Qapi`}',
+    r'WITH (s=`\Qapi`) up{job=~s}',
+    r'WITH (f(a,b)=up{job!~a+b}) f(`\Q`, "api")',
+    r'WITH (f(a,b)=up{job=~a+b}) f("\\", "Qabc")',
     'WITH (s=("a")) "x"+s',
     'WITH (s="a"+(WITH(t="b") t)) up{job=s}',
     'WITH (s="a"+("pi")) up{job=s}',
@@ -1605,6 +1619,7 @@ def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        (r'WITH(f(a,b)=mc_temperature{job=~a+b}) sum(f(`\Q`,`api\E`))', [({}, 30)]),
         (r'sum(mc_temperature{job=~"api|\xc3"+"\xa9"})', [({}, 30)]),
         (r'WITH (f(a,b)=mc_temperature{job=~a+b}) sum(f("worker|\xc3","\xa9"))', [({}, 10)]),
         ('WITH (s=WITH(p="api") p) sum(mc_temperature{job=~s})', [({}, 30)]),

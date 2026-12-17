@@ -940,7 +940,9 @@ pub(super) fn emit(
                     {
                         checks.metric_name(&scopes, value)?;
                     }
-                    if *origin == super::syntax::MatcherMode::Bound {
+                    // A builder may supply the regex as an expression too.
+                    // Validate the combined fragments on every edited build.
+                    if *origin == super::syntax::MatcherMode::Bound || matches!(*op, "=~" | "!~") {
                         checks.matcher_value(&scopes, value, Some(op), budget)?;
                     }
                 }
@@ -1098,20 +1100,21 @@ pub(super) fn emit(
                 push_matchers(&mut pending, selector, mode)?;
             }
             Part::Matcher(matcher) => {
-                let value = std::str::from_utf8(&matcher.value);
-                if mode == Mode::MetricsQl {
-                    if value.is_err() && matches!(matcher.op, "=~" | "!~") {
-                        return Err("invalid UTF-8 in MetricsQL regular expression".into());
-                    }
-                    if matcher.label.as_ref() == b"__name__" {
-                        if matcher.op == "=" {
-                            // Invalid UTF-8 cannot name a WITH binding.
-                            if let Ok(name) = value {
-                                checks.check_capture(&scopes, name, false)?;
-                            }
-                        } else {
-                            checks.note_name_filter(&scopes);
+                let vm = mode == Mode::MetricsQl;
+                let value = if vm && matches!(matcher.op, "=~" | "!~") {
+                    Ok(super::parser::regex::pattern_text(&matcher.value)
+                        .map_err(|(_, message)| message)?)
+                } else {
+                    std::str::from_utf8(&matcher.value)
+                };
+                if vm && matcher.label.as_ref() == b"__name__" {
+                    if matcher.op == "=" {
+                        // Invalid UTF-8 cannot name a WITH binding.
+                        if let Ok(name) = value {
+                            checks.check_capture(&scopes, name, false)?;
                         }
+                    } else {
+                        checks.note_name_filter(&scopes);
                     }
                 }
                 match std::str::from_utf8(&matcher.label) {

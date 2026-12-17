@@ -421,7 +421,8 @@ impl Parser<'_> {
                     }
                     if matches!(op.as_str(), "=~" | "!~") {
                         self.charge(value.len().saturating_mul(32))?;
-                        super::regex::validate(&value)
+                        super::regex::pattern_text(value.as_bytes())
+                            .and_then(super::regex::validate)
                             .map_err(|(kind, message)| self.error(kind, message))?;
                     }
                     self.index += 1;

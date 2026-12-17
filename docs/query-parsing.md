@@ -232,6 +232,11 @@ modifies. For example, `a+\Q\E?` matches the empty string, while `a+?`
 requires at least one `a`. The selector check uses these rules and keeps
 the original pattern when rendering the query.
 
+PromQL allows `\Q` to quote the rest of a matcher. MetricsQL wraps the
+pattern in `^(?:…)$` before compilation, so the quote must close with `\E`.
+A template can supply the two ends separately. For example,
+`WITH (f(a,b)=up{job=~a+b}) f("\\Q", "api\\E")` matches the literal `api`.
+
 **Unreleased.** Use the exact Unicode 17 category and script names
 recognized by Prometheus 3.16.0, such as `\p{Greek}`, `\p{Old_Italic}`
 or `\P{Latin}`. RE2 also accepts `Any` and a leading `^` inside braces.

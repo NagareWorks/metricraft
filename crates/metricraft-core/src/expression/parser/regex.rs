@@ -23,8 +23,26 @@ pub(in crate::expression) fn append(
 pub(in crate::expression) fn pattern_text(
     bytes: &[u8],
 ) -> std::result::Result<&str, (ParseErrorKind, &'static str)> {
-    std::str::from_utf8(bytes)
-        .map_err(|_| (Validation, "invalid UTF-8 in MetricsQL regular expression"))
+    let pattern = std::str::from_utf8(bytes)
+        .map_err(|_| (Validation, "invalid UTF-8 in MetricsQL regular expression"))?;
+    // VM compiles ^(?:pattern)$. An open \Q would consume its closing
+    // parenthesis. Check only complete VM patterns, after substitution.
+    // PromQL can quote through the end of the original input.
+    let mut rest = pattern;
+    while let Some((_, escaped)) = rest.split_once('\\') {
+        if let Some(literal) = escaped.strip_prefix('Q') {
+            let Some((_, after)) = literal.split_once(r"\E") else {
+                return Err((Validation, "unclosed RE2 quote in MetricsQL regex"));
+            };
+            rest = after;
+        } else {
+            // An escaped backslash cannot open a quote.
+            let mut chars = escaped.chars();
+            chars.next();
+            rest = chars.as_str();
+        }
+    }
+    Ok(pattern)
 }
 
 pub(in crate::expression) fn matches_empty(pattern: &str) -> super::super::Result<bool> {

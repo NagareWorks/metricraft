@@ -263,7 +263,7 @@ pub(super) struct StringEdges {
     // bare names is consumed by VM's string-fragment parser.
     fragment_escapes: usize,
     names_only: bool,
-    raw_literal: bool,
+    pub(super) raw_literal: bool,
     leading_escape: bool,
     trailing_literal: bool,
     trailing_with: bool,

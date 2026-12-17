@@ -1149,6 +1149,13 @@ SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
     'WITH(f(x)=x+1) f(up)+f("s")',
     'WITH(f(x)=x+1) f("s")+f(up)',
     'WITH(f(x)=x+x) f(up)+f("s")',
+    'WITH(f(x)=x+x,u=f(up),s=f("a")) up{job=s}',
+    'WITH(f(x)=x+x,s=f("a"),u=f(up)) up{job=s}',
+    'WITH(f(x)=x+"a") f("b")+f(up)',
+    'WITH(f(x)=x+x,v=f(up),s=f("a")) up{job=~s}',
+    'WITH(f(x)=x+"i",s=f("ap"),v=f(up)) up{job=s}',
+    'WITH(f(x)=x+"i",v=f(mc_temperature),s=f("ap")) sum(mc_temperature{job=s})',
+    'WITH(f(x)=x+x,v=f(mc_temperature),s=f("a")) sum(v)+(s == bool "aa")',
     'WITH(f(x)=abs(x)+x) f(up)+f("s")',
     'WITH(f(x)=x*1) f(1)+f("s")',
     'WITH(f(x)=up) f("s")+f(up)',
@@ -1309,6 +1316,10 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH(f(x)=(x+x),u=f(up),s=f("a")) up{job=s}',
+    'WITH(f(x)=(x+x),s=f("a"),u=f(up)) up{job=s}',
+    'WITH(f(x)="a"+x) f("b")+f(up)',
+    'WITH(f(x)=x+"a"+x) f(up)+f("b")',
     '("s",,up)',
     '("s" up)',
     'union("s",,up)',
@@ -1858,6 +1869,8 @@ def check_results(client, start, report, compare):
         ('WITH(f(x)=x+x) sum(f(mc_temperature)) + (f("a") == bool "aa")', [({}, 81)]),
         ('WITH(f(x)=x+1) f(sum(mc_temperature))+f(1)', [({}, 43)]),
         ('WITH(f(x)=sum(x)) f(mc_temperature[1m])+f(mc_temperature)', [({}, 80)]),
+        ('WITH(f(x)=x+"i",v=f(mc_temperature),s=f("ap")) sum(mc_temperature{job=s})', [({}, 30)]),
+        ('WITH(f(x)=x+x,v=f(mc_temperature),s=f("a")) sum(v)+(s == bool "aa")', [({}, 81)]),
         ('sum("s",mc_temperature)', [({}, 40)]),
         ('sum(("s",mc_temperature))', [({}, 40)]),
         ('sum(union("s",mc_temperature))', [({}, 40)]),

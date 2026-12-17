@@ -1353,10 +1353,27 @@ def test_mixed_addition_edits_recheck_non_primary_return_types():
     assert edited.at_path([0]).shares_node(tree.at_path([0]))
     assert edited.at_path([1, 0]).shares_node(tree.at_path([1, 0]))
     assert Q.parse(edited.build(), "metricsql").at_path([1, 1]).value_type() == "string"
+    assert tree.at_path([0, 0]).value_type() == "string"
+    identity = tree.replace_at([0, 0], Q.reference("x", kind="string"))
+    assert identity.at_path([1]).shares_node(tree.at_path([1]))
     with pytest.raises(ValueError, match="signature"):
+        tree.replace_at([0, 0], Q.from_string("constant"))
+    with pytest.raises(ValueError, match="value type"):
         tree.replace_at([0, 0], Q.from_metric("other"))
-    with pytest.raises(ValueError, match="signature"):
+    with pytest.raises(ValueError, match="value type"):
         tree.replace_at([0, 0], Q.reference("x") * 2)
+
+
+def test_mixed_addition_rechecks_matchers_without_copying_other_calls():
+    tree = Q.parse('WITH(f(x)=x+x,v=f(up),s=f("a")) up{job=~s}', "metricsql")
+    edited = tree.replace_at([2, 0], Q.from_string("b"))
+    for index in (0, 1, 3):
+        assert edited.at_path([index]).shares_node(tree.at_path([index]))
+    assert 's = f("a")' in tree.build()
+    assert 's = f("b")' in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="regex"):
+        tree.replace_at([2, 0], Q.from_string("["))
 
 
 def test_mixed_definition_edits_use_the_latest_argument_roles():

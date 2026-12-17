@@ -11,6 +11,7 @@ pub(super) struct Calls {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Usage {
+    fragment: bool,
     input: bool,
     arithmetic: bool,
     contributes: bool,
@@ -23,6 +24,7 @@ enum Role {
     Result,
     Operand,
     Input,
+    Fragment,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -74,7 +76,7 @@ impl Output {
                     vector |= contributes;
                     additive &= !contributes;
                 }
-                Kind::String(_) | Kind::ByteString(_) if role == Role::Input => {}
+                Kind::String(_) | Kind::ByteString(_) => vector |= contributes,
                 Kind::Unary(_, arg) => {
                     additive &= !contributes;
                     pending.push((arg, operand));
@@ -86,6 +88,7 @@ impl Output {
                     ReferenceKind::ParsedValue | ReferenceKind::Value,
                 )) => {
                     if let Some(&index) = indices.get(name) {
+                        used[index].fragment |= role == Role::Fragment;
                         used[index].input |= role == Role::Input;
                         used[index].arithmetic |= role != Role::Input;
                         used[index].contributes |= contributes;
@@ -101,7 +104,14 @@ impl Output {
                         && matches!(b.op.as_str(), "+" | "-" | "*" | "/" | "%" | "^" | "atan2") =>
                 {
                     additive &= !contributes || b.op == "+";
-                    pending.extend([(&b.lhs, operand), (&b.rhs, operand)]);
+                    // A literal consumes bare names as raw string fragments
+                    // before VM can treat + as a numeric operator.
+                    let right = if b.strings.raw_literal || role == Role::Fragment {
+                        Role::Fragment
+                    } else {
+                        operand
+                    };
+                    pending.extend([(&b.lhs, operand), (&b.rhs, right)]);
                 }
                 Kind::Aggregate(name, args, ..) => {
                     // Labels are not series arguments. Retain only literal
@@ -172,6 +182,9 @@ impl Output {
                 let mut scalar = !vector;
                 let mut string = *additive;
                 for (usage, ty) in used.iter().zip(types) {
+                    if usage.fragment && *ty != Type::String {
+                        return None;
+                    }
                     if usage.contributes {
                         scalar &= *ty == Type::Scalar;
                         string &= *ty == Type::String;
@@ -230,6 +243,43 @@ impl Signature {
         Some(result)
     }
 
+    // Only a string-producing addition needs to recover explicit groups.
+    // A direct parameter return already preserves its source spelling.
+    pub(in crate::expression) fn string_addition(&self) -> bool {
+        self.variants
+            .as_ref()
+            .is_some_and(|calls| matches!(calls.output, Output::Series { additive: true, .. }))
+    }
+
+    pub(in crate::expression) fn take_names(&mut self) -> Vec<String> {
+        Arc::unwrap_or_clone(std::mem::take(&mut self.names))
+    }
+
+    pub(in crate::expression) fn select_string_body(
+        &mut self,
+        previous: Self,
+        body: &Expr,
+    ) -> Option<()> {
+        let mut calls = previous.variants?;
+        let output = Output::analyze(&self.names, body)?;
+        let selected = self.types.as_ref()?;
+        let observed = Arc::make_mut(&mut calls.observed);
+        observed.remove(selected);
+        observed.insert(previous.types?);
+        if body.0.ty != Type::String
+            || output.resolve(selected)? != Type::String
+            || observed.iter().any(|types| {
+                output.resolve(types).is_none()
+                    || output.resolve(types) != calls.output.resolve(types)
+            })
+        {
+            return None;
+        }
+        calls.output = output;
+        self.variants = Some(calls);
+        Some(())
+    }
+
     pub(super) fn variant_result(&self, args: &[Expr]) -> Option<Type> {
         let calls = self.variants.as_ref()?;
         let types: Vec<_> = args.iter().map(|arg| arg.0.ty).collect();
@@ -243,7 +293,7 @@ impl Signature {
         if let Some(calls) = &self.variants {
             let revised = Output::analyze(&self.names, &body)
                 .ok_or("edited body cannot preserve the call signatures")?;
-            // The first call types the shared body and is not stored among
+            // The primary call types the shared body and is not stored among
             // the variants. An edit must remain valid for that call too.
             if self
                 .types

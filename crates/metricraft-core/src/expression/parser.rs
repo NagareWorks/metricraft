@@ -221,7 +221,8 @@ impl Parser<'_> {
                 .saturating_add(b.len())
                 .saturating_add(args.len()),
         )?;
-        // Existing builder label validation checks duplicates pairwise.
+        // Keep the same conservative work budget for every modifier list,
+        // including repetitions and pairwise matching/join overlap checks.
         if matches!(
             op,
             "by" | "without" | "on" | "ignoring" | "group_left" | "group_right"
@@ -234,7 +235,7 @@ impl Parser<'_> {
             self.charge(args.len().saturating_mul(bytes))?;
         }
         let end = self.tokens[self.index.saturating_sub(1)].end.max(start);
-        let expr = Expr::apply_with_mode(op, a, b, args, self.mode)
+        let expr = Expr::apply_with_mode(op, a, b, args, Some(self.mode))
             .map_err(|message| ParseError::kind(ParseErrorKind::Validation, start, end, message))?;
         self.checked_expr(start, end, expr)
     }

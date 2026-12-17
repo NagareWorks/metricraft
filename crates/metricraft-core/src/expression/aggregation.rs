@@ -88,7 +88,7 @@ pub(super) fn construct(name: &str, args: &[Expr]) -> Result<Expr> {
                 return Err("count_values requires a string label".into());
             }
             if matches!(args[0].0.kind, Kind::String(_)) {
-                labels(&args[..1])?;
+                labels(&args[..1], false)?;
             } else {
                 vm = true;
             }

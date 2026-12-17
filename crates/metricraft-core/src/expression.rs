@@ -154,7 +154,7 @@ impl ModifierLabel {
     }
 }
 
-fn labels(args: &[Expr]) -> Result<Vec<ModifierLabel>> {
+fn labels(args: &[Expr], allow_repeats: bool) -> Result<Vec<ModifierLabel>> {
     let mut result: Vec<ModifierLabel> = Vec::new();
     for arg in args {
         let label = match &arg.0.kind {
@@ -162,7 +162,9 @@ fn labels(args: &[Expr]) -> Result<Vec<ModifierLabel>> {
             _ if syntax::selector_reference(arg).is_some() => ModifierLabel::Parameter(arg.clone()),
             _ => return Err("expected a label or WITH label parameter".into()),
         };
-        if !valid_name(label.as_str()) || result.iter().any(|v| v.as_str() == label.as_str()) {
+        if !valid_name(label.as_str())
+            || !allow_repeats && result.iter().any(|v| v.as_str() == label.as_str())
+        {
             return Err("invalid or duplicate label".into());
         }
         result.push(label);
@@ -284,17 +286,19 @@ impl Expr {
     /// Validated operation boundary shared by native language bindings.
     /// `a` and `b` are data fields, never raw query fragments.
     pub fn apply(op: &str, a: &str, b: &str, args: &[Expr]) -> Result<Self> {
-        // The builder retains its original window checks and PromQL fill semantics.
-        Self::apply_with_mode(op, a, b, args, Mode::PromQl)
+        Self::apply_with_mode(op, a, b, args, None)
     }
 
+    // A known dialect means we are parsing a saved expression or rebuilding
+    // its existing metadata. New builder calls keep stricter input checks.
     fn apply_with_mode(
         op: &str,
         a: &str,
         b: &str,
         args: &[Expr],
-        syntax_mode: Mode,
+        parsed: Option<Mode>,
     ) -> Result<Self> {
+        let syntax_mode = parsed.unwrap_or(Mode::PromQl);
         let arity = |n| {
             if args.len() == n {
                 Ok(())
@@ -454,14 +458,14 @@ impl Expr {
                 if grouping.is_some() {
                     return Err("aggregation already has grouping; derive by/without from the ungrouped expression".into());
                 }
-                let labels = labels(&args[1..])?;
+                let labels = labels(&args[1..], parsed.is_some())?;
                 Ok(Self::new(
                     Kind::Aggregate(name.clone(), child.clone(), Some(labels), op == "without"),
                     Type::Instant,
                     args[0].0.required_mode,
                 ))
             }
-            _ if operators::is_name(op) => operators::apply(op, a, args, syntax_mode),
+            _ if operators::is_name(op) => operators::apply(op, a, args, parsed),
             "subquery" | "selector_subquery" => {
                 arity(1)?;
                 syntax::subquery(

@@ -878,6 +878,27 @@ INTERVALS = [
     )
 ]
 SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
+    'sum by(job,job)(up)',
+    'sum without(zone,zone,job,zone)(up)',
+    'sum by("job",job)(up)',
+    'sum by (job,zone,job) (up)',
+    'up + on(job,job) down',
+    'up + ignoring(zone,zone) down',
+    'up + on(job) group_left(zone,zone) down',
+    'up + on(job,job) group_right(zone,zone) down',
+    'up + on(job,job) group_left(zone,zone) down',
+    'up + ignoring(job,job) group_left(job,job) down',
+    'up or on(job,job) down',
+    'sum by(__name__,__name__)(up)',
+    'sum by("a.b","a.b")(up)',
+    'sum by(job,job) (sum by(job,job)(up))',
+    'up + on(job,job) group_left(job) down',
+    'up + on(job) group_left(job) down',
+    'WITH (f(x)=sum by(x,x)(up)) f((job,zone))',
+    'WITH (f(x)=sum by(x,x)(up)) f(job)',
+    r'sum by(foo\-bar,foo\x2dbar)(up)',
+    'sum by(job,job)(up,down)',
+] + [
     '(' + number + ') + 0' for number in NUMBERS
 ] + ['0x1E+2', '0xE+2', 'WITH (n=1MiB) n + 1', 'WITH (n=0x20) n + 1']
 POSITIVE = SCOPED + NUMBERS + [
@@ -1411,6 +1432,9 @@ def check_results(client, start, report, compare):
     cases = [
         ('WITH (s=WITH(p="api") p) sum(mc_temperature{job=~s})', [({}, 30)]),
         ('WITH (t=end()) sum(mc_temperature @ t)', [({}, 40)]),
+        ('sum by(job,job)(mc_temperature)', [({'job': 'api'}, 30), ({'job': 'worker'}, 10)]),
+        ('sum by(job,job)(mc_temperature) + on(job,job) group_left(job,team,team) mc_limit',
+         [({'job': 'api', 'team': 'core'}, 130), ({'job': 'worker', 'team': 'batch'}, 20)]),
         ('WITH (f(r)=mc_temperature{job=~r}) sum(f("api"))', [({}, 30)]),
         ('WITH (base=mc_temperature, m=base, f={job="api"}, g=f) sum(m{g})', [({}, 30)]),
         ('WITH (m=mc_temperature) sum({__name__="m",job="worker"})', [({}, 10)]),

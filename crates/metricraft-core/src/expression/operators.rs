@@ -70,7 +70,8 @@ pub(super) fn vm_string_sum(lhs: &Expr, rhs: &Expr) -> Option<Expr> {
     ))
 }
 
-pub(super) fn apply(op: &str, a: &str, args: &[Expr], fill_mode: Mode) -> Result<Expr> {
+pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Expr> {
+    let fill_mode = parsed.unwrap_or(Mode::PromQl);
     let arity = |n| {
         if args.len() == n {
             Ok(())
@@ -275,7 +276,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], fill_mode: Mode) -> Result
                     arity(1)?;
                     vec![super::ModifierLabel::Literal("*".into())]
                 } else {
-                    labels(&args[1..])?
+                    labels(&args[1..], parsed.is_some())?
                 };
                 if matches!(op, "on" | "ignoring") {
                     if binary.matching.is_some() {
@@ -309,7 +310,12 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], fill_mode: Mode) -> Result
                             .iter()
                             .any(|x| grouping.iter().any(|y| x.overlaps(y)))
                     {
-                        return Err("on and group labels must not overlap".into());
+                        // VM skips matching labels when copying tags from the
+                        // one-side. PromQL and new builder calls forbid overlap.
+                        if parsed != Some(Mode::MetricsQl) || required == Some(Mode::PromQl) {
+                            return Err("on and group labels must not overlap".into());
+                        }
+                        required = Some(Mode::MetricsQl);
                     }
                 }
             }

@@ -568,7 +568,7 @@ impl Parser<'_> {
             }
             let Some(earlier) = self.bindings[..slot]
                 .iter()
-                .rposition(|(key, _)| *key == name)
+                .rposition(|(key, _)| key == name)
             else {
                 break;
             };

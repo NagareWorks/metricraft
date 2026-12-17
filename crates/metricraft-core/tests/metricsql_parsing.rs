@@ -813,6 +813,7 @@ fn replacement_characters_distinguish_identifier_and_string_escapes() {
     for source in [
         r#"{"a温度�na&e"="a\"<<<<<<<\""}"#,
         r#"WITH (s="a") up{"a�b"=s}"#,
+        r#"WITH (f("a�b")=a\ud800b) f(up)"#,
         r#"up{"a�b"="x" or job="api"}"#,
         r#"up{a\ud800="x"}"#,
     ] {
@@ -824,7 +825,6 @@ fn replacement_characters_distinguish_identifier_and_string_escapes() {
         );
         assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
     }
-    assert!(Expr::parse(r#"WITH (f("a�b")=up) f(up)"#, Mode::MetricsQl).is_err());
     let value = parse(r#"up{job="a�b"}"#).build(Mode::MetricsQl).unwrap();
     assert_eq!(parse(&value).build(Mode::MetricsQl).unwrap(), value);
     let prom = r#"up{"a\ufffdb"="x"}"#;
@@ -837,6 +837,23 @@ fn replacement_characters_distinguish_identifier_and_string_escapes() {
     let built = Expr::apply("=", "\u{fffd}", "\u{fffd}", &[metric]).unwrap();
     let rendered = built.build(Mode::MetricsQl).unwrap();
     assert_eq!(parse(&rendered).build(Mode::MetricsQl).unwrap(), rendered);
+}
+
+#[test]
+fn quoted_parameters_share_decoded_identifiers_with_the_body() {
+    let source = r#"WITH (f("a\x2db")=a\-b) f(up)+f(down)"#;
+    let text = parse(source).build(Mode::MetricsQl).unwrap();
+    assert_eq!(text, r#"WITH (f(a\-b) = a\-b) ((f(up) + f(down)))"#);
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    for source in [
+        r#"WITH (f("a\x2db",a\-b)=up) f(up,down)"#,
+        r#"WITH (f("a\x2db")=a\-b) f(up)+f(up,down)"#,
+    ] {
+        assert_eq!(
+            Expr::parse(source, Mode::MetricsQl).unwrap_err().kind,
+            ParseErrorKind::Validation
+        );
+    }
 }
 
 #[test]

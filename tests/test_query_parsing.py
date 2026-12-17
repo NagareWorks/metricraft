@@ -325,6 +325,24 @@ def test_vm_bound_selector_labels_keep_their_own_encoding_after_edits():
         edited.build(max_output_bytes=len(text.encode()) - 1)
 
 
+@pytest.mark.parametrize(("param", "reference"), [
+    (r'"a\x2db"', r"a\-b"), (r'"a\-b"', r"a\-b"), (r'"a\n"', "an"),
+    (r'"a\x00"', r"a\x00"), (r'"a�b"', r"a\ud800b"), (r'"\😀"', r"\😀"),
+])
+def test_vm_quoted_parameters_keep_their_bindings_when_edited(param, reference):
+    source = f"WITH (f({param})={reference}) f(up)+f(down)"
+    query = Q.parse(source, "metricsql")
+    edited = query.replace_at([1, 1, 0], Q.from_metric("healthy"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert edited.at_path([1, 0]).shares_node(query.at_path([1, 0]))
+    assert "f(healthy)" in edited.build() and "f(down)" in query.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ParseError, match="duplicate WITH parameter"):
+        Q.parse(f"WITH (f({param},{reference})=up) f(up,down)", "metricsql")
+    with pytest.raises(ParseError, match="argument count"):
+        Q.parse(source.replace("f(down)", "f(up,down)"), "metricsql")
+
+
 def test_parsed_query_composes_and_owns_its_source():
     source = 'rate(requests_total{job="api"}[5m])'
     parsed = Q.parse(source)

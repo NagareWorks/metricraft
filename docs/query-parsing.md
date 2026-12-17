@@ -649,6 +649,13 @@ For example, `WITH (cache\-hits=up) cache\-hits` has one binding. Names are
 compared after decoding, so `m\x2dname` and `m\-name` refer to the same binding.
 Use a Python raw string to preserve the backslashes.
 
+**Unreleased.** Quoted function parameters follow the same identifier
+rules as grouping labels. In `WITH (f("a\x2db")=a\-b) f(up)+f(down)` both
+calls share the definition of `f`. The declaration and reference both
+decode to `a-b`. A second parameter spelled `a\-b` would be a duplicate.
+MetricsQL requires plain identifiers in matcher values and windows,
+so use a simple name such as `jobName` or `window` in those positions.
+
 **Unreleased.** MetricsQL reads grouping and matching labels as identifiers,
 including inside quotes. In `sum by ("\n","a\x0ab")(up)` the first name is
 the letter `n` and the second contains a newline. Both `\u` and `\U` read

@@ -6,13 +6,13 @@ use super::{Binding, Error, Expr, Parser, Result, Value};
 use std::ops::Range;
 use std::sync::Arc;
 
-pub(in super::super) struct Function<'a> {
-    params: Vec<&'a str>,
+pub(in super::super) struct Function {
+    params: Vec<String>,
     body: Range<usize>,
     typed: Option<(Signature, Expr)>,
 }
 
-impl Function<'_> {
+impl Function {
     pub(super) fn definition(self) -> Expr {
         let (signature, body) = self.typed.expect("all WITH bodies have been parsed");
         Arc::new(signature).define(body)
@@ -20,7 +20,7 @@ impl Function<'_> {
 }
 
 impl<'a> Parser<'a> {
-    pub(super) fn vm_function(&mut self) -> Result<Binding<'a>> {
+    pub(super) fn vm_function(&mut self) -> Result<Binding> {
         let mut params = Vec::new();
         while !self.eat(")") {
             let name = self.vm_symbol(true)?;
@@ -133,7 +133,11 @@ impl<'a> Parser<'a> {
         let Binding::Function(function) = &self.bindings[slot].1 else {
             unreachable!()
         };
-        if args.len() != function.params.len() {
+        let arity = function
+            .typed
+            .as_ref()
+            .map_or(function.params.len(), |(sig, _)| sig.arity());
+        if args.len() != arity {
             return Err(self.error(
                 Error::Validation,
                 format!("invalid argument count for WITH function {name:?}"),
@@ -197,9 +201,9 @@ impl<'a> Parser<'a> {
         // at the first body token, never at the preceding equals sign.
         let span = self.current().start..self.current().end;
         self.charge(function.params.len() + 1)?;
-        for (i, &param) in function.params.iter().enumerate() {
+        for (i, param) in function.params.drain(..).enumerate() {
             let binding = match &types {
-                Some(types) => Binding::Parameter(self.vm_value(span.clone(), param, types[i])?),
+                Some(types) => Binding::Parameter(self.vm_value(span.clone(), &param, types[i])?),
                 None => Binding::UnresolvedParameter(function.body.start),
             };
             self.bindings.push((param, binding));
@@ -221,8 +225,10 @@ impl<'a> Parser<'a> {
                 })
                 .collect()
         });
-        function.typed = Some((Signature::inferred(&function.params, types), body));
-        self.bindings.truncate(slot);
+        // Move the decoded names into the shared signature. No parameter
+        // copy or separate symbol table survives the first call.
+        let names = self.bindings.drain(slot..).map(|(name, _)| name).collect();
+        function.typed = Some((Signature::inferred(names, types), body));
         self.bindings.append(&mut caller);
         self.index = resume;
         Ok(kind)

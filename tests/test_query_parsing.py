@@ -1768,6 +1768,20 @@ def test_edited_label_lists_revalidate_forwarding_and_share_the_definition():
             query.replace_at([2, 0], Q.parse(bad, "metricsql"))
 
 
+def test_mixed_calls_validate_every_symbolic_label_list_on_edit():
+    query = Q.parse('WITH(f(x,k)=x + on(k) x) f("s",job)+f(up,(job,zone))', "metricsql")
+    edited = query.replace_at([1, 1, 1, 1], Q.from_metric("region"))
+    assert edited.at_path([0]).shares_node(query.at_path([0]))
+    assert edited.at_path([1, 0]).shares_node(query.at_path([1, 0]))
+    assert edited.at_path([1, 1, 1, 0]).shares_node(query.at_path([1, 1, 1, 0]))
+    assert "(job, region)" in edited.build()
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="WITH modifier"):
+        edited.replace_at([1, 0, 1], Q.parse("abs(up)"))
+    with pytest.raises(ValueError, match="WITH modifier"):
+        edited.replace_at([1, 1, 1, 0], Q.parse('up{job="api"}'))
+
+
 def test_rebuilt_join_retains_the_label_parameter_and_checks_its_scope():
     query = Q.parse("WITH (f(x)=up + on(x) down) f(job)", "metricsql")
     edited = query.replace_at([0, 0, 1], Q.from_metric("other"))

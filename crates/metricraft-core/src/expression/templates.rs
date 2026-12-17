@@ -373,11 +373,16 @@ impl<'a> TypeChecks<'a> {
 // Parsing and rebinding a selector must agree on which names can be
 // read back as references. In particular, Inf and NaN lex as numbers.
 pub(super) fn parsed_symbol(name: &str) -> bool {
-    !name.is_empty()
-        && !name
+    !name.is_empty() && !matches!(name.to_ascii_lowercase().as_str(), "inf" | "nan" | "with")
+}
+
+// VM accepts these runes inside quoted parameter identifiers. They have
+// no bare spelling because the identifier lexer reads only four hex digits.
+pub(super) fn quoted_only(name: &str) -> bool {
+    !name.is_ascii()
+        && name
             .chars()
             .any(|c| c as u32 > 0xffff && !super::parser::names::printable(c))
-        && !matches!(name.to_ascii_lowercase().as_str(), "inf" | "nan" | "with")
 }
 
 pub(super) fn symbol(name: &str) -> bool {
@@ -423,6 +428,12 @@ impl Template {
         use Part::*;
         match self {
             Self::Reference(name, args, kind) => {
+                if *kind == ReferenceKind::ParsedValue && quoted_only(name) {
+                    emit(Text("{__name__="));
+                    emit(Quoted(name));
+                    emit(Text("}"));
+                    return;
+                }
                 // An escaped aggregate name was parsed as a template call.
                 // Preserve that distinction from a native aggregation.
                 if matches!(kind, ReferenceKind::InferredCall | ReferenceKind::ValueCall)
@@ -475,7 +486,11 @@ impl Template {
                             if j > 0 {
                                 emit(Text(", "));
                             }
-                            emit(Symbol(param));
+                            emit(if quoted_only(param) {
+                                ShadowLabel(param)
+                            } else {
+                                Symbol(param)
+                            });
                         }
                         emit(Text(") = "));
                         emit(Parameters(params, value));

@@ -656,6 +656,12 @@ decode to `a-b`. A second parameter spelled `a\-b` would be a duplicate.
 MetricsQL requires plain identifiers in matcher values and windows,
 so use a simple name such as `jobName` or `window` in those positions.
 
+Some quoted parameters contain a non-printable Unicode character above
+U+FFFF. MetricsQL has no unquoted spelling for that character. MetriCraft
+keeps the name quoted in the declaration, modifier lists and shared filters.
+For metric references, the renderer places an exact `__name__` matcher
+in each selector alternative. All branches still share one parameter.
+
 **Unreleased.** MetricsQL reads grouping and matching labels as identifiers,
 including inside quotes. In `sum by ("\n","a\x0ab")(up)` the first name is
 the letter `n` and the second contains a newline. Both `\u` and `\U` read

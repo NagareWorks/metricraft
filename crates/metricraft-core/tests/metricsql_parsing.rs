@@ -1404,12 +1404,34 @@ fn keep_names_preserves_template_calls_in_their_original_scope() {
 }
 
 #[test]
+fn quoted_only_parameter_names_survive_each_reference_position() {
+    let name = "a\u{f0000}";
+    for (body, argument) in [
+        ("up".to_owned(), "up"),
+        (format!("sum by (\"{name}\")(up)"), "job"),
+        (format!("up{{\"{name}\"}}"), r#"{job="api"}"#),
+        (
+            format!("{{__name__=\"{name}\",job=\"api\" or zone=\"eu\"}}"),
+            "up",
+        ),
+    ] {
+        let expr = parse(&format!("WITH (f(\"{name}\")={body}) f({argument})"));
+        let text = expr.build(Mode::MetricsQl).unwrap();
+        assert!(text.contains(name));
+        assert_eq!(
+            expr.complexity_for(Mode::MetricsQl).output_bytes,
+            text.len()
+        );
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    }
+}
+
+#[test]
 fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
     for source in [
         r#"WITH (x = {}) x{job="api"}"#,
         "WITH (x = job) sum by(x) (up)",
         "WITH (abs = up) ABS(other)",
-        "WITH (f(\"a\u{f0000}\")=up) f(up)",
     ] {
         assert_eq!(
             Expr::parse(source, Mode::MetricsQl).unwrap_err().kind,

@@ -731,6 +731,12 @@ WITH_EXPRESSIONS = [
     'WITH (on="x",s="c") s+(on)',
     'WITH (f("x")=x) f(up)',
     r'WITH (f("a\x2db")=a\-b) f(up)+f(down)',
+    'WITH (f("a\U000f0000")=up) f(up)',
+    'WITH (f("a\U000f0000")=sum by ("a\U000f0000")(up)) f(job)',
+    'WITH (f("a\U000f0000")=up{"a\U000f0000"}) f({job="x"})',
+    'WITH (f("a\U000f0000")={__name__="a\U000f0000"}) f("text")',
+    'WITH (f("a\U000f0000")={__name__="a\U000f0000",job="x" or zone="eu"}) f(up)',
+    'WITH (f("a\U000f0000")={__name__="a\U000f0000" or zone="eu"}) f(up)',
     r'WITH (f("a\-b")=a\-b) f(up)',
     r'WITH (f("a\x00")=a\x00) f(up)',
     r'WITH (f("a\n")=an) f(up)',
@@ -1059,6 +1065,7 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (f("a\U000f0000")=up{job={__name__="a\U000f0000"}}) f("api")',
     r'sum by ("\ufffd")(up)', r'up + on ("😀") down', r'sum by ("\x")(up)',
     'WITH (f(x)=abs(x)) f(up)+f("s",2)',
     'ALIAS(up,"x") keep_metric_names', 'RU(free,total)', 'TTF(up)', 'RANGE_MEDIAN(up)',
@@ -1581,6 +1588,10 @@ def check_results(client, start, report, compare):
         ('scalar("1.25")', [({}, 1.25)]),
         ('sgn("s")', [({}, 0)]),
         (r'WITH (f("a\x2db")=a\-b) sum(f(mc_temperature))', [({}, 40)]),
+        ('WITH (f("a\U000f0000")={__name__="a\U000f0000",job="api"}) sum(f(mc_temperature))',
+         [({}, 30)]),
+        ('WITH (f("a\U000f0000")=mc_temperature{"a\U000f0000"}) sum(f({job="worker"}))',
+         [({}, 10)]),
         (r'WITH (f("a\x00")=a\x00) sum(f(mc_temperature))', [({}, 40)]),
         (r'{__name__="\xff" or job="api"}', []),
         (r'WITH (s="\xff") {__name__=s+"b"}', []),

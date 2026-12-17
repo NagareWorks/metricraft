@@ -132,7 +132,7 @@ pub(super) fn lex(
         } else if mode == Mode::MetricsQl
             && (c == '\\' || super::names::start(c, true) || c == ':' && brackets == 0)
         {
-            let (end, decoded) = super::names::vm_word(source, start, brackets == 0, false)?;
+            let (end, decoded) = super::names::vm_word(source, start, brackets == 0)?;
             pos = end;
             match decoded {
                 Some(s) => Value::Escaped(s),

@@ -352,7 +352,7 @@ impl Expr {
             }
             "metric" => {
                 arity(0)?;
-                if !valid_name(a) {
+                if a.is_empty() || (parsed != Some(Mode::MetricsQl) && !valid_name(a)) {
                     return Err(format!("invalid metric name: {a:?}"));
                 }
                 Ok(Self::new(

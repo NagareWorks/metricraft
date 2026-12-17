@@ -1,5 +1,5 @@
 //! Persistent selectors. Adding a matcher shares the existing chain and name.
-use super::{identifier, quote_len, valid_name, Result};
+use super::{identifier, quote_len, valid_name, Mode, Result};
 use std::sync::Arc;
 
 // VM treats an empty earlier name as unset, but a later empty name
@@ -23,7 +23,8 @@ pub(super) struct Matcher {
     pub label: Box<[u8]>,
     pub op: &'static str,
     pub value: Box<[u8]>,
-    pub bytes: usize,
+    bytes: usize,
+    vm_bytes: usize,
     pub count: usize,
     pub excludes_empty: bool,
     has_name_filter: bool,
@@ -38,14 +39,10 @@ impl Selector {
     }
 
     pub fn with_matcher(&self, label: &str, op: &str, value: &str) -> Result<Self> {
-        self.with_value(label, op, value.as_bytes())
-    }
-
-    pub fn with_value(&self, label: &str, op: &str, value: &[u8]) -> Result<Self> {
         if !valid_name(label) {
             return Err("invalid label name".into());
         }
-        self.with_fields(label.as_bytes(), op, value)
+        self.with_fields(label.as_bytes(), op, value.as_bytes())
     }
 
     pub fn with_fields(&self, label: &[u8], op: &str, value: &[u8]) -> Result<Self> {
@@ -84,20 +81,26 @@ impl Selector {
         };
         let excludes_empty =
             own_excludes_empty || self.matchers.as_ref().is_some_and(|m| m.excludes_empty);
-        let bytes = match std::str::from_utf8(label) {
-            Ok(name) if identifier(name, false) => name.len(),
-            Ok(name) => quote_len(name),
-            Err(_) => super::render::byte_string_len(label),
-        }
-        .saturating_add(op.len())
-        .saturating_add(text.map_or_else(|| super::render::byte_string_len(value), quote_len));
-        let (bytes, count) = match &self.matchers {
-            Some(previous) => (
-                bytes.saturating_add(1).saturating_add(previous.bytes),
-                previous.count.saturating_add(1),
-            ),
-            None => (bytes, 1),
+        // Cache each chain total. Extending either dialect stays O(1) in
+        // the number of matchers already shared with the original selector.
+        let (prom, vm) = match std::str::from_utf8(label) {
+            Ok(name) => super::render::selector_label_sizes(name),
+            Err(_) => {
+                let size = super::render::byte_string_len(label);
+                (size, size)
+            }
         };
+        let suffix = op
+            .len()
+            .saturating_add(text.map_or_else(|| super::render::byte_string_len(value), quote_len));
+        let mut bytes = prom.saturating_add(suffix);
+        let mut vm_bytes = vm.saturating_add(suffix);
+        let mut count = 1;
+        if let Some(previous) = &self.matchers {
+            bytes = bytes.saturating_add(1).saturating_add(previous.bytes);
+            vm_bytes = vm_bytes.saturating_add(1).saturating_add(previous.vm_bytes);
+            count = previous.count.saturating_add(1);
+        }
         Ok(Self {
             name: self.name.clone(),
             matchers: Some(Arc::new(Matcher {
@@ -106,6 +109,7 @@ impl Selector {
                 op,
                 value: value.into(),
                 bytes,
+                vm_bytes,
                 count,
                 excludes_empty,
                 has_name_filter: label == b"__name__" || self.has_name_filter(),
@@ -123,27 +127,37 @@ impl Selector {
         !self.name.is_empty() || self.matchers.as_ref().is_some_and(|m| m.excludes_empty)
     }
 
-    pub fn body_bytes(&self) -> usize {
+    fn matcher_bytes(&self, mode: Mode) -> usize {
+        self.matchers.as_ref().map_or(0, |m| match mode {
+            Mode::PromQl => m.bytes,
+            Mode::MetricsQl => m.vm_bytes,
+        })
+    }
+
+    pub fn body_bytes(&self, mode: Mode) -> usize {
         let metric = if self.name.is_empty() {
             0
         } else {
             9usize.saturating_add(quote_len(&self.name))
         };
         metric
-            .saturating_add(self.matchers.as_ref().map_or(0, |m| m.bytes))
+            .saturating_add(self.matcher_bytes(mode))
             .saturating_add(usize::from(metric > 0 && self.matchers.is_some()))
     }
 
-    pub fn output_bytes(&self) -> usize {
-        let matcher_bytes = self.matchers.as_ref().map_or(0, |m| m.bytes);
-        if !self.name.is_empty() && identifier(&self.name, true) {
+    pub fn output_bytes(&self, mode: Mode) -> usize {
+        let matcher_bytes = self.matcher_bytes(mode);
+        if !self.name.is_empty()
+            && identifier(&self.name, true)
+            && !(mode == Mode::PromQl && self.has_name_filter())
+        {
             self.name.len().saturating_add(if self.matchers.is_some() {
                 matcher_bytes.saturating_add(2)
             } else {
                 0
             })
         } else {
-            self.body_bytes().saturating_add(2)
+            self.body_bytes(mode).saturating_add(2)
         }
     }
 }

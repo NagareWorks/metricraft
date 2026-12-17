@@ -943,6 +943,10 @@ SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
     'sum by(job,job)(up)',
     'sum without(zone,zone,job,zone)(up)',
     'sum by("job",job)(up)',
+    r'up{"\ufffd"="x","�"="y",""="z"}', r'up{a\ud800="x"}',
+    r'up{"\x00"="x" or "a\x0ab"!="y"}', r'up{\x09="x"}',
+    r'WITH (s="api") up{"a\x09"=s}', r'WITH (f(k)=up{"�"=k}) f("v")',
+    r'{"\ufffd"}', r'{"�"}', r'{""}', r'a\x00',
     r'sum by ("\x00", "\n")(up)', r'sum by (\x09)(up)',
     r'sum without ("\😀")(up)', r'sum by ("\U0001F600")(up)',
     r'up + on ("a\x0ab") group_left ("a�") down',
@@ -1449,17 +1453,10 @@ def check_generated(cases, env):
     results = native(sources, mode='metricsql')
     accepted = []
     for (name, source), (status, kind, text) in zip(cases, results):
-        # VM interprets this label escape as literal text. Its identifier
-        # decoder uses U+FFFD as an error sentinel. Never retarget the label.
-        if name == 'extension_replacement_character':
-            if r'"\ufffd"=' not in source or (status, kind) != ('err', 'Syntax'):
-                raise AssertionError((name, source, status, kind, text))
-        elif status != 'ok':
+        if status != 'ok':
             raise AssertionError((name, source, kind, text))
-        else:
-            accepted.append((name, source, text))
+        accepted.append((name, source, text))
 
-    # Include the rejected input in the upstream builder checks too.
     upstream = oracle(sources + [text for _, _, text in accepted], env)
     originals = {}
     for (name, source), result in zip(cases, upstream):
@@ -1469,8 +1466,7 @@ def check_generated(cases, env):
     for (name, source, text), result in zip(accepted, upstream[len(sources):]):
         if not result['ok'] or result['expanded'] != originals[source]:
             raise AssertionError((name, source, text, originals[source], result))
-    print('Generated MetricsQL via Python: {} equivalent, rejected identifiers: {}.'.format(
-        len(accepted), len(cases) - len(accepted)))
+    print('Generated MetricsQL via Python: {} equivalent.'.format(len(accepted)))
 
 
 def check(env):
@@ -1514,6 +1510,8 @@ def check_results(client, start, report, compare):
         (r'WITH (f(a,b)=mc_temperature{job=~a+b}) sum(f("worker|\xc3","\xa9"))', [({}, 10)]),
         ('WITH (s=WITH(p="api") p) sum(mc_temperature{job=~s})', [({}, 30)]),
         ('WITH (t=end()) sum(mc_temperature @ t)', [({}, 40)]),
+        (r'sum(mc_temperature{"\x09"!="x"})', [({}, 40)]),
+        (r'WITH (s="x") sum(mc_temperature{"�"!=s})', [({}, 40)]),
         (r'sum by ("\x00")(mc_temperature)', [({}, 40)]),
         (r'sum without ("\😀",job,instance)(mc_temperature)', None),
         ('sum by(job,job)(mc_temperature)', [({'job': 'api'}, 30), ({'job': 'worker'}, 10)]),

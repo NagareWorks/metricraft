@@ -657,9 +657,15 @@ four hex digits. To start with a printable symbol outside the BMP, use
 The pinned decoder treats `\ufffd` as a failed escape. It rejects that
 prefix and keeps it literal after a valid first character. An escaped
 surrogate decodes to U+FFFD. The renderer preserves that spelling at the
-start of a name and writes U+FFFD directly elsewhere. Quoted selector
-labels and WITH names still have separate restrictions on control characters
-and U+FFFD.
+start of a name and writes U+FFFD directly elsewhere.
+
+**Unreleased.** A quoted selector label can be empty or start with any
+character. In `up{"\ufffd"="x","�"="y","a\x0ab"="\ufffd"}` the first label
+contains the literal backslash and text `ufffd`. The second label is U+FFFD.
+The third contains a newline and its value is U+FFFD. The selector keeps
+all three distinct through edits. The renderer uses each dialect's escaping
+rules and checks the encoded byte length. Builder methods still validate
+label names before adding a new filter.
 
 The parser accepts selectors, ordinary strings,
 numeric scalars, supported function calls (including implicit rollup windows

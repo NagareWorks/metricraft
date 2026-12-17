@@ -71,6 +71,7 @@ pub(super) enum Part<'a> {
     Selector(&'a Selector),
     InfoLabels(&'a Selector),
     SelectorBody(&'a Selector),
+    SelectorLabel(&'a str),
     SelectorInside(&'a Expr),
     SelectorFilter(&'a super::Extra),
     EndSelectorFilter,
@@ -126,13 +127,13 @@ fn labels<'a>(values: &'a [super::ModifierLabel], emit: &mut impl FnMut(Part<'a>
 
 // VM unescapes identifiers separately from string values. A short escape
 // such as '\n' names the letter n. Encode control characters as hex.
-fn write_vm_modifier(s: &str, out: &mut impl Write) -> fmt::Result {
+fn write_vm_identifier(s: &str, modifier: bool, out: &mut impl Write) -> fmt::Result {
     if identifier(s, false) {
         return out.write_str(s);
     }
     out.write_char('"')?;
     for (i, c) in s.chars().enumerate() {
-        if i == 0 && c != ':' && !super::parser::names::start(c, true) {
+        if modifier && i == 0 && c != ':' && !super::parser::names::start(c, true) {
             // The prefix must be an identifier start or one decoded escape.
             // VM reads exactly four hex digits. Its decoder maps an escaped
             // surrogate to U+FFFD but treats the escape for FFFD as invalid.
@@ -153,12 +154,31 @@ fn write_vm_modifier(s: &str, out: &mut impl Write) -> fmt::Result {
     out.write_char('"')
 }
 
+pub(super) fn selector_label_sizes(name: &str) -> (usize, usize) {
+    if identifier(name, false) {
+        return (name.len(), name.len());
+    }
+    let mut vm = Count(0);
+    write_vm_identifier(name, false, &mut vm).unwrap();
+    (quote_len(name), vm.0)
+}
+
+fn write_selector_label(name: &str, mode: Mode, out: &mut String) {
+    if mode == Mode::MetricsQl {
+        write_vm_identifier(name, false, out).unwrap();
+    } else if identifier(name, false) {
+        out.push_str(name);
+    } else {
+        quote(name, out);
+    }
+}
+
 fn label_size(s: &str, mode: Mode) -> usize {
     if identifier(s, false) {
         s.len()
     } else if mode == Mode::MetricsQl {
         let mut count = Count(0);
-        write_vm_modifier(s, &mut count).unwrap();
+        write_vm_identifier(s, true, &mut count).unwrap();
         count.0
     } else if let Some(first) = s
         .chars()
@@ -179,7 +199,7 @@ fn write_label(s: &str, out: &mut String, mode: Mode) -> Result<()> {
         {
             return Err("unrepresentable first character in MetricsQL modifier label".into());
         }
-        write_vm_modifier(s, out).unwrap();
+        write_vm_identifier(s, true, out).unwrap();
     } else if identifier(s, false) {
         out.push_str(s);
     } else if let Some(first) = s
@@ -643,21 +663,17 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
             }
             Part::SelectorFilter(super::Extra::Matcher(source, label, op, value, count, _)) => {
                 let (_, empty) = super::syntax::selector_counts(source).unwrap();
-                let label_bytes = if identifier(label, false) {
-                    label.len()
-                } else {
-                    quote_len(label)
-                };
-                let size = |value_bytes| {
+                let (prom_label, vm_label) = selector_label_sizes(label);
+                let size = |label_bytes: usize, value_bytes| {
                     label_bytes
                         .saturating_add(op.len())
                         .saturating_add(value_bytes)
                         .saturating_mul(*count)
                         .saturating_add(count.saturating_sub(empty))
                 };
-                vm_bytes = Some(size(value.0.vm_output_bytes));
+                vm_bytes = Some(size(vm_label, value.0.vm_output_bytes));
                 (
-                    size(value.0.complexity.output_bytes),
+                    size(prom_label, value.0.complexity.output_bytes),
                     value.0.complexity.expanded_nodes.saturating_mul(*count),
                 )
             }
@@ -709,10 +725,13 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
                 )
             }
             Part::SelectorInside(expr) => match &expr.0.kind {
-                Kind::Selector(s) => (
-                    s.body_bytes(),
-                    s.matchers.as_ref().map_or(0, |m| m.count).saturating_add(1),
-                ),
+                Kind::Selector(s) => {
+                    vm_bytes = Some(s.body_bytes(Mode::MetricsQl));
+                    (
+                        s.body_bytes(Mode::PromQl),
+                        s.matchers.as_ref().map_or(0, |m| m.count).saturating_add(1),
+                    )
+                }
                 _ => {
                     vm_bytes = Some(expr.0.vm_output_bytes.saturating_sub(2));
                     (
@@ -721,24 +740,25 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
                     )
                 }
             },
-            Part::SelectorBody(selector) => (
-                selector.body_bytes(),
-                selector
-                    .matchers
-                    .as_ref()
-                    .map_or(0, |m| m.count)
-                    .saturating_add(1),
-            ),
-            Part::Selector(selector) | Part::InfoLabels(selector) => {
-                let size = selector.output_bytes();
-                let prom = if selector.has_name_filter() && !selector.name.is_empty() {
-                    vm_bytes = Some(size);
-                    selector.body_bytes().saturating_add(2)
-                } else {
-                    size
-                };
-                (prom, selector.matchers.as_ref().map_or(0, |m| m.count))
+            Part::SelectorBody(selector) => {
+                vm_bytes = Some(selector.body_bytes(Mode::MetricsQl));
+                (
+                    selector.body_bytes(Mode::PromQl),
+                    selector
+                        .matchers
+                        .as_ref()
+                        .map_or(0, |m| m.count)
+                        .saturating_add(1),
+                )
             }
+            Part::Selector(selector) | Part::InfoLabels(selector) => {
+                vm_bytes = Some(selector.output_bytes(Mode::MetricsQl));
+                (
+                    selector.output_bytes(Mode::PromQl),
+                    selector.matchers.as_ref().map_or(0, |m| m.count),
+                )
+            }
+            Part::SelectorLabel(_) => unreachable!("included in selector filter cost"),
             Part::Matcher(_) => unreachable!("matcher frames are emitted only by the renderer"),
             Part::RestoreSelectorFilters => {
                 unreachable!("filter frames are emitted only by the renderer")
@@ -868,6 +888,7 @@ pub(super) fn emit(
                 out.push('(');
             }
             Part::Quoted(s) => quote(s, &mut out),
+            Part::SelectorLabel(name) => write_selector_label(name, mode, &mut out),
             Part::ByteString(bytes) => quote_bytes(bytes, &mut out),
             Part::LabelParameter(reference) => {
                 checks.label_parameter(&scopes, reference)?;
@@ -988,10 +1009,7 @@ pub(super) fn emit(
                     }
                 }
                 match std::str::from_utf8(&matcher.label) {
-                    Ok(name) if identifier(name, false) => out.push_str(name),
-                    Ok(name) if mode == Mode::PromQl || super::valid_name(name) => {
-                        quote(name, &mut out)
-                    }
+                    Ok(name) => write_selector_label(name, mode, &mut out),
                     Err(_) if mode == Mode::PromQl => quote_bytes(&matcher.label, &mut out),
                     _ => return Err("invalid MetricsQL selector label".into()),
                 }

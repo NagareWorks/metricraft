@@ -192,11 +192,7 @@ impl Extra {
         let Self::Matcher(_, label, op, value, ..) = self else {
             unreachable!()
         };
-        emit(if super::identifier(label, false) {
-            Text(label)
-        } else {
-            Quoted(label)
-        });
+        emit(SelectorLabel(label));
         emit(Text(op));
         emit(SelectorValue(value));
     }
@@ -545,7 +541,7 @@ pub(super) fn check_bound_names<'a>(
 }
 
 fn make_matcher(label: &str, op: &str, args: &[Expr], mode: MatcherMode) -> Result<Expr> {
-    if !super::valid_name(label)
+    if (mode != MatcherMode::Bound && !super::valid_name(label))
         || args.len() != 2
         || args[1].0.ty != Type::String
         || selector_counts(&args[0]).is_none()

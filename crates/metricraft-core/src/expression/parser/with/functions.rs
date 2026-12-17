@@ -79,13 +79,19 @@ impl<'a> Parser<'a> {
         let Some(slot) = self.vm_binding(name)? else {
             return Ok(None);
         };
-        let call = self.vm_template_at(slot, start, name, depth)?;
-        // VM discards this suffix during substitution. It must never
-        // silently attach to an enclosing binary expression instead.
-        if call.is_some() && self.is("keep_metric_names") {
-            return Err(self.error(Error::Unsupported, "keep_metric_names on a WITH call"));
+        let Some(mut call) = self.vm_template_at(slot, start, name, depth)? else {
+            return Ok(None);
+        };
+        if self.eat("keep_metric_names") {
+            // A bare value cannot own the suffix. Preserve the original
+            // parentheses while resolving the same lexical value as before.
+            if !call.template_suffix_target() {
+                self.charge(1 + name.len())?;
+                call = ReferenceKind::ValueCall.reference(name, Vec::new(), call.0.ty);
+            }
+            call = self.apply(start, "keep_metric_names", "", "", &[call])?;
         }
-        Ok(call)
+        Ok(Some(call))
     }
 
     pub(in super::super) fn vm_template_at(

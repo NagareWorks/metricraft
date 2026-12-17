@@ -526,7 +526,8 @@ impl Expr {
                 let vm = parsed == Some(Mode::MetricsQl);
                 let operation = matches!(target.kind, Kind::Call(..) | Kind::Binary(..))
                     || vm && matches!(&target.kind, Kind::Unary(sign, _) if sign == "-");
-                if !operation || !(target.ty == Type::Instant || vm && target.ty == Type::Scalar) {
+                let numeric = target.ty == Type::Instant || vm && target.ty == Type::Scalar;
+                if !(operation && numeric || vm && args[0].template_suffix_target()) {
                     return Err(
                         "keep_metric_names requires a vector function or binary operation".into(),
                     );

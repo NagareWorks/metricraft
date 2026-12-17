@@ -198,9 +198,15 @@ but `up offset ((NaN)^0)` evaluates with a one-second offset. Windows,
 steps, timestamps and new builder offsets still require finite values.
 
 The parser rejects non-UTF-8 bytes in strings.
-Regex validation currently supports a
-conservative RE2 subset: empty quoted blocks, leading-zero repetition counts,
-Unicode properties beyond general categories, nested or ambiguous bracket classes,
+
+**Unreleased.** RE2 treats `a{01}` as literal text and `\12` as an octal
+escape. An empty quoted block can change which operator a quantifier
+modifies. For example, `a+\Q\E?` matches the empty string, while `a+?`
+requires at least one `a`. The selector check uses these rules and keeps
+the original pattern when rendering the query.
+
+Regex validation still has a conservative RE2 subset. Unicode properties
+beyond general categories, nested or ambiguous bracket classes,
 and patterns beyond the regex compiler's syntax or limits
 are rejected without replacing or escaping their meaning. Matcher text is
 preserved. These limits are tested against the pinned upstream parser.

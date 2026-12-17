@@ -20,13 +20,13 @@ def test_info_data_label_selector_exception_does_not_leak():
             query.build("promql", experimental_functions=True)
 
 
-@pytest.mark.parametrize("pattern", [r"\141", r"\0", r"\07", r"[\141-\143]", r"\Q\141\E"])
+@pytest.mark.parametrize("pattern", [r"\141", r"\0", r"\07", r"\12", r"[\141-\143]", r"\Q\141\E"])
 def test_unnamed_re2_octal_matchers_keep_the_original_pattern(pattern):
     query = Q.from_labels().where_regex("job", pattern)
     assert query.build("promql") == '{job=~' + json.dumps(pattern) + '}'
 
 
-@pytest.mark.parametrize("pattern", [r"\1", r"\12"])
+@pytest.mark.parametrize("pattern", [r"\1", r"\7", r"\18"])
 def test_re2_backreferences_are_not_mistaken_for_octal(pattern):
     with pytest.raises(ValueError, match="regex"):
         Q.from_labels().where_regex("job", pattern)

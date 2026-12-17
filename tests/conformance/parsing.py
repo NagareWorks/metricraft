@@ -11,6 +11,17 @@ ROOT = Path(__file__).resolve().parents[2]
 PROMQL_FEATURES = ("promql-experimental-functions",) + FEATURES
 FLAGS = "--enable-feature=" + ",".join(PROMQL_FEATURES)
 POSITIVE = [
+    r'{job!~`a{1000}\Q\E{0}\Q\E{2}`}', r'up{job=~`a{1000}\Q\E{0,0}\Q\E{2}`}',
+    r'up{job=~`((a{1000}){0}){1000}`}',
+    r'up{job=~`\Q\E`}', r'up{job=~`\Q`}', r'{job!~`a+\Q\E?`}',
+    r'up{job=~`a*\Q\E*`}', r'up{job=~`a+\Q\E??`}',
+    '{job=~"a{00}"}', 'up{job=~"a{01}"}', 'up{job=~"a{0,01}"}',
+    'up{job=~"a{01,2}"}', 'up{job=~"a{00,}"}', 'up{job=~"a{00,01}"}',
+    'up{job=~"a{01}*"}',
+    r'up{job=~`\12`}',
+    r'{job=~`[\12\77]`}', r'up{job=~`\Q{0}\E`}', r'up{job=~`a+\Q\E{2}`}',
+    r'{job!~`a\Q\E?`}', r'{job=~`a{2,01}`}', r'{job=~`a{,2}`}',
+    r'up{job=~`\p{L}{01}`}', r'up{job=~`\x{0041}{00}`}',
     'up offset NaN', 'up offset +NAN',
     'up offset -nan', 'up offset --NaN',
     'up offset NaN + 1', 'up offset -NaN @ start()',
@@ -87,6 +98,12 @@ POSITIVE = [
     r'up{job=~`\p{L}+`}', r'up{job=~`\Qapi.+\E`}', r'up{job=~`\141`}',
 ]
 NEGATIVE = [
+    r'up{job=~`a{1000}\Q\E{0,}\Q\E{2}`}', r'up{job=~`a{1001}\Q\E{0}`}',
+    r'up{job=~`a{500}\Q\E{3}\Q\E{0}`}',
+    r'{job=~`\Q\E`}', r'{job!~`a+\Q\E+`}', r'up{job=~`\Q\E?`}',
+    r'up{job=~`a+\Q\E?*`}', r'up{job=~`a{2}\Q\E{501}`}', r'up{job=~`\7`}',
+    r'up{job=~`\x\Q\E41`}', r'up{job=~`\x{4\Q\E1}`}', r'up{job=~`\p{\Q\EL}`}',
+    r'up{job=~`(?i\Q\E:x)`}', r'up{job=~`(?P<\Q\En>a)`}',
     'up offset Inf', 'up offset -Inf',
     'up offset (Inf)', 'up @ NaN',
     'up[NaN]', 'up[(NaN)]',
@@ -134,12 +151,6 @@ NEGATIVE = [
     r'up{job=~`\u0061`}', 'up[]', 'up[:]', r'up{job="\ud800"}', 'up\v+other',
 ]
 UNSUPPORTED = [
-    r'up{job=~`\Q\E`}', r'up{job=~`\Q`}', r'{job!~`a+\Q\E?`}',
-    r'up{job=~`a*\Q\E*`}', r'up{job=~`a+\Q\E??`}',
-    '{job=~"a{00}"}', 'up{job=~"a{01}"}', 'up{job=~"a{0,01}"}',
-    'up{job=~"a{01,2}"}', 'up{job=~"a{00,}"}', 'up{job=~"a{00,01}"}',
-    'up{job=~"a{01}*"}',
-    r'up{job=~`\12`}',
     r'up{job=~`(?ii)a`}', r'up{job=~`(?P<x>a)(?P<x>b)`}',
     r'up{job="\xff"}', r'up{job=~"[a&&b]"}', r'up{job=~`\p{Greek}`}',
 ]
@@ -258,6 +269,9 @@ def check_names(directory):
 def check_results(directory):
     samples = lambda labels, value: [{"labels": labels, "value": value}]
     cases = [
+        (r'sum(requests_total{instance=~`a{01}|b`})', samples("{}", 1200)),
+        (r'sum(requests_total{instance=~`a+\Q\E?`})', samples("{}", 600)),
+        (r'sum(requests_total{instance=~`a|\77`})', samples("{}", 600)),
         ('requests_total offset NaN', []),
         ('sum(requests_total offset ((NaN)^0))', samples("{}", 1620)),
         ('sum(requests_total anchored)', samples("{}", 1800)),

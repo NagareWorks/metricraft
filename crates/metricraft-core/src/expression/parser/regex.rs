@@ -1,4 +1,5 @@
 //! Validate the supported RE2 subset without rewriting the stored matcher.
+mod translate;
 use super::ParseErrorKind::{self, Unsupported, Validation};
 use regex_syntax::ast::{self, Ast};
 type Result = std::result::Result<(), (ParseErrorKind, &'static str)>;
@@ -18,76 +19,26 @@ pub(in crate::expression) fn append(
     Ok(())
 }
 
+pub(in crate::expression) fn matches_empty(pattern: &str) -> super::super::Result<bool> {
+    let translated = translate::translate(pattern)
+        .map_err(|(_, message)| format!("invalid selector regex: {message}"))?;
+    let re =
+        regex::Regex::new(&translated.text).map_err(|e| format!("invalid selector regex: {e}"))?;
+    Ok(re.is_match(""))
+}
+
 pub(in crate::expression) fn validate(pattern: &str) -> Result {
-    let mut chars = pattern.chars().peekable();
-    let mut quoted = false;
-    let mut in_class = false;
-    // A leading ] (also after ^) is literal; POSIX [:...:] has its own closing ].
-    // 0 = after [, 1 = after [^, 2 = after a class atom.
-    let mut class_start = 0;
-    let mut posix_class = false;
-    while let Some(c) = chars.next() {
-        if quoted {
-            if c == '\\' && chars.peek() == Some(&'E') {
-                chars.next();
-                quoted = false;
-            }
-            continue;
-        }
-        if c != '\\' {
-            match c {
-                '[' if !in_class => {
-                    in_class = true;
-                    class_start = 0;
-                }
-                '[' if in_class && chars.peek() == Some(&':') => {
-                    posix_class = true;
-                    class_start = 2;
-                }
-                ':' if posix_class && chars.peek() == Some(&']') => {
-                    chars.next();
-                    posix_class = false;
-                }
-                '^' if in_class && class_start == 0 => class_start = 1,
-                ']' if in_class && !posix_class && class_start == 2 => in_class = false,
-                _ if in_class => class_start = 2,
-                _ => {}
-            }
-            continue;
-        }
-        match chars.next() {
-            Some('Q') if in_class => {
-                return Err((
-                    Validation,
-                    "RE2 quoting is not allowed inside character classes",
-                ))
-            }
-            Some('Q') => {
-                let mut tail = chars.clone();
-                if chars.peek().is_none() || (tail.next() == Some('\\') && tail.next() == Some('E'))
-                {
-                    return Err((Unsupported, "empty RE2 quoted blocks can change repetition binding and are not supported"));
-                }
-                quoted = true;
-            }
-            Some('1'..='7') if !chars.peek().is_some_and(|c| matches!(c, '0'..='7')) => {
-                return Err((Validation, "RE2 does not support backreferences"))
-            }
-            _ => {}
-        }
-        if in_class {
-            class_start = 2;
-        }
-    }
-    let translated = super::super::selector::unquote_re2(pattern);
-    let tree = ast::parse::Parser::new().parse(&translated).map_err(|_| {
-        (
-            Unsupported,
-            "matcher regex is outside the supported RE2 subset",
-        )
-    })?;
-    check(&tree, &translated, 1)?;
-    regex::Regex::new(&translated).map_err(|_| {
+    let translated = translate::translate(pattern)?;
+    let tree = ast::parse::Parser::new()
+        .parse(&translated.text)
+        .map_err(|_| {
+            (
+                Unsupported,
+                "matcher regex is outside the supported RE2 subset",
+            )
+        })?;
+    check(&tree, &translated.boundaries, 1)?;
+    regex::Regex::new(&translated.text).map_err(|_| {
         (
             Unsupported,
             "matcher regex exceeds supported syntax or compilation limits",
@@ -96,7 +47,7 @@ pub(in crate::expression) fn validate(pattern: &str) -> Result {
     Ok(())
 }
 
-fn check(tree: &Ast, source: &str, repetitions: u32) -> Result {
+fn check(tree: &Ast, boundaries: &[usize], repetitions: u32) -> Result {
     match tree {
         Ast::Flags(value) => flags(&value.flags)?,
         Ast::Group(group) => {
@@ -115,30 +66,26 @@ fn check(tree: &Ast, source: &str, repetitions: u32) -> Result {
             if let Some(value) = group.flags() {
                 flags(value)?;
             }
-            check(&group.ast, source, repetitions)?;
+            check(&group.ast, boundaries, repetitions)?;
         }
         Ast::Repetition(rep) => {
             use ast::{RepetitionKind::Range, RepetitionRange::*};
-            if matches!(rep.op.kind, Range(_)) {
-                let text = &source[rep.op.span.start.offset..rep.op.span.end.offset];
-                if text.split(['{', ',', '}', '?']).any(|part| {
-                    part.len() > 1
-                        && part.starts_with('0')
-                        && part.bytes().all(|c| c.is_ascii_digit())
-                }) {
-                    return Err((Unsupported, "RE2 treats leading-zero repetition counts as literals; these patterns are not supported"));
-                }
-            }
             let count = match rep.op.kind {
-                Range(Exactly(n) | AtLeast(n) | Bounded(_, n)) => n,
-                _ => 1,
+                // RE2 stops multiplying through a zero maximum. Check the
+                // inner expression on its own. `{0,}` has no maximum.
+                Range(Exactly(0) | Bounded(0, 0)) => 1,
+                Range(Exactly(n) | AtLeast(n) | Bounded(_, n)) => {
+                    repetitions.saturating_mul(n.max(1))
+                }
+                _ => repetitions,
             };
-            let count = repetitions.saturating_mul(count.max(1));
             if count > 1000 {
                 return Err((Validation, "RE2 repeat count exceeds 1000"));
             }
-            check(&rep.ast, source, count)?;
-            if matches!(*rep.ast, Ast::Repetition(_)) {
+            check(&rep.ast, boundaries, count)?;
+            if matches!(*rep.ast, Ast::Repetition(_))
+                && boundaries.binary_search(&rep.op.span.start.offset).is_err()
+            {
                 return Err((
                     Validation,
                     "RE2 does not allow consecutive repetition operators",
@@ -147,12 +94,12 @@ fn check(tree: &Ast, source: &str, repetitions: u32) -> Result {
         }
         Ast::Concat(value) => {
             for child in &value.asts {
-                check(child, source, repetitions)?;
+                check(child, boundaries, repetitions)?;
             }
         }
         Ast::Alternation(value) => {
             for child in &value.asts {
-                check(child, source, repetitions)?;
+                check(child, boundaries, repetitions)?;
             }
         }
         Ast::Literal(value) => literal(value)?,

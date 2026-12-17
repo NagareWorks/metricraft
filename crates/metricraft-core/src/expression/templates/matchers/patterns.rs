@@ -76,7 +76,13 @@ pub(super) fn collect<'a>(
         match &term.0.kind {
             Kind::String(text) => out.push(Piece::Text(text.as_bytes())),
             Kind::ByteString(bytes) => out.push(Piece::Text(bytes)),
+            Kind::Parenthesized(_) => {
+                return Err("grouped strings cannot be substituted in string fragments".into())
+            }
             Kind::Binary(binary) if term.0.ty == super::super::Type::String => {
+                if binary.strings.grouped(&binary.rhs) {
+                    return Err("grouped strings cannot be substituted in string fragments".into());
+                }
                 budget.charge(2, 2, "computed string fragments exceed max_output_bytes")?;
                 computed = true;
                 pending.extend([(&binary.rhs, before, depth), (&binary.lhs, before, depth)]);

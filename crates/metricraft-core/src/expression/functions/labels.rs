@@ -33,7 +33,7 @@ pub(super) fn signature(name: &str) -> Option<Signature> {
 // Called only after arity and expression types have been checked.
 pub(super) fn validate(name: &str, args: &[Expr]) -> Result<()> {
     let label = |index: usize| -> Result<()> {
-        if matches!(&args[index].0.kind, Kind::String(value) if !valid_name(value)) {
+        if matches!(&args[index].ungrouped().0.kind, Kind::String(value) if !valid_name(value)) {
             return Err("invalid label name".into());
         }
         Ok(())

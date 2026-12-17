@@ -276,6 +276,16 @@ fn quote_len(s: &str) -> usize {
     })
 }
 impl Expr {
+    // Built-ins inspect literal arguments after grouping. Keep the original
+    // nodes on the tree for template substitution and shared edits.
+    fn ungrouped(&self) -> &Self {
+        let mut value = self;
+        while let Kind::Parenthesized(child) = &value.0.kind {
+            value = child;
+        }
+        value
+    }
+
     fn new(kind: Kind, ty: Type, required_mode: Option<Mode>) -> Self {
         let (complexity, vm_output_bytes) = render::complexity(&kind);
         Self(Arc::new(Node {

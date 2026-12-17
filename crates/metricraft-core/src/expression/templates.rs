@@ -86,8 +86,7 @@ pub(super) struct TypeChecks<'a> {
     captured_metric: Option<&'a str>,
     computed_metric: bool,
     filtered_metric: bool,
-    grouped_string: bool,
-    matcher_reference: bool,
+    pub(super) saw_string_group: bool,
     checked_patterns: HashSet<&'a str>,
     checked_filters: HashSet<*const super::Node>,
     named_filters: HashSet<*const Expr>,
@@ -173,11 +172,6 @@ impl<'a> TypeChecks<'a> {
         Ok(())
     }
 
-    pub(super) fn grouped_string(&mut self) -> Result<()> {
-        self.grouped_string = true;
-        self.validate()
-    }
-
     // Declarations render before their users. Propagate unresolved calls to
     // each referring declaration without expanding a function or alias.
     fn use_binding(&mut self, scopes: &[Scope<'a>], value: &'a Expr) -> Result<()> {
@@ -198,9 +192,6 @@ impl<'a> TypeChecks<'a> {
     }
 
     fn validate(&self) -> Result<()> {
-        if self.grouped_string && self.matcher_reference {
-            return Err("grouped strings cannot be substituted in WITH matchers".into());
-        }
         // A literal selector introduced by an edit must not silently
         // turn into a template reference under a filtered metric.
         if self.inferred || self.filtered_metric {
@@ -575,7 +566,7 @@ impl Template {
                                             "invalid template call {name:?}: signature mismatch"
                                         ));
                                     }
-                                    checks.check_arguments(scopes, value, args)?;
+                                    checks.check_arguments(scopes, value, args, budget)?;
                                     checks.propagate_arguments(scopes, value, args, budget)?;
                                     checks.patterns.call(scopes, value, args, budget)?;
                                     if p.types.is_some() {
@@ -608,6 +599,13 @@ impl Template {
                     *checks = TypeChecks::default();
                 }
                 for (name, value) in bindings {
+                    if let Kind::Template(Self::Definition(sig, _)) = &value.0.kind {
+                        for index in 0..sig.names.len() {
+                            checks
+                                .argument_requirements
+                                .remove(&(value as *const Expr, index));
+                        }
+                    }
                     checks.patterns.reset(value);
                     checks.propagation.remove(&(value as *const Expr));
                     checks.filter_slots.remove(&(value as *const Expr));

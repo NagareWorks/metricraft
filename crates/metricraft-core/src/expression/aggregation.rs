@@ -87,9 +87,10 @@ pub(super) fn construct(name: &str, args: &[Expr]) -> Result<Expr> {
             if args[0].0.ty != Type::String {
                 return Err("count_values requires a string label".into());
             }
-            if matches!(args[0].0.kind, Kind::String(_)) {
-                labels(&args[..1], None)?;
-            } else if !matches!(args[0].0.kind, Kind::ByteString(_)) {
+            let label = args[0].ungrouped();
+            if matches!(label.0.kind, Kind::String(_)) {
+                labels(std::slice::from_ref(label), None)?;
+            } else if !matches!(label.0.kind, Kind::ByteString(_)) {
                 vm = true;
             }
         } else if args[0].0.ty != Type::Scalar {

@@ -612,7 +612,6 @@ impl Parser<'_> {
                 if let Some(pattern) = pattern {
                     *pattern = None;
                 }
-                self.matcher_references += 1;
                 self.index += 1;
                 return Ok(reference);
             }
@@ -637,7 +636,6 @@ impl Parser<'_> {
             }
             .map_err(|(kind, message)| self.error(kind, message))?;
         }
-        self.matcher_references += 1;
         self.index += 1;
         Ok(reference)
     }

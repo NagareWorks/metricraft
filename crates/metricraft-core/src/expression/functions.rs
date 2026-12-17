@@ -221,7 +221,7 @@ pub(super) fn validate(
         | "rollup_candlestick"
             if args.len() == 2 =>
         {
-            let Kind::String(value) = &args[1].0.kind else {
+            let Kind::String(value) = &args[1].ungrouped().0.kind else {
                 return Err("rollup result must be a string literal".into());
             };
             let allowed: &[&str] = if name == "rollup_candlestick" {

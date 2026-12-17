@@ -301,27 +301,17 @@ impl Parser<'_> {
             {
                 return self.apply(start, "parenthesize", "", "", &[value]);
             }
-            // Track syntax without hiding literals from label validation.
-            if self.mode == Mode::MetricsQl && value.0.ty == Type::String {
-                self.grouped_strings += 1;
-                // Dropping the group can turn a string variable into a join
-                // modifier or a raw token inside a literal-led concatenation.
-                if matches!(&value.0.kind,Kind::Template(super::super::templates::Template::Reference(name,..)) if !super::super::identifier(name,true))
-                {
-                    return self.apply(start, "parenthesize", "", "", &[value]);
-                }
+            // VM substitutes strings before stripping parentheses. Preserve
+            // groups inside WITH until the actual use site is known.
+            if self.in_with && value.0.ty == Type::String {
+                return self.apply(start, "parenthesize", "", "", &[value]);
             }
             return Ok(value);
         }
         match &self.current().value {
             Value::QuotedIdent(error) => Err(*error.clone()),
             Value::String(_) | Value::Bytes(_) if self.mode == Mode::MetricsQl => {
-                // VM reads literal-led + name fragments before considering
-                // binary modifiers. An ordinary string isn't a matcher.
-                let saved = self.matcher_references;
-                let expr = self.vm_string_expression(false);
-                self.matcher_references = saved;
-                expr
+                self.vm_string_expression(false)
             }
             Value::Bytes(bytes) => self.byte_string(bytes.clone()),
             Value::String(value) => {

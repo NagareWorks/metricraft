@@ -603,9 +603,14 @@ VM determines the common name after substitution. Typed scopes reject
 computed exact names that could capture a parameter. Regular expressions
 such as `WITH (r="http_.*") {__name__=~r}` can also use string parameters.
 An explicit metric and exact name filters must agree within each `or` branch.
-Avoid grouped strings anywhere inside a `WITH` that substitutes label values.
-VM substitutes strings before it removes parentheses, and the parser
-conservatively rejects this combination even across aliases.
+
+**Unreleased.** VM substitutes strings before it removes parentheses.
+In `WITH (s="api", t=("db")) up{job=s}`, the group around `"db"` has
+no effect on `job=s`. Changing the matcher to `job=t` fails. This rule
+follows aliases and arguments, including strings used as join prefixes.
+It also applies to a name immediately after a literal in a sum.
+For example, `WITH (s=("a")) "x"+s` fails, while `"x"+(s)` uses
+ordinary addition and returns `"xa"`.
 
 ### WITH compatibility checks
 

@@ -146,12 +146,18 @@ impl<'a> Parser<'a> {
         let kind = if let Some((signature, body)) = &function.typed {
             if signature.primary(&args) {
                 body.0.ty
+            } else if let Some(kind) = signature.variant_result(&args) {
+                kind
             } else {
+                self.charge(signature.timestamp_work())?;
                 let Binding::Function(function) = &mut self.bindings[slot].1 else {
                     unreachable!()
                 };
                 let (signature, body) = function.typed.as_mut().unwrap();
                 let result = signature.specialize(body, &args);
+                if result.is_none() && signature.invalid_timestamp(&args) {
+                    return Err(self.error(Error::Validation, "WITH timestamp must be numeric"));
+                }
                 let prefer_string = result == Some(Type::String)
                     && body.0.ty != Type::String
                     && signature.string_addition();

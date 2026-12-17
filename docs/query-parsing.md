@@ -805,6 +805,12 @@ result is an instant vector. In `"s"[5m]` the result is a range vector.
 Neither result can replace a string in a matcher. A literal string cannot
 supply the timestamp in `up @ "1"` because its samples are all NaN.
 
+**Unreleased.** In `WITH(f(x)=x offset 1m) f(up[1m])+f(2)`, the calls
+return a range vector and a scalar. A window or subquery always returns
+a range vector. A timestamp or offset preserves numeric input types and
+converts a string or list to an instant vector. A mixed call that turns
+a timestamp such as `@ (x+x)` into a string fails validation.
+
 Aggregates such as `sum(up, down)` take multiple vector inputs. Each input
 is an editable child. Parameterized aggregates retain their own signatures.
 For example, `topk(3, up)` accepts one vector and `topk(3, up, down)` fails.

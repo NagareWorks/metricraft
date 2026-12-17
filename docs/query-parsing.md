@@ -315,7 +315,7 @@ assert fixed.at_path([1]).shares_node(query.at_path([1]))
 ```
 
 Arguments use the caller's scope. The function body sees its parameters and
-earlier declarations. The first call determines each parameter's value type.
+earlier declarations. One representative call supplies the body's parameter types.
 The parser keeps one typed definition even for nested calls. Moving a call
 from another query checks its arguments and result against that definition.
 Within a `WITH` expression containing a parsed function, even enclosing and
@@ -385,6 +385,18 @@ different types in a single call. For example, `(x==x)+(y==y)` is scalar
 when `x` is a string and `y` is a number. The parser also checks set
 operators and `default`, `if` and `ifnot` per call. Editing a shared
 definition must preserve the result type of every call.
+
+**Unreleased.** A function can forward different argument types to an
+earlier definition. In `WITH(f(x)=x+1,g(y)=f(y)+2) g(up)+g(2)` the calls
+return an instant vector and a scalar. The parser checks each distinct
+forwarded signature in the original scope, then reuses its result. Only
+one body per definition remains in the AST. Replacing `f` must preserve
+both calls, including the scalar call hidden behind `g(2)`. You can edit
+arguments and literal values in `g`. To change the structure of a mixed
+forwarding body, parse the revised definition in its enclosing query.
+Checking an unseen signature counts the original body bytes toward
+`max_work`. If an edit removes the calls, a shared definition retains
+their signatures. Checking them still counts toward `max_output_bytes`.
 
 VM checks function names after substitution. In
 `WITH (x=custom(up), y=x) down`, an unknown call can remain in the unused

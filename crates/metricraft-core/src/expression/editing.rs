@@ -113,10 +113,20 @@ impl Expr {
                 }
             }
             for (parent, index) in parents.into_iter().rev() {
-                if matches!(&parent.0.kind, Kind::Template(Template::Definition(..))) {
+                if let Kind::Template(Template::Definition(signature, _)) = &parent.0.kind {
                     // Reject oversized bodies using cached costs before
                     // inspecting dependencies, even for edits deep inside one.
                     super::render::checked_complexity(&result, mode, options.limits)?;
+                    // A literal edit preserves every forwarded call shape.
+                    if signature.forwarded()
+                        && matches!(
+                            (&current.0.kind, &replacement.0.kind),
+                            (Kind::Number(_), Kind::Number(_)) | (Kind::String(_), Kind::String(_))
+                        )
+                    {
+                        result = signature.define(result);
+                        continue;
+                    }
                 }
                 result = parent.rebuild_child(index, result)?;
             }

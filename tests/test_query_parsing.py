@@ -1367,6 +1367,68 @@ def test_mixed_invalid_timestamp_is_a_validation_error_in_either_order(calls):
     assert error.value.kind == "validation"
 
 
+def test_forwarded_calls_validate_every_signature_when_definitions_change():
+    tree = Q.parse("WITH(f(x)=x+1,g(y)=f(y)+2) g(up)+g(2)", "metricsql")
+    assert [c.value_type() for c in tree.at_path([2]).children()] == ["instant", "scalar"]
+    changed = tree.replace_at([0, 0, 1], Q.from_scalar(3))
+    assert changed.at_path([1]).shares_node(tree.at_path([1]))
+    updated = changed.replace_at([1, 0, 1], Q.from_scalar(4))
+    assert updated.at_path([0]).shares_node(changed.at_path([0]))
+    assert updated.at_path([2]).shares_node(tree.at_path([2]))
+    assert Q.parse(updated.build(), "metricsql").build() == updated.build()
+    other = Q.parse("WITH(f(x)=abs(x)) f(up)", "metricsql")
+    with pytest.raises(ValueError, match="signature"):
+        updated.replace_at([0], other.at_path([0]))
+    with pytest.raises(ValueError, match="signature"):
+        tree.replace_at([0, 0], Q.from_metric("other"))
+    with pytest.raises(ValueError, match="signature"):
+        tree.replace_at([1, 0], Q.from_metric("other"))
+
+
+def test_forwarded_signatures_charge_retained_work_after_the_calls_are_removed():
+    from itertools import product
+
+    calls = ", ".join("g(" + ",".join(args) + ")" for args in product(("up", "1"), repeat=5))
+    source = "WITH(f(a,b,c,d,e)=a,g(a,b,c,d,e)=f(a,b,c,d,e)) sum(" + calls + ")"
+    tree = Q.parse(source, "metricsql")
+    edited = tree.replace_at([2], Q.from_metric("m"))
+    assert len(edited.build()) < 128
+    assert edited.at_path([1]).shares_node(tree.at_path([1]))
+    with pytest.raises(ValueError, match="forwarded signatures exceed max_output_bytes"):
+        edited.build(max_output_bytes=128)
+
+
+def test_forwarded_lookups_charge_equal_length_name_comparisons():
+    prefix = "z" * 90
+    callee = prefix + "0"
+    query = Q.parse(f"WITH({callee}(x)=x+1,g(y)={callee}(y)) g(up)+g(2)", "metricsql")
+    bindings = {callee: query.at_path([0])}
+    bindings.update({prefix + str(i): Q.from_metric("up") for i in range(1, 9)})
+    bindings.update({"g" + str(i): query.at_path([1]) for i in range(6)})
+    edited = Q.from_metric("up").with_(**bindings)
+    assert len(edited.build()) < 2000
+    with pytest.raises(ValueError, match="forwarded binding lookup exceeds max_output_bytes"):
+        edited.build(max_output_bytes=2000)
+
+
+def test_replaying_a_forwarded_call_charges_the_original_literal():
+    prefix = "WITH(f(x)=x,g(y)=f(y)+1." + "0" * 4096 + ") "
+    assert Q.parse(prefix + "g(up)+g(up)", "metricsql", max_work=1024).build()
+    with pytest.raises(ParseError) as caught:
+        Q.parse(prefix + "g(up)+g(2)", "metricsql", max_work=1024)
+    assert caught.value.kind == "limit"
+
+
+def test_forwarded_string_substitution_preserves_sibling_calls():
+    tree = Q.parse('WITH(f(x)=x+x,g(y)=f(y),v=g(up),s=g("a")) up{job=~s}', "metricsql")
+    edited = tree.replace_at([3, 0], Q.from_string("b"))
+    for i in (0, 1, 2, 4):
+        assert edited.at_path([i]).shares_node(tree.at_path([i]))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="regex"):
+        tree.replace_at([3, 0], Q.from_string("["))
+
+
 def test_mixed_offsets_preserve_range_calls_and_share_siblings():
     query = Q.parse("WITH(f(x)=x offset 1m) f(up)+f(up[1m])", "metricsql")
     edited = query.replace_at([1, 1, 0], Q.parse("other[2m]", "metricsql"))

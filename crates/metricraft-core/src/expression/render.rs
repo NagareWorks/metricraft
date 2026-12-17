@@ -1071,6 +1071,7 @@ pub(super) fn emit(
                 scopes.push(super::templates::Scope::Bindings(bindings, owner))
             }
             Part::Parameters(params, definition) => {
+                params.check_forwarded(&scopes, budget)?;
                 checks.parameters(params)?;
                 scopes.push(super::templates::Scope::Parameters(params, definition));
             }

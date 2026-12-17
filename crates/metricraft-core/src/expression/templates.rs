@@ -40,12 +40,16 @@ pub(super) struct Signature {
 }
 
 impl Signature {
-    pub(super) fn inferred(params: &[&str], types: Vec<Type>) -> Self {
+    pub(super) fn inferred(names: Vec<String>, types: Vec<Type>) -> Self {
         Self {
-            names: params.iter().map(|name| (*name).to_owned()).collect(),
+            names,
             types: Some(types),
             variants: None,
         }
+    }
+
+    pub(super) fn arity(&self) -> usize {
+        self.names.len()
     }
 
     pub(super) fn primary(&self, args: &[Expr]) -> bool {
@@ -369,14 +373,11 @@ impl<'a> TypeChecks<'a> {
 // Parsing and rebinding a selector must agree on which names can be
 // read back as references. In particular, Inf and NaN lex as numbers.
 pub(super) fn parsed_symbol(name: &str) -> bool {
-    let keyword = name.to_ascii_lowercase();
     !name.is_empty()
-        && !name.chars().any(|c| {
-            c.is_control()
-                || c == char::REPLACEMENT_CHARACTER
-                || (c as u32 > 0xffff && !super::parser::names::printable(c))
-        })
-        && !matches!(keyword.as_str(), "inf" | "nan" | "with")
+        && !name
+            .chars()
+            .any(|c| c as u32 > 0xffff && !super::parser::names::printable(c))
+        && !matches!(name.to_ascii_lowercase().as_str(), "inf" | "nan" | "with")
 }
 
 pub(super) fn symbol(name: &str) -> bool {

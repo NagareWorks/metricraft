@@ -621,6 +621,10 @@ fn symbol(name: &str, out: &mut impl Write) -> fmt::Result {
         } else {
             super::parser::names::continuation(c, true)
         };
+        if c == char::REPLACEMENT_CHARACTER {
+            out.write_str("\\ud800")?;
+            continue;
+        }
         if !super::parser::names::printable(c) {
             write!(out, "\\u{:04x}", c as u32)?;
             continue;

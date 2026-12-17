@@ -173,7 +173,7 @@ struct Parser<'a> {
     in_with: bool,
     template_group: Option<usize>,
     in_declaration: bool,
-    bindings: Vec<(&'a str, with::Binding<'a>)>,
+    bindings: Vec<(String, with::Binding)>,
     // Compare counters at WITH boundaries, before normalization discards
     // parentheses. Independent sibling expressions never share a window.
     grouped_strings: usize,

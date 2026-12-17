@@ -8,7 +8,7 @@ use super::{Expr, ParseErrorKind as Error, Parser, Result, Value};
 
 mod functions;
 
-pub(super) enum Binding<'a> {
+pub(super) enum Binding {
     Value {
         reference: Expr,
         value: Expr,
@@ -19,7 +19,7 @@ pub(super) enum Binding<'a> {
     // Created only while typing an uncalled declaration.
     UnresolvedParameter(usize),
     Parameter(Expr),
-    Function(Box<functions::Function<'a>>),
+    Function(Box<functions::Function>),
 }
 
 impl<'a> Parser<'a> {
@@ -140,26 +140,20 @@ impl<'a> Parser<'a> {
         self.checked_expr(span.start, span.end, reference)
     }
 
-    fn vm_symbol(&self, parameter: bool) -> Result<&'a str> {
-        let name = match &self.tokens[self.index].value {
-            Value::Word(name) => *name,
-            Value::Escaped(name) => name.as_str(),
-            Value::String(name) if parameter => {
-                let token = &self.tokens[self.index];
+    fn vm_symbol(&self, parameter: bool) -> Result<String> {
+        let token = self.current();
+        let name = match &token.value {
+            Value::Word(name) => (*name).to_owned(),
+            Value::Escaped(name) => name.clone(),
+            Value::String(_) | Value::Bytes(_) | Value::QuotedIdent(_) if parameter => {
+                // Like modifier lists, parameter declarations use parseIdentList.
                 let raw = &self.source[token.start + 1..token.end - 1];
-                if raw != name
-                    || !name
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c == ':' || super::names::start(c, true))
-                {
-                    return Err(self.error(Error::Unsupported, "unsupported quoted WITH parameter"));
-                }
-                name.as_str()
+                super::names::vm_quoted_modifier(raw)
+                    .ok_or_else(|| self.error(Error::Syntax, "invalid quoted WITH parameter"))?
             }
             _ => return Err(self.error(Error::Syntax, "expected a WITH name")),
         };
-        if !super::super::templates::parsed_symbol(name) {
+        if !super::super::templates::parsed_symbol(&name) {
             return Err(self.error(Error::Unsupported, "unsupported MetricsQL WITH name"));
         }
         Ok(name)
@@ -234,7 +228,7 @@ impl<'a> Parser<'a> {
                     (false, false)
                 };
                 let reference =
-                    self.vm_value(at..self.tokens[self.index - 1].end, name, value.0.ty)?;
+                    self.vm_value(at..self.tokens[self.index - 1].end, &name, value.0.ty)?;
                 Binding::Value {
                     reference,
                     value,
@@ -263,7 +257,7 @@ impl<'a> Parser<'a> {
                     function: true,
                     ..
                 } => std::sync::Arc::new(super::super::templates::Signature::inferred(
-                    &[],
+                    Vec::new(),
                     Vec::new(),
                 ))
                 .define(value),
@@ -274,7 +268,7 @@ impl<'a> Parser<'a> {
                 }
             };
             self.charge(name.len() + 3)?;
-            definitions.push((name.to_owned(), value));
+            definitions.push((name, value));
         }
         self.charge(2)?;
         let expr = Template::bind(definitions, body);

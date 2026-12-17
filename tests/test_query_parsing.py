@@ -1331,6 +1331,13 @@ def test_vm_transform_edits_check_every_use_of_the_same_reference():
 
 
 @pytest.mark.parametrize(("body", "args", "types"), [
+    ("x == bool x", ('"s"', "up"), ("scalar", "instant")),
+    ('x+x=="ss"', ('"s"', "2"), ("scalar", "instant")),
+    ('(x=="s") + (x==1)', ('"s"', "1"), ("instant", "instant")),
+    ("(x==x)==1", ('"s"', "2"), ("scalar", "scalar")),
+    ("x == bool on(job) x", ('"s"', "up"), ("scalar", "instant")),
+    ("x or x", ("up[1m]", "2"), ("instant", "scalar")),
+    ("x ifnot x", ('"s"', "2"), ("instant", "scalar")),
     ("x+1", ("up[1m]", "2"), ("instant", "scalar")),
     ("x*2", ('"s"', "3"), ("instant", "scalar")),
     ("x+x", ('"s"', "up"), ("string", "instant")),
@@ -1345,6 +1352,16 @@ def test_mixed_series_calls_resolve_in_both_orders(body, args, types):
         assert [c.value_type() for c in tree.at_path([1]).children()] == [types[a], types[b]]
         rebuilt = Q.parse(tree.build(), "metricsql")
         assert rebuilt.build() == tree.build()
+
+
+def test_mixed_comparison_rejects_edits_that_change_the_string_call():
+    tree = Q.parse('WITH(f(x)=x == bool x) f(up)+f("s")', "metricsql")
+    x = Q.reference("x")
+    edited = tree.replace_at([0, 0], x > x)
+    assert edited.at_path([1]).shares_node(tree.at_path([1]))
+    assert Q.parse(edited.build(), "metricsql").at_path([1, 1]).value_type() == "scalar"
+    with pytest.raises(ValueError, match="signature"):
+        edited.replace_at([0, 0], x * x)
 
 
 def test_mixed_addition_edits_recheck_non_primary_return_types():

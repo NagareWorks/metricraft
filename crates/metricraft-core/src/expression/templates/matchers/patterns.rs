@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
 pub(super) enum Piece<'a> {
-    Text(&'a str),
+    Text(&'a [u8]),
     Parameter(&'a Expr, usize),
 }
 
@@ -44,7 +44,8 @@ pub(super) fn collect<'a>(
             }
         }
         match &term.0.kind {
-            Kind::String(text) => out.push(Piece::Text(text)),
+            Kind::String(text) => out.push(Piece::Text(text.as_bytes())),
+            Kind::ByteString(bytes) => out.push(Piece::Text(bytes)),
             Kind::Binary(binary) if term.0.ty == super::super::Type::String => {
                 budget.charge(2, 2, "computed string fragments exceed max_output_bytes")?;
                 computed = true;
@@ -102,7 +103,7 @@ impl<'a> Patterns<'a> {
             }
             return Err("unbound regex parameter".into());
         }
-        let mut pattern = String::new();
+        let mut pattern = Vec::new();
         for p in pieces {
             let Piece::Text(text) = p else { unreachable!() };
             // Literal-only expressions were already charged by the parser.
@@ -116,9 +117,9 @@ impl<'a> Patterns<'a> {
                 work,
                 "concatenated regex values exceed max_output_bytes",
             )?;
-            pattern.push_str(text);
+            pattern.extend_from_slice(text);
         }
-        budget.validate(&pattern)
+        budget.validate(regex::pattern_text(&pattern).map_err(|(_, message)| message)?)
     }
 
     pub(in crate::expression) fn call(

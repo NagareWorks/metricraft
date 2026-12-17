@@ -293,14 +293,14 @@ impl<'a> TypeChecks<'a> {
                     self.matcher_reference = true;
                     self.validate()?;
                 }
-                Kind::String(_) => {}
-                Kind::ByteString(_) if !is_regex => {}
+                Kind::String(_) | Kind::ByteString(_) => {}
                 _ => return Err("matcher value requires string literals or WITH references".into()),
             }
             if is_regex {
                 computed |= patterns::collect(scopes, term, &mut pieces, budget)?;
                 if !concatenated && !computed {
                     if let [patterns::Piece::Text(piece)] = pieces.as_slice() {
+                        let piece = regex::pattern_text(piece).map_err(|(_, msg)| msg)?;
                         if self.checked_patterns.insert(piece) {
                             budget.validate(piece)?;
                         }
@@ -497,7 +497,7 @@ pub(in crate::expression) fn computed_name<'a>(
 ) -> Result<String> {
     // Compare the decoded name before emitting it, including after edits.
     // The AST continues to hold the individual terms and their references.
-    let mut name = String::new();
+    let mut name = Vec::new();
     let mut pieces = Vec::new();
     patterns::collect(scopes, value, &mut pieces, budget)?;
     for fragment in pieces {
@@ -509,7 +509,7 @@ pub(in crate::expression) fn computed_name<'a>(
             piece.len(),
             "computed metric name exceeds max_output_bytes",
         )?;
-        name.push_str(piece);
+        name.extend_from_slice(piece);
     }
-    Ok(name)
+    String::from_utf8(name).map_err(|_| "MetricsQL metric name requires UTF-8".into())
 }

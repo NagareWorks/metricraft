@@ -502,7 +502,7 @@ impl Parser<'_> {
 
     pub(super) fn vm_string_expression(&mut self, regex: bool) -> Result<Expr> {
         let at = self.current().start;
-        let mut pattern = regex.then(String::new);
+        let mut pattern = regex.then(Vec::new);
         let mut value = self.matcher_term(&mut pattern)?;
         while self.is("+") {
             // VM's parseStringExpr leaves unary + for the RHS if the next
@@ -519,17 +519,21 @@ impl Parser<'_> {
         }
         if let Some(pattern) = pattern {
             // Fragments such as "[" and "ab]" are valid only together.
-            super::regex::validate(&pattern).map_err(|(kind, message)| {
-                ParseError::kind(kind, at, self.tokens[self.index - 1].end, message)
-            })?;
+            super::regex::pattern_text(&pattern)
+                .and_then(super::regex::validate)
+                .map_err(|(kind, message)| {
+                    ParseError::kind(kind, at, self.tokens[self.index - 1].end, message)
+                })?;
         }
         Ok(value)
     }
 
-    fn matcher_term(&mut self, pattern: &mut Option<String>) -> Result<Expr> {
-        if let Value::Bytes(bytes) = &self.current().value {
-            if pattern.is_some() {
-                return Err(self.error(Error::Unsupported, "non-UTF-8 regex fragment"));
+    fn matcher_term(&mut self, pattern: &mut Option<Vec<u8>>) -> Result<Expr> {
+        if let Value::Bytes(bytes) = &self.tokens[self.index].value {
+            if let Some(pattern) = pattern {
+                self.charge(bytes.len().saturating_mul(32))?;
+                super::regex::append(pattern, bytes, &mut self.pattern_bytes)
+                    .map_err(|(kind, message)| self.error(kind, message))?;
             }
             return self.byte_string(bytes.clone());
         }
@@ -538,7 +542,7 @@ impl Parser<'_> {
             let value = value.clone();
             if let Some(pattern) = pattern {
                 self.charge(value.len().saturating_mul(32))?;
-                super::regex::append(pattern, &value, &mut self.pattern_bytes)
+                super::regex::append(pattern, value.as_bytes(), &mut self.pattern_bytes)
                     .map_err(|(kind, message)| self.error(kind, message))?;
             }
             self.index += 1;
@@ -573,7 +577,7 @@ impl Parser<'_> {
     fn matcher_reference(
         &mut self,
         regex: bool,
-        pattern: Option<&mut Option<String>>,
+        pattern: Option<&mut Option<Vec<u8>>>,
     ) -> Result<Expr> {
         let Value::Word(name) = self.tokens[self.index].value else {
             return Err(self.error(Error::Syntax, "expected a quoted string or WITH name"));
@@ -612,16 +616,20 @@ impl Parser<'_> {
                 Binding::Value { value, .. } => Some(value.clone()),
                 _ => None,
             };
-            let Some(Kind::String(piece)) = binding.as_ref().map(|expr| &expr.0.kind) else {
-                return Err(self.error(
-                    Error::Unsupported,
-                    "regex matcher requires a literal WITH binding",
-                ));
+            let piece: &[u8] = match binding.as_ref().map(|expr| &expr.0.kind) {
+                Some(Kind::String(s)) => s.as_bytes(),
+                Some(Kind::ByteString(s)) => s,
+                _ => {
+                    return Err(self.error(
+                        Error::Unsupported,
+                        "regex matcher requires a literal WITH binding",
+                    ))
+                }
             };
             self.charge(piece.len().saturating_mul(32))?;
             match pattern.and_then(Option::as_mut) {
                 Some(buffer) => super::regex::append(buffer, piece, &mut self.pattern_bytes),
-                None => super::regex::validate(piece),
+                None => super::regex::pattern_text(piece).and_then(super::regex::validate),
             }
             .map_err(|(kind, message)| self.error(kind, message))?;
         }

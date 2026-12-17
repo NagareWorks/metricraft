@@ -151,12 +151,28 @@ impl<'a> Parser<'a> {
                     unreachable!()
                 };
                 let (signature, body) = function.typed.as_mut().unwrap();
-                signature.specialize(body, &args).ok_or_else(|| {
+                let result = signature.specialize(body, &args);
+                let prefer_string = result == Some(Type::String)
+                    && body.0.ty != Type::String
+                    && signature.string_addition();
+                let kind = result.ok_or_else(|| {
                     self.error(
                         Error::Unsupported,
                         "MetricsQL WITH function requires compatible argument types",
                     )
-                })?
+                })?;
+                if prefer_string {
+                    // Numeric rendering groups additions. VM binds strings
+                    // before removing parentheses, so replay the declaration
+                    // once with the real string call, never once per use.
+                    self.vm_type_function(
+                        slot,
+                        Some(args.iter().map(|arg| arg.0.ty).collect()),
+                        depth,
+                    )?
+                } else {
+                    kind
+                }
             }
         } else {
             self.vm_type_function(slot, Some(args.iter().map(|arg| arg.0.ty).collect()), depth)?
@@ -195,10 +211,13 @@ impl<'a> Parser<'a> {
         let Binding::Function(function) = &mut caller[0].1 else {
             unreachable!()
         };
+        let previous = function.typed.take().map(|(mut signature, _)| {
+            function.params = signature.take_names();
+            signature
+        });
         let resume = self.index;
         self.index = function.body.start;
-        // No body tokens have been consumed yet. Anchor parameter errors
-        // at the first body token, never at the preceding equals sign.
+        // Anchor parameter errors at the first body token.
         let span = self.current().start..self.current().end;
         self.charge(function.params.len() + 1)?;
         for (i, param) in function.params.drain(..).enumerate() {
@@ -228,7 +247,16 @@ impl<'a> Parser<'a> {
         // Move the decoded names into the shared signature. No parameter
         // copy or separate symbol table survives the first call.
         let names = self.bindings.drain(slot..).map(|(name, _)| name).collect();
-        function.typed = Some((Signature::inferred(names, types), body));
+        let mut signature = Signature::inferred(names, types);
+        if let Some(prior) = previous {
+            signature.select_string_body(prior, &body).ok_or_else(|| {
+                self.error(
+                    Error::Validation,
+                    "incompatible string addition in WITH function",
+                )
+            })?;
+        }
+        function.typed = Some((signature, body));
         self.bindings.append(&mut caller);
         self.index = resume;
         Ok(kind)

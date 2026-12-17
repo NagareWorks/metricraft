@@ -1559,6 +1559,20 @@ fn exact_name_bytes_are_preserved_in_every_alternative() {
 }
 
 #[test]
+fn mixed_additions_share_one_string_body_across_many_calls() {
+    let pairs = vec![r#"f(up),f("s")"#; 128].join(",");
+    let tree = parse(&format!("WITH(f(x)=x+x) sum({pairs})"));
+    assert_eq!(tree.children().len(), 2);
+    assert_eq!(tree.at_path(&[0, 0]).unwrap().value_type(), "string");
+    let text = tree.build(Mode::MetricsQl).unwrap();
+    assert_eq!(
+        tree.complexity_for(Mode::MetricsQl).output_bytes,
+        text.len()
+    );
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+}
+
+#[test]
 fn mixed_arithmetic_uses_the_actual_argument_types() {
     for (source, expected) in [
         (r#"WITH(f(x)=x+1) f(2)+f(up[5m])"#, ["scalar", "instant"]),

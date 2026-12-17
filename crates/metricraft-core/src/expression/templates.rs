@@ -31,10 +31,10 @@ impl Expr {
 }
 
 /// Builder templates leave types open. Parsed templates keep the signature
-/// of each observed call. Only the first signature types the shared body.
+/// of each observed call. One representative signature types the shared body.
 #[derive(Debug)]
 pub(super) struct Signature {
-    names: Arc<[String]>,
+    names: Arc<Vec<String>>,
     types: Option<Vec<Type>>,
     variants: Option<Box<signatures::Calls>>,
 }

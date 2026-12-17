@@ -370,6 +370,14 @@ returns an instant vector in both calls. The parser derives these types
 from the same shared body. Replacing `x+x` with `x*2` in the first example
 fails because the string call would change its result type.
 
+When addition produces both strings and series, the first string call
+types the shared body, regardless of which call comes first. VM binds
+matcher values before removing parentheses. For example,
+`WITH(f(x)=x+x,v=f(up),s=f("a")) up{job=s}` selects `job="aa"`.
+Explicitly grouping the body as `(x+x)` makes the substitution invalid.
+A literal followed by a bare name, as in `"a"+x`, requires a string
+fragment. The reverse order `x+"a"` also accepts series arguments.
+
 VM checks function names after substitution. In
 `WITH (x=custom(up), y=x) down`, an unknown call can remain in the unused
 declaration. Its arguments are editable and it has a provisional instant

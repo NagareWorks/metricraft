@@ -1,4 +1,5 @@
 //! Validate the supported RE2 subset without rewriting the stored matcher.
+mod properties;
 mod translate;
 use super::ParseErrorKind::{self, Unsupported, Validation};
 use regex_syntax::ast::{self, Ast};
@@ -22,8 +23,14 @@ pub(in crate::expression) fn append(
 pub(in crate::expression) fn matches_empty(pattern: &str) -> super::super::Result<bool> {
     let translated = translate::translate(pattern)
         .map_err(|(_, message)| format!("invalid selector regex: {message}"))?;
-    let re =
-        regex::Regex::new(&translated.text).map_err(|e| format!("invalid selector regex: {e}"))?;
+    let re = regex::Regex::new(&translated.text).map_err(|error| {
+        if pattern == translated.text {
+            format!("invalid selector regex: {error}")
+        } else {
+            // The compiler's caret and quoted input refer to the scratch pattern.
+            "invalid selector regex: syntax error or compilation limit".to_owned()
+        }
+    })?;
     Ok(re.is_match(""))
 }
 
@@ -103,7 +110,6 @@ fn check(tree: &Ast, boundaries: &[usize], repetitions: u32) -> Result {
             }
         }
         Ast::Literal(value) => literal(value)?,
-        Ast::ClassUnicode(value) => unicode(value)?,
         Ast::ClassBracketed(value) => match &value.kind {
             ast::ClassSet::Item(item) => class(item)?,
             _ => {
@@ -153,28 +159,6 @@ fn literal(value: &ast::Literal) -> Result {
     Ok(())
 }
 
-fn unicode(value: &ast::ClassUnicode) -> Result {
-    use ast::ClassUnicodeKind::*;
-    let name = match &value.kind {
-        OneLetter(c) => c.to_string(),
-        Named(name) => name.clone(),
-        _ => String::new(),
-    };
-    if ![
-        "C", "Cc", "Cf", "Co", "Cs", "L", "LC", "Ll", "Lm", "Lo", "Lt", "Lu", "M", "Mc", "Me",
-        "Mn", "N", "Nd", "Nl", "No", "P", "Pc", "Pd", "Pe", "Pf", "Pi", "Po", "Ps", "S", "Sc",
-        "Sk", "Sm", "So", "Z", "Zl", "Zp", "Zs",
-    ]
-    .contains(&name.as_str())
-    {
-        return Err((
-            Unsupported,
-            "Unicode regex properties beyond general categories are not supported yet",
-        ));
-    }
-    Ok(())
-}
-
 fn class(item: &ast::ClassSetItem) -> Result {
     use ast::ClassSetItem::*;
     match item {
@@ -183,7 +167,6 @@ fn class(item: &ast::ClassSetItem) -> Result {
             literal(&value.start)?;
             literal(&value.end)?;
         }
-        Unicode(value) => unicode(value)?,
         Union(value) => {
             for child in &value.items {
                 class(child)?;

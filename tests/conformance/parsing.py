@@ -11,6 +11,13 @@ ROOT = Path(__file__).resolve().parents[2]
 PROMQL_FEATURES = ("promql-experimental-functions",) + FEATURES
 FLAGS = "--enable-feature=" + ",".join(PROMQL_FEATURES)
 POSITIVE = [
+    r'up{job=~"[a&&b]"}', r'up{job=~`\p{Greek}`}', r'{job=~`\p{Old_Italic}`}',
+    r'up{job=~`\p{Cn}|\p{Cs}|\p{Any}`}', r'{job!~`\p{^Greek}*`}',
+    r'up{job=~`\p{Beria_Erfe}|\p{Sidetic}|\p{Tai_Yo}|\p{Tolong_Siki}`}',
+    r'{job=~`[\P{^Greek}]+`}', r'up{job=~`[\p{Greek}-a]`}',
+    r'up{job=~`[\d-\pL]`}', r'up{job=~`[[:alpha:]-z]`}', r'up{job=~`[--a]`}',
+    r'up{job=~`[a~~b]`}', r'up{job=~`[[]`}', r'up{job=~`[a-z&&[^x]]`}',
+    r'up{job=~`\Q\p{NoSuch}\E`}', r'up{job=~`[[:^space:]]`}',
     r'{job!~`a{1000}\Q\E{0}\Q\E{2}`}', r'up{job=~`a{1000}\Q\E{0,0}\Q\E{2}`}',
     r'up{job=~`((a{1000}){0}){1000}`}',
     r'up{job=~`\Q\E`}', r'up{job=~`\Q`}', r'{job!~`a+\Q\E?`}',
@@ -98,6 +105,10 @@ POSITIVE = [
     r'up{job=~`\p{L}+`}', r'up{job=~`\Qapi.+\E`}', r'up{job=~`\141`}',
 ]
 NEGATIVE = [
+    r'up{job=~`\p{Grek}`}', r'up{job=~`\p{greek}`}', r'up{job=~`\p{sc=Greek}`}',
+    r'up{job=~`\p{ASCII}`}', r'up{job=~`\p{Unknown}`}', r'up{job=~`\p{^^Greek}`}',
+    r'{job=~`\p{Greek}*`}', r'up{job=~`[a-\p{Greek}]`}', r'up{job=~`[a--b]`}',
+    r'up{job=~`[a-\d]`}', r'up{job=~`[[:bad:]]`}', r'up{job=~`[z-a]`}',
     r'up{job=~`a{1000}\Q\E{0,}\Q\E{2}`}', r'up{job=~`a{1001}\Q\E{0}`}',
     r'up{job=~`a{500}\Q\E{3}\Q\E{0}`}',
     r'{job=~`\Q\E`}', r'{job!~`a+\Q\E+`}', r'up{job=~`\Q\E?`}',
@@ -152,7 +163,7 @@ NEGATIVE = [
 ]
 UNSUPPORTED = [
     r'up{job=~`(?ii)a`}', r'up{job=~`(?P<x>a)(?P<x>b)`}',
-    r'up{job="\xff"}', r'up{job=~"[a&&b]"}', r'up{job=~`\p{Greek}`}',
+    r'up{job="\xff"}',
 ]
 
 
@@ -269,6 +280,10 @@ def check_names(directory):
 def check_results(directory):
     samples = lambda labels, value: [{"labels": labels, "value": value}]
     cases = [
+        (r'sum(requests_total{job=~`\p{Latin}+`})', samples("{}", 1800)),
+        (r'sum(requests_total{job=~`\p{Greek}+`})', []),
+        (r'sum(requests_total{job=~`\P{^Latin}+`})', samples("{}", 1800)),
+        (r'sum(requests_total{instance=~`[a&&b]`})', samples("{}", 1800)),
         (r'sum(requests_total{instance=~`a{01}|b`})', samples("{}", 1200)),
         (r'sum(requests_total{instance=~`a+\Q\E?`})', samples("{}", 600)),
         (r'sum(requests_total{instance=~`a|\77`})', samples("{}", 600)),

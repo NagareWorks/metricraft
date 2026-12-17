@@ -338,6 +338,12 @@ The calls return an instant vector and a scalar respectively. The parser
 tracks observed argument types for arithmetic and numeric transforms such
 as `clamp`. An edit must preserve those signatures.
 
+MetricsQL also accepts strings in unary math transforms. For example,
+`WITH (f(x)=abs(x)) f(up)+f("s")` shares one definition. VM represents
+a string as a series of NaN samples, so `abs("s")` produces no samples.
+The `scalar` function reads numeric text directly, so `scalar("1.25")`
+returns 1.25. PromQL and direct builder calls still require typed inputs.
+
 When a function returns a parameter directly, the call takes the type of
 that argument. In `WITH (pick(a,b)=b) pick(1,up)+rate(pick(2,up[1m]))`,
 both calls share one body. The first returns an instant vector and the second

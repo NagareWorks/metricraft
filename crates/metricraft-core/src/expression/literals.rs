@@ -105,7 +105,12 @@ pub(super) fn duration_expr(text: &str) -> Result<Expr> {
     if steps == 0.0 {
         return Ok(number(seconds));
     }
-    let scaled = Expr::apply("*", "", "", &[Expr::call("step", &[])?, number(steps)])?;
+    let scaled = Expr::apply(
+        "*",
+        "",
+        "",
+        &[Expr::call("step", &[], None)?, number(steps)],
+    )?;
     if seconds == 0.0 {
         Ok(scaled)
     } else {

@@ -899,7 +899,16 @@ INTERVALS = [
         'up{job="STEP"} # STEP', 'up # STEP', '1h -STEP', '1h-STEP + 0',
     )
 ]
+UNARY_TRANSFORMS = (
+    'abs acos acosh asin asinh atan atanh ceil cos cosh deg exp floor ln log2 log10 '
+    'rad sin sinh sqrt tan tanh sgn scalar'
+).split()
 SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
+    'WITH (f(x)=abs(x)) f(up)+f("s")',
+    'WITH (f(x)=abs(x)) f("s")+f(up[1m])',
+    'WITH (f(x)=scalar(abs(x))) f("s")+f(up)',
+    'WITH (f(x)=scalar(x)) f(up)+f("1.25")',
+    *[f'{name}("s")' for name in UNARY_TRANSFORMS],
     r'up{job=~"\xc3"+"\xa9"}',
     r'WITH (s="\xc3") up{job=~s+"\xa9"}',
     r'WITH (s="\xc3",t="\xa9") up{job=~s+t}',
@@ -1026,6 +1035,7 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (f(x)=abs(x)) f(up)+f("s",2)',
     'ALIAS(up,"x") keep_metric_names', 'RU(free,total)', 'TTF(up)', 'RANGE_MEDIAN(up)',
     'WITH (m=up) m keep_metric_names', 'WITH (sum(x)=x) sum(up) keep_metric_names',
     'WITH (f(x)=x) f(up) keep_metric_names keep_metric_names',
@@ -1378,7 +1388,6 @@ NEGATIVE += ['up {} {} {}'.format(op, matching, name)
 NEGATIVE += ['up {} on(job) group_left(zone) {}'.format(op, name)
              for op in ('+', '*', '==') for name in ('prefix', 'PREFIX')]
 UNSUPPORTED = [
-    'WITH (f(x)=abs(x)) f(up)+f("s")',
     'WITH (m={}) m{job="api"}',
 ]
 
@@ -1537,6 +1546,10 @@ def check_results(client, start, report, compare):
         ('sum by(job)(mc_temperature{job="api"}) + fill(1m) '
          'sum by(job)(mc_temperature{job="worker"})',
          [({'job': 'api'}, 1000030), ({'job': 'worker'}, 1000010)]),
+        ('WITH (f(x)=abs(x)) f(mc_temperature)+f("s")', []),
+        ('WITH (f(x)=abs(x)) sum(f("s")) default sum(f(mc_temperature))', [({}, 40)]),
+        ('scalar("1.25")', [({}, 1.25)]),
+        ('sgn("s")', [({}, 0)]),
         ('abs(mc_temperature) keep_metric_names', None),
         ('WITH (f(x)=abs(x)) sum(f(mc_temperature) keep_metric_names)', [({}, 40)]),
         ('sum(alias(mc_temperature,"renamed") keep_metric_names)', [({}, 40)]),

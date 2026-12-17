@@ -118,6 +118,7 @@ POSITIVE = [
     r'up{job=~`\p{L}+`}', r'up{job=~`\Qapi.+\E`}', r'up{job=~`\141`}',
 ]
 NEGATIVE = [
+    'abs("s")', 'scalar("1.25")', 'sgn("s")',
     r'up{"\xff"}', r'{"\xff"=~".*"}', r'up{"\xff"=~"["}', 'sum by ("")(up)', 'up + on("") other',
     r'{job!="\xff"}', r'{job=~"\xff|"}', r'up{job=~".*\xff"}',
     r'up{job=~"\xff|x\\+"}', r'up{__name__="\xff"}',

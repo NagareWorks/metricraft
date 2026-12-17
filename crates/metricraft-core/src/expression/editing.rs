@@ -137,7 +137,9 @@ impl Expr {
             {
                 apply("histogram_quantiles_auto", "", "")
             }
-            Kind::Call(name, _) => apply("call", name, ""),
+            Kind::Call(name, _) => {
+                Self::apply_with_mode("call", name, "", &children, Some(syntax_mode))
+            }
             Kind::Tuple(_) if self.0.ty == super::Type::Instant => apply("series_tuple", "", ""),
             Kind::Tuple(_) => apply("tuple", "", ""),
             Kind::Aggregate(name, _, grouping, without) => {

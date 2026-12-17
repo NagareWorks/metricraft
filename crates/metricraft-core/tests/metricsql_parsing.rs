@@ -1313,6 +1313,21 @@ fn vm_integers_and_multipliers_are_numeric_leaves() {
 }
 
 #[test]
+fn vm_unary_transforms_retain_mixed_argument_types() {
+    for source in [
+        r#"abs("s")"#,
+        r#"WITH (f(x)=abs(x)) f(up)+f("s")"#,
+        r#"WITH (f(x)=scalar(x)) f("1.25")+f(up)"#,
+    ] {
+        let expr = parse(source);
+        let text = expr.build(Mode::MetricsQl).unwrap();
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+        assert!(expr.build(Mode::PromQl).is_err());
+        assert!(Expr::parse(source, Mode::PromQl).is_err());
+    }
+}
+
+#[test]
 fn keep_names_preserves_template_calls_in_their_original_scope() {
     for source in [
         "WITH (f(x)=abs(x)) a + f(up) keep_metric_names",

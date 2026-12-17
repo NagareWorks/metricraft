@@ -232,7 +232,7 @@ impl Parser<'_> {
             self.charge(args.len().saturating_mul(bytes))?;
         }
         let end = self.tokens[self.index.saturating_sub(1)].end.max(start);
-        let expr = Expr::apply(op, a, b, args)
+        let expr = Expr::apply_with_fill_mode(op, a, b, args, self.mode)
             .map_err(|message| ParseError::kind(ParseErrorKind::Validation, start, end, message))?;
         self.checked_expr(start, end, expr)
     }

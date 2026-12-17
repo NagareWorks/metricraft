@@ -70,7 +70,7 @@ pub(super) fn vm_string_sum(lhs: &Expr, rhs: &Expr) -> Option<Expr> {
     ))
 }
 
-pub(super) fn apply(op: &str, a: &str, args: &[Expr]) -> Result<Expr> {
+pub(super) fn apply(op: &str, a: &str, args: &[Expr], fill_mode: Mode) -> Result<Expr> {
     let arity = |n| {
         if args.len() == n {
             Ok(())
@@ -222,7 +222,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr]) -> Result<Expr> {
             let fill = matches!(op, "fill" | "fill_left" | "fill_right");
             let mut required = args[0].0.required_mode;
             if all || fill {
-                let mode = if all { Mode::MetricsQl } else { Mode::PromQl };
+                let mode = if all { Mode::MetricsQl } else { fill_mode };
                 if required.is_some_and(|m| m != mode) {
                     return Err("conflicting dialect modifiers".into());
                 }
@@ -246,13 +246,16 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr]) -> Result<Expr> {
                 }
                 if fill {
                     arity(2)?;
-                    if set_operator(&binary.op) {
+                    if set_operator(&binary.op)
+                        || matches!(binary.op.as_str(), "default" | "if" | "ifnot")
+                    {
                         return Err("fill is not supported on set operators".into());
                     }
                     let Kind::Number(n) = args[1].0.kind else {
                         return Err("fill value must be a numeric literal".into());
                     };
                     let mut extra = binary.extra.as_deref().cloned().unwrap_or_default();
+                    extra.vm_fill_both = fill_mode == Mode::MetricsQl && op == "fill";
                     if op != "fill_right" {
                         if extra.fill_left.is_some() {
                             return Err("left fill is already set".into());

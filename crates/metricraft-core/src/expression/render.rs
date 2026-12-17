@@ -421,10 +421,7 @@ fn parts<'a>(kind: &'a Kind, mode: Mode, mut emit: impl FnMut(Part<'a>)) {
                         }
                     }
                 }
-                for (name, value) in [
-                    ("fill_left", extra.fill_left),
-                    ("fill_right", extra.fill_right),
-                ] {
+                for (name, value) in extra.fills() {
                     if let Some(value) = value {
                         emit(Text(" "));
                         emit(Text(name));

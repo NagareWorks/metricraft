@@ -26,6 +26,43 @@ def test_parsed_query_composes_and_owns_its_source():
     assert Q.from_string("up + 1").build() == '"up + 1"'
 
 
+def test_metricsql_fill_preserves_sides_and_dialect_across_edits():
+    source = "a + fill_left(0) fill_right(-1) b"
+    tree = Q.parse(source, "metricsql")
+    edited = tree.replace_at([1], Q.from_metric("c"))
+    assert tree.build() == "(" + source + ")"
+    assert edited.build() == "(a + fill_left(0) fill_right(-1) c)"
+    assert edited.at_path([0]).shares_node(tree.at_path([0]))
+    flags = ("promql-binop-fill-modifiers",)
+    with pytest.raises(ValueError):
+        edited.build("promql", features=flags)
+    with pytest.raises(ParseError):
+        Q.parse(source)
+    prom = Q.parse(source, features=flags)
+    assert prom.build("promql", features=flags) == tree.build()
+    with pytest.raises(ValueError):
+        prom.build()
+
+    repeated = "a + fill(1) fill_left(-2) b"
+    assert Q.parse(repeated, "metricsql").build() == "(a + fill_left(-2) fill_right(1) b)"
+    with pytest.raises(ParseError):
+        Q.parse(repeated, features=flags)
+    join = Q.parse('a + on(job) group_left(*) prefix "src_" fill(1) b', "metricsql")
+    renamed = join.replace_at([2], Q.from_string("dst_"))
+    assert renamed.build() == '(a + on (job) group_left (*) prefix "dst_" fill(1) b)'
+    assert Q.parse(renamed.build(), "metricsql").build() == renamed.build()
+
+
+def test_metricsql_fill_overrides_are_bounded_by_the_final_sides():
+    prefix = "a + on (" + "x" * 4096 + ") "
+    source = prefix + "fill_left(1) fill(2) fill_right(3) " * 500 + "b"
+    tree = Q.parse(source, "metricsql", max_expanded_nodes=5)
+    assert tree.build() == "(" + prefix + "fill_left(2) fill_right(3) b)"
+    with pytest.raises(ParseError) as rejected:
+        Q.parse(source, "metricsql", max_work=100)
+    assert rejected.value.kind == "limit"
+
+
 def test_saved_keep_names_edits_share_unmodified_branches():
     original = Q.from_metric("requests_total").rate("5m").keep_metric_names()
     saved = original.add(1).keep_metric_names().build()

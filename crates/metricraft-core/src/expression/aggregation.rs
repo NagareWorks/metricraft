@@ -46,7 +46,7 @@ pub(super) fn is_name(name: &str) -> bool {
     NAMES.contains(&name)
 }
 
-pub(super) fn construct(name: &str, args: &[Expr]) -> Result<Expr> {
+pub(super) fn construct(name: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Expr> {
     let common = matches!(
         name,
         "sum"
@@ -78,7 +78,7 @@ pub(super) fn construct(name: &str, args: &[Expr]) -> Result<Expr> {
         );
     let mut vm = !common && name != "limit_ratio";
     if name == "quantiles" {
-        super::functions::variadic::quantiles(name, args)?;
+        super::functions::variadic::quantiles(name, args, parsed)?;
     } else if parameterized {
         if !(args.len() == 2 || rank && args.len() == 3) {
             return Err(format!("invalid argument count for {name}"));
@@ -94,13 +94,13 @@ pub(super) fn construct(name: &str, args: &[Expr]) -> Result<Expr> {
                 vm = true;
             }
         } else if args[0].0.ty != Type::Scalar {
-            if !matches!(args[0].0.ty, Type::Instant | Type::Range) {
+            if !args[0].0.ty.series_input(parsed) {
                 return Err(format!("invalid parameter type for {name}"));
             }
             vm = true;
         }
         if args[1].0.ty != Type::Instant {
-            if !matches!(args[1].0.ty, Type::Scalar | Type::Range) {
+            if !args[1].0.ty.series_input(parsed) {
                 return Err("aggregation requires an instant vector".into());
             }
             vm = true;
@@ -112,11 +112,7 @@ pub(super) fn construct(name: &str, args: &[Expr]) -> Result<Expr> {
         if name == "outliers_iqr" && args.len() != 1 {
             return Err("outliers_iqr requires exactly one vector argument".into());
         }
-        if args.is_empty()
-            || args
-                .iter()
-                .any(|arg| !matches!(arg.0.ty, Type::Instant | Type::Range | Type::Scalar))
-        {
+        if args.is_empty() || args.iter().any(|arg| !arg.0.ty.series_input(parsed)) {
             return Err("aggregation requires instant vector arguments".into());
         }
         vm |= args.len() > 1;

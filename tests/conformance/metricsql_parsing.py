@@ -980,6 +980,17 @@ UNARY_TRANSFORMS = (
     'rad sin sinh sqrt tan tanh sgn scalar'
 ).split()
 SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
+    'sum("s",up) by(job) limit 2',
+    'sum("s")',
+    'WITH(s="s") sum(up,s,down)',
+    'count_values("v","s")',
+    'topk("s",up)',
+    'topk_avg("s","value","rest")',
+    'quantile(0.5,"s")',
+    'quantiles("q",0.1,0.9,"s")',
+    'quantiles("q","phi",up)',
+    'outliers_iqr("s")',
+    'sum("a" + "b",up)',
     '("a" + ("b")) keep_metric_names',
     '"a" + ("b" + on() "c") keep_metric_names',
     '"a" + on() ("b" + on() "c") keep_metric_names',
@@ -1776,6 +1787,10 @@ def check_results(client, start, report, compare):
         ('"worker" < bool "api"', [({}, 0)]),
         ('WITH (s="a" + on() "pi") sum(mc_temperature{job=s})', [({}, 30)]),
         ('sum(mc_temperature) * "s"', []),
+        ('sum("s",mc_temperature)', [({}, 40)]),
+        ('WITH (s="s") sum by(job)(mc_temperature,s)',
+         [({"job": "api"}, 30), ({"job": "worker"}, 10)]),
+        ('sum("s")', []),
         ('WITH(abs(x)=abs(x)+1) abs(abs(sum(mc_temperature)))', [({}, 42)]),
         ('WITH (f(job,x)=x) sum(f(1,mc_temperature)) + sum(sum by(job)(mc_temperature))',
          [({}, 80)]),

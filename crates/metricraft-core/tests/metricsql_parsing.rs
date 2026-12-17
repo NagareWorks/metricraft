@@ -530,6 +530,28 @@ fn vm_duration_scalar_is_a_unit_preserving_leaf() {
 }
 
 #[test]
+fn parsed_string_series_do_not_relax_aggregate_builders() {
+    let label = parse(r#""s""#);
+    let k = parse("1");
+    for (name, args) in [
+        ("sum", vec![label.clone()]),
+        ("topk", vec![label.clone(), parse("up")]),
+        ("quantiles", vec![label.clone(), k, label]),
+    ] {
+        assert!(Expr::apply(name, "", "", &args).is_err());
+    }
+    for source in [
+        r#"sum("s")"#,
+        r#"topk("k", up)"#,
+        r#"quantiles("q", 1, "s")"#,
+    ] {
+        let query = parse(source);
+        assert!(query.build(Mode::PromQl).is_err());
+        assert!(Expr::parse(source, Mode::PromQl).is_err());
+    }
+}
+
+#[test]
 fn vm_empty_aggregates_are_syntax_only_and_do_not_change_the_builder() {
     let query = parse("sum() by(job)");
     assert!(query.children().is_empty());

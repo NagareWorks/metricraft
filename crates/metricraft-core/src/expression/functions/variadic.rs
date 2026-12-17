@@ -4,13 +4,17 @@ use super::{Expr, Kind, Mode, Result, Type};
 
 pub(super) fn validate(name: &str, args: &[Expr]) -> Option<Result<(Type, Option<Mode>)>> {
     match name {
-        "histogram_quantiles" | "quantiles_over_time" => Some(quantiles(name, args)),
+        "histogram_quantiles" | "quantiles_over_time" => Some(quantiles(name, args, None)),
         "aggr_over_time" => Some(rollups(args)),
         _ => None,
     }
 }
 
-pub(in crate::expression) fn quantiles(name: &str, args: &[Expr]) -> Result<(Type, Option<Mode>)> {
+pub(in crate::expression) fn quantiles(
+    name: &str,
+    args: &[Expr],
+    parsed: Option<Mode>,
+) -> Result<(Type, Option<Mode>)> {
     if args.len() < 3 {
         return Err(format!("{name} requires a label, quantiles and a vector"));
     }
@@ -28,9 +32,10 @@ pub(in crate::expression) fn quantiles(name: &str, args: &[Expr]) -> Result<(Typ
     {
         return Err("quantiles require a string label name".into());
     }
-    if scalars.iter().any(|arg| {
-        arg.0.ty != Type::Scalar && (prom || !matches!(arg.0.ty, Type::Instant | Type::Range))
-    }) {
+    if scalars
+        .iter()
+        .any(|arg| arg.0.ty != Type::Scalar && (prom || !arg.0.ty.series_input(parsed)))
+    {
         return Err("quantiles must be scalar expressions".into());
     }
     let expected = if name == "quantiles_over_time" {
@@ -38,9 +43,7 @@ pub(in crate::expression) fn quantiles(name: &str, args: &[Expr]) -> Result<(Typ
     } else {
         Type::Instant
     };
-    if source.0.ty != expected
-        && (prom || !matches!(source.0.ty, Type::Instant | Type::Scalar | Type::Range))
-    {
+    if source.0.ty != expected && (prom || !source.0.ty.series_input(parsed)) {
         return Err(format!("{name} requires {expected:?}"));
     }
     Ok((

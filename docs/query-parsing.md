@@ -767,6 +767,13 @@ Aggregates such as `sum(up, down)` take multiple vector inputs. Each input
 is an editable child. Parameterized aggregates retain their own signatures.
 For example, `topk(3, up)` accepts one vector and `topk(3, up, down)` fails.
 
+**Unreleased.** MetricsQL aggregates can take strings in series and numeric
+positions. In `sum("s", up)` the first child remains a string. VM evaluates
+it as a series of NaNs, which the sum skips. In `topk("2", up)` the first
+argument also supplies NaNs. Use `topk(scalar("2"), up)` for a numeric
+rank. Label arguments, such as the first argument of `count_values`, still
+require strings. PromQL and direct builder calls keep their type checks.
+
 **Unreleased.** The parser represents `keep_metric_names` as an editable
 node around a function, binary operation or grouped negation. In `a + abs(b) keep_metric_names` it applies to `abs(b)`.
 Use `(a + abs(b)) keep_metric_names` to keep names on the sum. A bare suffix

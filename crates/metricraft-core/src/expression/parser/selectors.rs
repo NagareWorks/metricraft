@@ -18,6 +18,9 @@ impl Parser<'_> {
         let extended = self.mode == Mode::PromQl
             && self.options.build.syntax_features & super::names::FEATURE != 0;
         let value = match &self.current().value {
+            Value::Escaped(value) if !grouping && value.contains(char::REPLACEMENT_CHARACTER) => {
+                return Err(self.error(Error::Unsupported, "U+FFFD in a MetricsQL selector label"));
+            }
             Value::Escaped(value) => value.clone(),
             Value::Word(value) if self.mode == Mode::MetricsQl => (*value).to_owned(),
             Value::Word(value) if super::names::valid(value, grouping && !extended, extended) => {
@@ -31,22 +34,22 @@ impl Parser<'_> {
                 let at = token.start + 1;
                 let end = token.end - 1;
                 let raw = &self.source[at..end];
-                // VM uses U+FFFD as the invalid-escape sentinel in names.
-                // Reject unrepresentable source labels before normalization.
-                // Matcher values follow the independent string grammar.
-                if raw.contains(char::REPLACEMENT_CHARACTER) {
-                    return Err(self.error(Error::Unsupported, "U+FFFD in a MetricsQL identifier"));
+                if grouping {
+                    super::names::vm_quoted_modifier(raw).ok_or_else(|| {
+                        self.error(Error::Syntax, "invalid quoted MetricsQL modifier label")
+                    })?
+                } else {
+                    if raw.contains(char::REPLACEMENT_CHARACTER) {
+                        return Err(
+                            self.error(Error::Unsupported, "U+FFFD in a MetricsQL identifier")
+                        );
+                    }
+                    if raw.is_empty() {
+                        return Err(self.error(Error::Syntax, "invalid quoted MetricsQL label"));
+                    }
+                    let (_, decoded) = super::names::vm_word(&self.source[..end], at, true, true)?;
+                    decoded.unwrap_or_else(|| raw.to_owned())
                 }
-                if raw.is_empty()
-                    || grouping
-                        && !raw.chars().next().is_some_and(|c| {
-                            matches!(c, ':' | '\\') || super::names::start(c, true)
-                        })
-                {
-                    return Err(self.error(Error::Syntax, "invalid quoted MetricsQL label"));
-                }
-                let (_, decoded) = super::names::vm_word(&self.source[..end], at, true, true)?;
-                decoded.unwrap_or_else(|| raw.to_owned())
             }
             Value::String(value) => value.clone(),
             _ => return Err(self.error(Error::Syntax, "expected a label name")),
@@ -78,7 +81,6 @@ impl Parser<'_> {
         self.expect("(")?;
         let mut result = Vec::new();
         while !self.eat(")") {
-            let start = self.current().start;
             if self.mode == Mode::PromQl && (self.is("inf") || self.is("nan") || self.is("without"))
             {
                 return Err(self.error(
@@ -106,7 +108,12 @@ impl Parser<'_> {
             };
             result.push(match parameter {
                 Some(reference) => reference,
-                None => self.apply(start, "string", &name, "", &[])?,
+                None => {
+                    // Only the completed modifier emits this label. Its encoded
+                    // size can be smaller than a standalone string expression.
+                    self.charge(name.len() + 1)?;
+                    Expr::new(Kind::String(name), Type::String, None)
+                }
             });
             if !self.eat(",") {
                 self.expect(")")?;

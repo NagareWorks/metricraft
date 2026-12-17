@@ -165,7 +165,7 @@ fn labels(args: &[Expr], parsed: Option<Mode>) -> Result<Vec<ModifierLabel>> {
         };
         let name = label.as_str();
         if name.is_empty()
-            || parsed != Some(Mode::PromQl) && !valid_name(name)
+            || parsed.is_none() && !valid_name(name)
             || parsed.is_none() && result.iter().any(|v| v.as_str() == name)
         {
             return Err("invalid or duplicate label".into());

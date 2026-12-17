@@ -56,26 +56,8 @@ pub(super) fn vm_word(
         let invalid =
             || super::ParseError::new(pos, pos + 1, "invalid MetricsQL identifier escape");
         let tail = &source[pos + 1..];
-        let code = tail.chars().next().ok_or_else(invalid)?;
-        let width = match code {
-            'x' | 'X' => 2,
-            'u' | 'U' => 4,
-            _ => 0,
-        };
-        let (value, size) = if width == 0 {
-            if !printable(code) {
-                return Err(invalid());
-            }
-            (code, code.len_utf8())
-        } else {
-            let digits = tail
-                .get(1..=width)
-                .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
-                .ok_or_else(invalid)?;
-            let n = u32::from_str_radix(digits, 16).map_err(|_| invalid())?;
-            (char::from_u32(n).ok_or_else(invalid)?, width + 1)
-        };
-        if value.is_control() || value == char::REPLACEMENT_CHARACTER {
+        let (value, size) = vm_escape(tail).ok_or_else(invalid)?;
+        if quoted && (value.is_control() || value == char::REPLACEMENT_CHARACTER) {
             return Err(invalid());
         }
         let name = decoded.get_or_insert_with(String::new);
@@ -88,4 +70,52 @@ pub(super) fn vm_word(
         name.push_str(&source[literal..pos]);
     }
     Ok((pos, decoded))
+}
+
+// MetricsQL v0.87.6 decodeEscapeSequence reads four digits even after
+// uppercase U. Go appends an isolated surrogate as the replacement rune,
+// but uses a decoded U+FFFD itself as the invalid-escape sentinel.
+fn vm_escape(tail: &str) -> Option<(char, usize)> {
+    let c = tail.chars().next()?;
+    let width = match c {
+        'x' | 'X' => 2,
+        'u' | 'U' => 4,
+        _ => {
+            return (printable(c) && c != char::REPLACEMENT_CHARACTER).then_some((c, c.len_utf8()))
+        }
+    };
+    let digits = tail.get(1..=width)?;
+    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(digits, 16).ok()?;
+    (n != 0xfffd).then_some((
+        char::from_u32(n).unwrap_or(char::REPLACEMENT_CHARACTER),
+        width + 1,
+    ))
+}
+
+// parseIdentList checks the encoded prefix before calling unescapeIdent.
+// An invalid escape later in a quoted name stays literal.
+pub(super) fn vm_quoted_modifier(raw: &str) -> Option<String> {
+    let first = raw.chars().next()?;
+    if first == '\\' {
+        vm_escape(&raw[1..])?;
+    } else if first != ':' && !start(first, true) {
+        return None;
+    }
+    let mut text = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some((head, tail)) = rest.split_once('\\') {
+        text.push_str(head);
+        if let Some((c, size)) = vm_escape(tail) {
+            text.push(c);
+            rest = &tail[size..];
+        } else {
+            text.push('\\');
+            rest = tail;
+        }
+    }
+    text.push_str(rest);
+    Some(text)
 }

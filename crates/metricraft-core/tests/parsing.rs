@@ -356,8 +356,9 @@ fn replacement_characters_roundtrip_without_changing_label_values() {
         assert_eq!(expr.complexity().output_bytes, text.len());
         let next = Expr::parse(&text, Mode::PromQl).unwrap();
         assert_eq!(next.build(Mode::PromQl).unwrap(), text);
-        // The MetricsQL ident decoder treats this scalar as an invalid escape.
-        assert!(expr.build(Mode::MetricsQl).unwrap_err().contains("U+FFFD"));
+        let vm = expr.build(Mode::MetricsQl).unwrap();
+        let roundtrip = Expr::parse(&vm, Mode::MetricsQl).unwrap();
+        assert_eq!(roundtrip.build(Mode::PromQl).unwrap(), text);
     }
 }
 

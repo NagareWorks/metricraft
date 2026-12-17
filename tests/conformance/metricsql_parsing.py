@@ -943,6 +943,11 @@ SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
     'sum by(job,job)(up)',
     'sum without(zone,zone,job,zone)(up)',
     'sum by("job",job)(up)',
+    r'sum by ("\x00", "\n")(up)', r'sum by (\x09)(up)',
+    r'sum without ("\😀")(up)', r'sum by ("\U0001F600")(up)',
+    r'up + on ("a\x0ab") group_left ("a�") down',
+    r'up + ignoring ("a\ufffd") group_right ("\ud800") down',
+    r'WITH (sum(x)=x) sum by ("a�b") (up)',
     'sum by (job,zone,job) (up)',
     'up + on(job,job) down',
     'up + ignoring(zone,zone) down',
@@ -1041,6 +1046,7 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    r'sum by ("\ufffd")(up)', r'up + on ("😀") down', r'sum by ("\x")(up)',
     'WITH (f(x)=abs(x)) f(up)+f("s",2)',
     'ALIAS(up,"x") keep_metric_names', 'RU(free,total)', 'TTF(up)', 'RANGE_MEDIAN(up)',
     'WITH (m=up) m keep_metric_names', 'WITH (sum(x)=x) sum(up) keep_metric_names',
@@ -1508,6 +1514,8 @@ def check_results(client, start, report, compare):
         (r'WITH (f(a,b)=mc_temperature{job=~a+b}) sum(f("worker|\xc3","\xa9"))', [({}, 10)]),
         ('WITH (s=WITH(p="api") p) sum(mc_temperature{job=~s})', [({}, 30)]),
         ('WITH (t=end()) sum(mc_temperature @ t)', [({}, 40)]),
+        (r'sum by ("\x00")(mc_temperature)', [({}, 40)]),
+        (r'sum without ("\😀",job,instance)(mc_temperature)', None),
         ('sum by(job,job)(mc_temperature)', [({'job': 'api'}, 30), ({'job': 'worker'}, 10)]),
         ('sum by(job,job)(mc_temperature) + on(job,job) group_left(job,team,team) mc_limit',
          [({'job': 'api', 'team': 'core'}, 130), ({'job': 'worker', 'team': 'batch'}, 20)]),

@@ -248,10 +248,8 @@ and `(?<name>...)` can use ASCII letters, digits and underscores, including
 a leading digit. The parser retains each spelling. A flag group such as
 `(?i)` adds no atom, so `a+(?i)?` can match an empty label.
 
-PromQL strings containing U+FFFD are rendered with a Unicode escape, as required
-by its lexer. MetricsQL's identifier decoder cannot decode this escape
-in grouping or vector-matching labels; building those queries in MetricsQL mode
-returns an error instead of changing the label name.
+PromQL strings containing U+FFFD render with a Unicode escape as required
+by the lexer. MetricsQL uses different rules for modifier identifiers.
 
 ## MetricsQL parsing
 
@@ -649,10 +647,19 @@ Metric and label names can contain Unicode letters and dots after the first
 character. To use punctuation in a WITH name, escape it with a backslash.
 For example, `WITH (cache\-hits=up) cache\-hits` has one binding. Names are
 compared after decoding, so `m\x2dname` and `m\-name` refer to the same binding.
-Use a Python raw string to preserve the backslashes. Control characters,
-isolated surrogates and U+FFFD are rejected in escaped names. U+FFFD is
-also rejected when parsing quoted labels but remains valid in string values. Grouping
-labels that require an eight-digit Unicode escape are unsupported in MetricsQL.
+Use a Python raw string to preserve the backslashes.
+
+**Unreleased.** MetricsQL reads grouping and matching labels as identifiers,
+including inside quotes. In `sum by ("\n","a\x0ab")(up)` the first name is
+the letter `n` and the second contains a newline. Both `\u` and `\U` read
+four hex digits. To start with a printable symbol outside the BMP, use
+`sum by ("\😀")(up)`. An unescaped emoji cannot start a modifier label.
+The pinned decoder treats `\ufffd` as a failed escape. It rejects that
+prefix and keeps it literal after a valid first character. An escaped
+surrogate decodes to U+FFFD. The renderer preserves that spelling at the
+start of a name and writes U+FFFD directly elsewhere. Quoted selector
+labels and WITH names still have separate restrictions on control characters
+and U+FFFD.
 
 The parser accepts selectors, ordinary strings,
 numeric scalars, supported function calls (including implicit rollup windows

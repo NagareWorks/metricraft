@@ -809,13 +809,13 @@ fn direct_subqueries_keep_modifier_named_rhs_unambiguous() {
 }
 
 #[test]
-fn replacement_character_is_data_but_cannot_be_a_vm_label_or_symbol() {
+fn replacement_character_in_vm_selector_labels_and_symbols_is_rejected() {
     for source in [
         r#"{"a温度�na&e"="a\"<<<<<<<\""}"#,
         r#"WITH (s="a") up{"a�b"=s}"#,
         r#"WITH (f("a�b")=up) f(up)"#,
-        r#"sum by ("a�b") (up)"#,
         r#"up{"a�b"="x" or job="api"}"#,
+        r#"up{a\ud800="x"}"#,
     ] {
         assert!(Expr::parse(source, Mode::MetricsQl).is_err(), "{source}");
     }
@@ -829,6 +829,30 @@ fn replacement_character_is_data_but_cannot_be_a_vm_label_or_symbol() {
     let metric = Expr::apply("metric", "\u{fffd}", "", &[]).unwrap();
     let built = Expr::apply("=", "\u{fffd}", "\u{fffd}", &[metric]).unwrap();
     assert!(built.build(Mode::MetricsQl).is_ok());
+}
+
+#[test]
+fn modifier_identifiers_obey_vm_escape_width_and_prefix_rules() {
+    for source in [
+        r#"sum by ("a�b", "a\ufffd", "\ud800", "\😀") (up)"#,
+        r#"up + on ("a\x0ab") group_left ("\x00") down"#,
+        r#"WITH (sum(x)=x) sum by ("a�b") (up)"#,
+    ] {
+        let expr = parse(source);
+        let text = expr.build(Mode::MetricsQl).unwrap();
+        assert_eq!(
+            expr.complexity_for(Mode::MetricsQl).output_bytes,
+            text.len()
+        );
+        assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    }
+    assert!(Expr::parse(r#"sum by ("\ufffd")(up)"#, Mode::MetricsQl).is_err());
+    assert_eq!(
+        parse(r#"sum by ("\U0001F600")(up)"#)
+            .build(Mode::MetricsQl)
+            .unwrap(),
+        r#"sum by ("\u0001F600") (up)"#
+    );
 }
 
 #[test]

@@ -371,12 +371,17 @@ declaration. Its arguments are editable and it has a provisional instant
 vector type. Building the call by itself or changing the result to `y` fails.
 This check follows references, including arguments a function might ignore.
 Known functions still require valid arguments.
-VictoriaMetrics can resolve calls and modifier labels in later arguments
-against earlier parameters, including through aliases. Within one outer
-`WITH`, choose non-final parameter names distinct from modifier labels.
-In `WITH (now(a)=now()+a) now(1)`, the definition calls the built-in
-`now()`. The outer expression calls the local function. Passing one call's
-result as another argument can expose an earlier built-in to a later binding.
+
+**Unreleased.** VM expands each argument at the call site. When the body
+uses that parameter, VM resolves calls and modifier labels again with
+earlier declarations and earlier parameters in scope. In
+`WITH (abs(x)=abs(x)+1) abs(abs(up))` the definition calls the built-in
+`abs`. Both local calls are safe because the definition cannot see itself.
+
+In `WITH (f(job,x)=x) f(1,up) + sum by(job)(down)` the grouping label
+is independent of `f`. Moving the aggregate into the second argument makes
+`job` visible during substitution. For example, `f(zone,sum by(job)(up))`
+would group by `zone`. Parsing and editing reject this capture.
 
 **Unreleased.** Ordinary MetricsQL calls inside `WITH` keep their spelling.
 In `WITH (abs=up) ABS(other)` the call uses the built-in transform. Only

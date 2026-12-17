@@ -27,6 +27,43 @@ fn saved_vm_alert_edits_share_the_query_and_keep_literal_windows_as_metadata() {
 }
 
 #[test]
+fn nested_forwarding_reuses_call_frames_across_substitutions() {
+    let source = format!(
+        "WITH (id(x)=x,f(y)=id(y)) {}up{} + sum by(x)(up)",
+        "f(".repeat(48),
+        ")".repeat(48)
+    );
+    let expr = parse(&source);
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+
+    let capture = "WITH (id(x)=x,f(job,y)=id(y)) f(zone,sum by(job)(up))";
+    assert_eq!(
+        Expr::parse(capture, Mode::MetricsQl).unwrap_err().kind,
+        ParseErrorKind::Validation
+    );
+}
+
+#[test]
+fn nested_shadowing_keeps_repeated_arguments_shared_and_checks_bounded() {
+    let source = format!(
+        "WITH (abs(x)=abs(x)+x+x) {}up{}",
+        "abs(".repeat(32),
+        ")".repeat(32)
+    );
+    let expr = parse(&source);
+    let text = expr.build(Mode::MetricsQl).unwrap();
+    assert_eq!(text.matches("abs(").count(), 34);
+    assert_eq!(parse(&text).build(Mode::MetricsQl).unwrap(), text);
+    let mut options = BuildOptions::default();
+    options.limits.max_output_bytes = text.len();
+    assert!(expr
+        .build_with_options(Mode::MetricsQl, options)
+        .unwrap_err()
+        .contains("WITH capture"));
+}
+
+#[test]
 fn ordinary_aggregates_in_large_with_scopes_fit_the_default_work_budget() {
     let bindings = (0..100)
         .map(|i| format!("v{i}=1"))

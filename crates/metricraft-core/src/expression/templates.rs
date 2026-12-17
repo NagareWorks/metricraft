@@ -4,6 +4,7 @@ use super::{Expr, Kind, Mode, Result, Type};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod capture;
 mod matchers;
 pub(super) use matchers::names::Names;
 mod signatures;
@@ -81,9 +82,7 @@ pub(super) struct TypeChecks<'a> {
     dynamic_names: HashSet<*const Expr>,
     dynamic_reference: Option<&'a str>,
     dynamic_call: Option<&'a str>,
-    captured: Option<&'a str>,
-    lexical_call: Option<&'a str>,
-    reexpanded: bool,
+    pub(super) substitutions: capture::Candidates<'a>,
     captured_metric: Option<&'a str>,
     unchecked_metric: bool,
     filtered_metric: bool,
@@ -97,63 +96,15 @@ pub(super) struct TypeChecks<'a> {
     // Key by declaration slot, not signature: two edited definitions can
     // share their signature but impose different constraints on arguments.
     argument_requirements: HashMap<(*const Expr, usize), matchers::Requirements>,
-    earlier_params: HashSet<&'a str>,
-    modifier_labels: HashSet<&'a str>,
-    // The value stays true only when every spelling names a typed function.
-    function_only: HashMap<&'a str, bool>,
-    // Likewise all calls must be lexical, even across nested WITH blocks.
-    lexical_only: HashMap<&'a str, bool>,
 }
 
 impl<'a> TypeChecks<'a> {
-    // VM re-expands call arguments under earlier parameters. The parser
-    // has already normalized aggregates. Ordinary calls retain their case.
-    fn binding(&mut self, name: &'a str, function: bool) {
-        if let Some(&lexical) = self.lexical_only.get(name) {
-            self.shadow(name, function && lexical);
-        }
-        self.function_only
-            .entry(name)
-            .and_modify(|only| *only &= function)
-            .or_insert(function);
-    }
-
-    fn shadow(&mut self, name: &'a str, lexical: bool) {
-        // Re-expanding an argument can expose an earlier builtin to a
-        // later function. Aliases and earlier parameters always conflict.
-        if lexical {
-            self.lexical_call = Some(name);
-        } else {
-            self.captured = Some(name);
-        }
-    }
-
     pub(super) fn parameters(&mut self, params: &'a Signature) -> Result<()> {
         if params.types.is_some() {
             self.inferred = true;
-            // VM expands each argument again with earlier parameters in
-            // scope. A call or modifier can come from a previously seen alias.
-            for name in params
-                .names
-                .iter()
-                .take(params.names.len().saturating_sub(1))
-            {
-                self.binding(name, false);
-                self.earlier_params.insert(name);
-                if self.modifier_labels.contains(name.as_str()) {
-                    self.captured = Some(name);
-                }
-            }
+            self.substitutions.parameters(&params.names);
         }
         self.validate()
-    }
-
-    pub(super) fn modifier_label(&mut self, name: &'a str) -> Result<()> {
-        if self.earlier_params.contains(name) {
-            return Err(format!("earlier WITH parameter may capture {name:?}"));
-        }
-        self.modifier_labels.insert(name);
-        Ok(())
     }
 
     pub(super) fn metric_name(&mut self, scopes: &[Scope<'a>], value: &'a Expr) -> Result<()> {
@@ -204,12 +155,6 @@ impl<'a> TypeChecks<'a> {
             }
         }
         if self.inferred {
-            if let Some(name) = self
-                .captured
-                .or(self.lexical_call.filter(|_| self.reexpanded))
-            {
-                return Err(format!("WITH binding would capture {name:?}"));
-            }
             if let Some(name) = self.dynamic_call {
                 return Err(format!("template call {name:?} needs a typed signature"));
             }
@@ -321,19 +266,10 @@ impl<'a> TypeChecks<'a> {
             return Ok(());
         }
         if call {
-            let lexical = matches!(scopes.last(), Some(Scope::Parameters(p, _))
-                if p.types.is_some() && !p.names.is_empty());
             if super::clock_name(name) && metric_binding(scopes, name).is_some() {
                 return Err(format!("WITH binding would capture {name:?}"));
             }
-            self.lexical_only
-                .entry(name)
-                .and_modify(|only| *only &= lexical)
-                .or_insert(lexical);
-            if let Some(&function) = self.function_only.get(name) {
-                self.shadow(name, lexical && function);
-                self.validate()?;
-            }
+            self.substitutions.observe(name);
         }
         for scope in scopes.iter().rev() {
             match scope {
@@ -612,7 +548,9 @@ impl Template {
             }
             Self::With(bindings, _) => {
                 if scopes.is_empty() {
+                    checks.substitutions.finish(budget)?;
                     *checks = TypeChecks::default();
+                    checks.substitutions.root = Some(self);
                 }
                 for (name, value) in bindings {
                     if let Kind::Template(Self::Definition(sig, _)) = &value.0.kind {
@@ -630,9 +568,7 @@ impl Template {
                     checks.named_filters.remove(&(value as *const Expr));
                     checks.inherited_alternatives.remove(&slot);
                     checks.deferred.remove(&(value as *const Expr));
-                    let function = matches!(&value.0.kind, Kind::Template(Self::Definition(sig, _))
-                        if sig.types.is_some() && !sig.names.is_empty());
-                    checks.binding(name, function);
+                    checks.substitutions.bind(name);
                 }
                 checks.validate()?;
             }

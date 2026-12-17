@@ -110,22 +110,6 @@ impl<'a> TypeChecks<'a> {
         budget: &mut regex::Budget,
     ) -> Result<()> {
         for (index, arg) in args.iter().enumerate() {
-            // Literals, selectors and direct parameter forwarding cannot
-            // introduce a function body. Keep aliases conservative.
-            if !matches!(
-                arg.0.kind,
-                Kind::Number(_)
-                    | Kind::String(_)
-                    | Kind::ByteString(_)
-                    | Kind::Selector(_)
-                    | Kind::Extra(syntax::Extra::Duration(_) | syntax::Extra::TemplateNumber(..))
-            ) && !matches!(
-                lookup_binding(scopes, arg, false),
-                Some(Target::Parameter(..))
-            ) {
-                self.reexpanded = true;
-                self.validate()?;
-            }
             if let Some(mut required) = self
                 .argument_requirements
                 .get(&(decl as *const Expr, index))

@@ -995,11 +995,12 @@ pub(super) fn emit(
             Part::ByteString(bytes) => quote_bytes(bytes, &mut out),
             Part::LabelParameter(reference) => {
                 checks.label_parameter(&scopes, reference)?;
+                checks.substitutions.label_parameter = true;
                 pending.push(identifier_ref(reference));
             }
             Part::Label(s, quoted) => {
                 if !scopes.is_empty() {
-                    checks.modifier_label(s)?;
+                    checks.substitutions.observe(s);
                     checks.check_capture(&scopes, s, false)?;
                 }
                 if quoted {
@@ -1310,6 +1311,7 @@ pub(super) fn emit(
             }
         }
     }
+    checks.substitutions.finish(budget)?;
     debug_assert!(saved_filters.is_empty());
     debug_assert_eq!(out.len(), cost.output_bytes);
     Ok(out)

@@ -422,9 +422,19 @@ fn resolve_slot<'a>(
 
 // A nested string body may point back into an earlier binding. Store just
 // the borrowed names and the lexical prefix visible at the declaration.
-struct Nested<'a> {
-    bindings: &'a [(String, Expr)],
-    outer: (usize, usize),
+enum Nested<'a> {
+    Bindings {
+        bindings: &'a [(String, Expr)],
+        outer: (usize, usize),
+    },
+    // The body sees the lexical prefix at declaration time. Each argument
+    // resolves where the call was made, including a shadowing inner WITH.
+    Call {
+        names: &'a [String],
+        args: &'a [Expr],
+        outer: (usize, usize),
+        caller: (usize, usize),
+    },
 }
 
 // A concatenated binding introduces several lookups. Each term sees
@@ -445,10 +455,29 @@ fn locate_slot<'a>(
         let (level, limit) = cursor;
         let local;
         let scope = if level > scopes.len() {
-            let frame = &nested[level - scopes.len() - 1];
-            cursor = frame.outer;
-            local = Scope::Bindings(frame.bindings, None);
-            &local
+            match &nested[level - scopes.len() - 1] {
+                Nested::Bindings { bindings, outer } => {
+                    cursor = *outer;
+                    local = Scope::Bindings(bindings, None);
+                    &local
+                }
+                Nested::Call {
+                    names,
+                    args,
+                    outer,
+                    caller,
+                } => {
+                    for (param, arg) in names.iter().zip(*args) {
+                        charge(param.len().min(name.len()).max(1))?;
+                        if param == name {
+                            *before = *caller;
+                            return Ok(Some(Target::Value(arg)));
+                        }
+                    }
+                    cursor = *outer;
+                    continue;
+                }
+            }
         } else {
             cursor = (level - 1, usize::MAX);
             &scopes[level - 1]

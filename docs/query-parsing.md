@@ -176,7 +176,14 @@ query-time values such as `step()` remain the server's responsibility, except
 for invalid literal windows/steps and literal division or modulo by zero, which
 are rejected while parsing. Redundant parentheses and literal signs may normalize.
 
-The parser rejects duplicate grouping labels, non-finite durations and
+**Unreleased.** The parser keeps repeated grouping and vector-matching labels
+in source order, even when you replace a child. For example,
+`sum by(job,job)(up)` renders as `sum by (job, job) (up)`. MetricsQL removes
+duplicates during expansion. In MetricsQL a matching label can also appear
+in `group_left` or `group_right`. PromQL rejects this overlap with `on`.
+Builder calls such as `.by("job", "job")` still reject duplicates.
+
+The parser rejects non-finite durations and
 non-UTF-8 bytes in strings. Place time modifiers after a range. For example,
 `up[5m] offset 0s` parses while `up offset 0s[5m]` fails.
 Regex validation currently supports a
@@ -672,8 +679,7 @@ independently calculated values. These checks are separate from unit tests.
 
 Recognized deferred constructs
 raise `Unsupported`. Other shapes can
-fail syntax or existing AST validation. In particular, duplicate grouping labels and some implicit type conversions remain subject to
-builder constraints. PromQL computed-duration syntax is not accepted in
+fail syntax or existing AST validation. Some implicit type conversions remain subject to builder constraints. PromQL computed-duration syntax is not accepted in
 MetricsQL mode. The PromQL experimental flags do not enable additional MetricsQL
 grammar. This is a supported subset, not full MetricsQL text compatibility.
 

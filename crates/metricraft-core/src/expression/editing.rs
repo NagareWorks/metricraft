@@ -128,7 +128,7 @@ impl Expr {
             .ok_or("AST child index out of range")? = replacement;
         let syntax_mode = self.0.required_mode.unwrap_or(Mode::PromQl);
         let apply = |op, a, b| Self::apply(op, a, b, &children);
-        let unary = |op, a, b| Self::apply_with_mode(op, a, b, &children[..1], syntax_mode);
+        let unary = |op, a, b| Self::apply_with_mode(op, a, b, &children[..1], Some(syntax_mode));
         match &self.0.kind {
             // The portable constructor stores VM's argument order internally,
             // with no VM-only requirement. Revalidate through that constructor.
@@ -147,7 +147,13 @@ impl Expr {
                     for label in labels {
                         args.push(label.expr()?);
                     }
-                    expr = Self::apply(if *without { "without" } else { "by" }, "", "", &args)?;
+                    expr = Self::apply_with_mode(
+                        if *without { "without" } else { "by" },
+                        "",
+                        "",
+                        &args,
+                        Some(syntax_mode),
+                    )?;
                 }
                 Ok(expr)
             }
@@ -188,7 +194,7 @@ impl Expr {
                             _ => None,
                         })
                         .unwrap_or("");
-                    expr = Self::apply(&op, prefix, "", &args)?;
+                    expr = Self::apply_with_mode(&op, prefix, "", &args, Some(syntax_mode))?;
                 }
                 if let Some(prefix) = children.get(2) {
                     expr = Self::apply("join_prefix", "", "", &[expr, prefix.clone()])?;
@@ -201,7 +207,7 @@ impl Expr {
                                 "",
                                 "",
                                 &[expr, Self::apply("number", &value.to_string(), "", &[])?],
-                                syntax_mode,
+                                Some(syntax_mode),
                             )?;
                         }
                     }
@@ -264,7 +270,9 @@ impl Expr {
                 Extra::Range(..) => apply("range_expr", "", ""),
                 Extra::Subquery(..) => apply("subquery_expr", "", ""),
                 Extra::Offset(..) => apply("offset_expr", "", ""),
-                Extra::At(..) => Self::apply_with_mode("at_expr", "", "", &children, syntax_mode),
+                Extra::At(..) => {
+                    Self::apply_with_mode("at_expr", "", "", &children, Some(syntax_mode))
+                }
                 Extra::Duration(_) | Extra::TemplateNumber(..) => {
                     Err("literal has no expression children".into())
                 }

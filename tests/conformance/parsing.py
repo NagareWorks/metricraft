@@ -11,6 +11,20 @@ ROOT = Path(__file__).resolve().parents[2]
 PROMQL_FEATURES = ("promql-experimental-functions",) + FEATURES
 FLAGS = "--enable-feature=" + ",".join(PROMQL_FEATURES)
 POSITIVE = [
+    'sum by(job,job)(up)',
+    'sum without(zone,zone,job,zone)(up)',
+    'sum by("job",job)(up)',
+    'sum by (job,zone,job) (up)',
+    'up + on(job,job) down',
+    'up + ignoring(zone,zone) down',
+    'up + on(job) group_left(zone,zone) down',
+    'up + on(job,job) group_right(zone,zone) down',
+    'up + on(job,job) group_left(zone,zone) down',
+    'up + ignoring(job,job) group_left(job,job) down',
+    'up or on(job,job) down',
+    'sum by(__name__,__name__)(up)',
+    'sum by("a.b","a.b")(up)',
+    'sum by(job,job) (sum by(job,job)(up))',
     'up offset (1h) + 2', '(up offset (1h)) + 2',
     'up offset -(2)^2 + 1', 'up offset --2^2 + 1',
     'up offset step() @ 0 + 1', 'up @ 0 offset step() + 1',
@@ -56,6 +70,8 @@ POSITIVE = [
     r'up{job=~`\p{L}+`}', r'up{job=~`\Qapi.+\E`}', r'up{job=~`\141`}',
 ]
 NEGATIVE = [
+    'up + on(job,job) group_left(job) down',
+    'up + on(job) group_left(job) down',
     'up offset (1h) + down',
     'up[1/0]', 'up[1%-0]', 'up[0]', 'up[-1]', 'up[1:0]',
     'up[abs(1)]', 'up[up]', 'up[step(1)]', 'up[min_of(1)]',
@@ -95,7 +111,7 @@ UNSUPPORTED = [
     'up{job=~"a{01}*"}',
     'up offset NaN', r'up{job=~`\12`}',
     r'up{job=~`(?ii)a`}', r'up{job=~`(?P<x>a)(?P<x>b)`}',
-    'up offset 0[5m]', 'up smoothed[5m]', 'sum by(job,job)(up)',
+    'up offset 0[5m]', 'up smoothed[5m]',
     r'up{job="\xff"}', r'up{job=~"[a&&b]"}', r'up{job=~`\p{Greek}`}',
 ]
 
@@ -224,6 +240,9 @@ def check_results(directory):
         ("vector(1 < bool 2)", samples("{}", 1)),
         ("vector(1 < bool on() 2)", samples("{}", 1)),
         ("sum(requests_total) + ignoring() group_left(job) 1", samples("{}", 1801)),
+        ('sum by(job,job)(rate(requests_total[5m]))', samples('{job="api"}', 3)),
+        ('sum by(job,job)(rate(requests_total[5m])) / on(job,job) group_left(team,team) quota',
+         samples('{job="api",team="core"}', 1)),
         ('sum by(job)(rate(requests_total{instance=~"a|b"}[5m])) > 2', samples('{job="api"}', 3)),
         ('sum without(instance)(rate(requests_total[5m]))', samples('{job="api"}', 3)),
         ('sum by(job)(rate(requests_total[5m])) / on(job) group_left(team) quota', samples('{job="api",team="core"}', 1)),

@@ -75,7 +75,6 @@ impl Parser<'_> {
     pub(super) fn labels(&mut self) -> Result<Vec<Expr>> {
         self.expect("(")?;
         let mut result = Vec::new();
-        let mut seen = std::collections::HashSet::new();
         while !self.eat(")") {
             let start = self.current().start;
             if self.mode == Mode::PromQl && (self.is("inf") || self.is("nan") || self.is("without"))
@@ -103,12 +102,6 @@ impl Parser<'_> {
                 },
                 None => None,
             };
-            if !seen.insert(name.clone()) {
-                return Err(self.error(
-                    Error::Unsupported,
-                    "duplicate grouping labels are not supported by the AST",
-                ));
-            }
             result.push(match parameter {
                 Some(reference) => reference,
                 None => self.apply(start, "string", &name, "", &[])?,

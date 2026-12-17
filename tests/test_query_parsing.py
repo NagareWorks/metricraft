@@ -833,8 +833,35 @@ def test_edited_string_concatenation_groups_escaped_fragments():
     edited = query.replace_at([2, 1], value)
     assert edited.build().endswith(r'"p" + (x\-y)')
     assert Q.parse(edited.build(), "metricsql").build() == edited.build()
-    with pytest.raises(ValueError, match="duplicate grouping"):
-        Q.parse(r"sum by(foo\-bar,foo\x2dbar)(up)", "metricsql")
+
+
+@pytest.mark.parametrize("mode", ["promql", "metricsql"])
+def test_parsed_modifier_labels_preserve_repetitions_through_edits(mode):
+    source = Q.parse("sum by(job,job)(up) + on(job,job) group_left(team,team) quota", mode)
+    edited = source.replace_at([0, 0], Q.from_metric("other"))
+    assert edited.build() == "(sum by (job, job) (other) + on (job, job) group_left (team, team) quota)"
+    assert edited.at_path([1]).shares_node(source.at_path([1]))
+    assert Q.parse(edited.build(), mode).build() == edited.build()
+    assert source.at_path([0, 0]).build() == "up"
+
+
+def test_repeated_modifiers_keep_builder_and_dialect_constraints():
+    labels = Q.parse(r"sum by(foo\-bar,foo\x2dbar)(up)", "metricsql")
+    assert labels.build() == 'sum by ("foo-bar", "foo-bar") (up)'
+    source = "up + on(job,job) group_left(job) quota"
+    vm = Q.parse(source, "metricsql").replace_at([1], Q.from_metric("other"))
+    assert vm.build() == "(up + on (job, job) group_left (job) other)"
+    with pytest.raises(ValueError):
+        vm.build("promql")
+    with pytest.raises(ParseError):
+        Q.parse(source)
+    up, quota = Q.from_metric("up"), Q.from_metric("quota")
+    with pytest.raises(ValueError, match="duplicate"):
+        up.sum().by("job", "job")
+    with pytest.raises(ValueError, match="duplicate"):
+        (up + quota).on("job", "job")
+    with pytest.raises(ValueError, match="overlap"):
+        (up + quota).on("job").group_left("job")
 
 
 def test_moved_string_fragments_require_unescaped_names():

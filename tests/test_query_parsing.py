@@ -645,6 +645,83 @@ def test_keep_names_cannot_retarget_a_default_with_template(source):
     assert saved.replace_at([0], target.abs()).build() == "abs(" + target.build() + ") keep_metric_names"
 
 
+def test_string_addition_suffix_preserves_grouping_and_substitution():
+    original = Q.parse('("a" + ("b")) keep_metric_names', "metricsql")
+    assert original.node_kind() == "keep_metric_names"
+    assert original.at_path([0]).node_kind() == "parentheses"
+    assert original.at_path([0, 0]).node_kind() == "binary"
+    changed = original.replace_at([0, 0, 1, 0], Q.from_string("x"))
+    assert changed.at_path([0, 0, 0]).shares_node(original.at_path([0, 0, 0]))
+    assert changed.build() == '("a" + ("x")) keep_metric_names'
+    assert Q.parse(changed.build(), "metricsql").build() == changed.build()
+    with pytest.raises(ValueError, match="keep_metric_names"):
+        original.replace_at([0, 0, 1], Q.from_string("b"))
+    with pytest.raises(ParseError):
+        Q.parse('("a" + "b") keep_metric_names', "metricsql")
+
+    source = Q.parse('WITH(s="a",b=s+"pi" keep_metric_names) up{job=~b}', "metricsql")
+    edited = source.replace_at([1, 0, 1], Q.from_string("bc"))
+    assert edited.at_path([2]).shares_node(source.at_path([2]))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="regex"):
+        source.replace_at([1, 0, 1], Q.from_string("["))
+    with pytest.raises(ParseError):
+        Q.parse('WITH(s="a",b=(s+"pi") keep_metric_names) up{job=b}', "metricsql")
+
+
+@pytest.mark.parametrize("comma", ["", ","])
+def test_double_group_keeps_the_suffix_on_the_outer_string_addition(comma):
+    query = Q.parse(f'"a" + (("b" + on() "c"){comma}) keep_metric_names', "metricsql")
+    assert query.node_kind() == "keep_metric_names"
+    assert query.at_path([0, 1, 0, 0]).node_kind() == "binary"
+    edited = query.replace_at([0, 1, 0, 0, 1], Q.from_string("d"))
+    assert edited.at_path([0, 0]).shares_node(query.at_path([0, 0]))
+    assert Q.parse(edited.build(), "metricsql").node_kind() == "keep_metric_names"
+    with pytest.raises(ValueError, match="keep_metric_names"):
+        query.replace_at([0, 1], query.at_path([0, 1, 0]))
+    inner = Q.parse('"a" + ("b" + on() "c") keep_metric_names', "metricsql")
+    assert inner.at_path([1]).node_kind() == "keep_metric_names"
+
+
+def test_string_addition_edit_cannot_move_its_suffix_to_a_call():
+    source = Q.parse('WITH(s="a",f(x)=x,m=f("x")) s+"b" keep_metric_names', "metricsql")
+    with pytest.raises(ValueError, match="keep_metric_names"):
+        source.replace_at([3, 0, 1], source.at_path([2]))
+    assert source.build().endswith('s + "b" keep_metric_names')
+
+
+@pytest.mark.parametrize("replacement", ['s+f("x")', '(s+"x")', 's+WITH() "x"'])
+def test_string_addition_suffix_rejects_exposed_operations_after_edit(replacement):
+    source = Q.parse(
+        f'WITH(s="a",f(x)=x,m={replacement}) s+"b" keep_metric_names', "metricsql",
+    )
+    with pytest.raises(ValueError, match="keep_metric_names"):
+        source.replace_at([3, 0, 1], source.at_path([2]))
+    assert source.at_path([3]).node_kind() == "keep_metric_names"
+
+
+def test_adding_a_suffixed_addition_cannot_duplicate_the_suffix():
+    source = Q.parse('"a" + ("b") keep_metric_names', "metricsql")
+    with pytest.raises(ValueError, match="keep_metric_names"):
+        source.replace_at([0, 1], source)
+    raw = Q.parse('WITH(s="a",m="c"+"d") s+"b" keep_metric_names', "metricsql")
+    edited = raw.replace_at([2, 0, 1], raw.at_path([1]))
+    assert edited.at_path([2, 0, 1]).shares_node(raw.at_path([1]))
+    rebuilt = Q.parse(edited.build(), "metricsql")
+    assert rebuilt.at_path([2]).node_kind() == "keep_metric_names"
+    assert rebuilt.build() == edited.build()
+
+
+def test_suffixed_string_call_rechecks_regex_after_edit():
+    source = Q.parse('WITH(f(x)=x,s=f("api") keep_metric_names) up{job=~s}', "metricsql")
+    edited = source.replace_at([1, 0, 0], Q.from_string("worker"))
+    for path in ([0], [2]):
+        assert edited.at_path(path).shares_node(source.at_path(path))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="regex"):
+        source.replace_at([1, 0, 0], Q.from_string("["))
+
+
 def test_keep_names_on_template_calls_stays_with_the_call_after_edits():
     source = "WITH (f(x)=abs(x)) a + f(up) keep_metric_names"
     tree = Q.parse(source, "metricsql")

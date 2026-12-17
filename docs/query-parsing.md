@@ -914,11 +914,30 @@ The conformance job checks original and normalized queries against the pinned
 Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
-Recognized deferred constructs
-raise `Unsupported`. Other shapes can
-fail syntax or existing AST validation. Some implicit type conversions remain subject to builder constraints. PromQL computed-duration syntax is not accepted in
-MetricsQL mode. The PromQL experimental flags do not enable additional MetricsQL
-grammar. This is a supported subset, not full MetricsQL text compatibility.
+### How to interpret a rejected MetricsQL query
+
+The conformance checks distinguish three cases on the pinned versions.
+
+- **Expansion fails.** `WITH (x=job) sum by(x)(up)` cannot substitute
+  that binding as a grouping label. Pass the label as a parameter, as in
+  `WITH (f(x)=sum by(x)(up)) f(job)`. The SDK keeps the `Unsupported`
+  diagnostic for the first form.
+- **Execution fails.** The Go parser accepts `topk(3,up,down)`, but
+  VictoriaMetrics requires exactly two arguments. It also requires a
+  non-NaN timestamp and string labels in `count_values`, `quantiles` and
+  the optional third argument of `topk_avg`. The SDK reports `Validation`
+  for literal violations. The backend tests check the corresponding errors.
+- **The editable tree would be misleading.** VM expands
+  `WITH (m={}) m{job="api"}` to `{}`, discarding the filter. It can
+  also resolve a reference against a different binding during substitution.
+  The SDK rejects filter loss and scope capture. It also checks declarations
+  that VM skips. For example, `WITH(f(x)=up{job=x}+up offset x) down`
+  returns `down` on VM. Calling `f("s")` fails at the offset and calling
+  `f(1m)` fails at the matcher. The SDK requires a consistent parameter
+  type even when the function is never called.
+
+PromQL computed durations and experimental flags do not extend MetricsQL.
+Resource budgets and the typed editing rules above still apply.
 
 ## Errors and resource limits
 

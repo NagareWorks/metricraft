@@ -1767,10 +1767,32 @@ fn quoted_only_parameter_names_survive_each_reference_position() {
 }
 
 #[test]
-fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
+fn execution_errors_are_validation_failures_after_a_valid_go_parse() {
+    for source in [
+        "topk(3,up,down)",
+        r#"up @ "1""#,
+        r#"up @ ("1")"#,
+        "count_values(1,mc_temperature)",
+        "quantiles(1,0.5,mc_temperature)",
+        "topk_avg(2,mc_temperature,1)",
+    ] {
+        assert_eq!(
+            Expr::parse(source, Mode::MetricsQl).unwrap_err().kind,
+            ParseErrorKind::Validation,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn filter_loss_and_invalid_aliases_preserve_the_unsupported_diagnostic() {
     for source in [
         r#"WITH (x = {}) x{job="api"}"#,
         "WITH (x = job) sum by(x) (up)",
+        "WITH (x = (job,instance)) sum by(x) (up)",
+        "WITH (x = job) sum without(x) (up)",
+        "WITH (x = job) a + on(x) b",
+        "WITH (x = (job,instance)) a + on(x) b",
     ] {
         assert_eq!(
             Expr::parse(source, Mode::MetricsQl).unwrap_err().kind,
@@ -1778,6 +1800,10 @@ fn deferred_extensions_and_invalid_syntax_are_not_reinterpreted() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn invalid_syntax_is_not_reinterpreted() {
     for source in [
         "a + bool b",
         "up @ 1 @ 2",

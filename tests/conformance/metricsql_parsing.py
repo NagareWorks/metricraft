@@ -1820,28 +1820,57 @@ NEGATIVE += ['up {} {} {}'.format(op, matching, name)
              for op in SET_OPERATORS for name in FILL_NAMES for matching in ('', 'on(job)')]
 NEGATIVE += ['up {} on(job) group_left(zone) {}'.format(op, name)
              for op in ('+', '*', '==') for name in ('prefix', 'PREFIX')]
-UNSUPPORTED = [
-    'WITH (m={}) m{job="api"}',
-]
 
+# Check both the failed expansion and the SDK's public diagnostic category.
+_SINGLE = ('Unsupported', 'cannot use "job" instead of "x" in [x]')
+_LIST = ('Unsupported', 'cannot use "(job, instance)" instead of "x" in [x]')
+EXPANSION_ERRORS = {
+    'WITH (x=job) sum by(x)(up)': _SINGLE,
+    'WITH (x=(job,instance)) sum by(x)(up)': _LIST,
+    'WITH (x=(job,instance)) a + on(x) b': _LIST,
+    'WITH (x=job) a + on(x) b': _SINGLE,
+    'WITH (x=job) sum without(x) (up)': _SINGLE,
+    'WITH (f(x)="a"+x,v=f(up),s=f("a")) v': ('Validation', '"x" must be string expression; got "up"'),
+    'WITH(f(x)=up{job=x}+up offset x) f("s")': ('Validation', 'cannot parse offset in up: '
+                                               'unexpected value for WITH template "x"; got "s"; want duration'),
+    'WITH(f(x)=up{job=x}+up offset x) f(1m)': ('Validation', '"x" must be string expression; got "1m"'),
+}
+NEGATIVE += list(EXPANSION_ERRORS)
 
-# VM can resolve these names again while substituting an argument. A typed
-# tree must reject the ambiguous capture before it can emit a different query.
-CAPTURES = [
-    'WITH (f(l)=sum by(l)(up),g(job,a)=a) g(zone,f(job))',
-    'WITH (f(job,x)=x) f(zone,sum by(job)(up))',
-    'WITH (a=up @ start(),f(start)=WITH(g(x)=x) g(a)) f(1)',
-    'WITH (a=sum by(job)(up),f(job)=WITH(g(x)=x) g(a)) f(zone)',
-    'WITH(f(x,s)={__name__=s}) f(1,"x")',
-    'WITH(f(s)={__name__=s}) f("s")',
-    'WITH (f(x)=abs(x),abs(y)=f(y)+1,g(t)=t) g(abs(up))',
-    'WITH (f1(x)=ceil(x),ceil(x)=x,a=f1(foo),g(x)=x) g(a)+ceil(foo)',
-    'WITH (a=ABS(up), ABS(x)=down, f(y)=y) f(a) + ABS(up)',
-    'WITH (f(start,x)=x) f(1, up @ start())',
-    'WITH (f(end,x)=x) f(1, up @ end())',
-    'WITH (a=up @ START(), START()=1, f(y)=y) f(a) + START()',
-    'WITH (f(START,x)=x) f(1, up @ START())',
-]
+# A valid Go parse can drop a filter or resolve a name again at substitution.
+# Pin the precise behavior that makes a lexical, editable tree unsafe.
+FILTER_LOSS = {'WITH (m={}) m{job="api"}': '{}'}
+CAPTURES = {
+    'WITH (f(l)=sum by(l)(up),g(job,a)=a) g(zone,f(job))': 'sum(up) by(zone)',
+    'WITH (f(job,x)=x) f(zone,sum by(job)(up))': 'sum(up) by(zone)',
+    'WITH (a=up @ start(),f(start)=WITH(g(x)=x) g(a)) f(1)': 'up @ 1',
+    'WITH (a=sum by(job)(up),f(job)=WITH(g(x)=x) g(a)) f(zone)': 'sum(up) by(zone)',
+    'WITH(f(x,s)={__name__=s}) f(1,"x")': '1',
+    'WITH(f(s)={__name__=s}) f("s")': '"s"',
+    'WITH (f(x)=abs(x),abs(y)=f(y)+1,g(t)=t) g(abs(up))': '(abs(up) + 1) + 1',
+    'WITH (f1(x)=ceil(x),ceil(x)=x,a=f1(foo),g(x)=x) g(a)+ceil(foo)': 'foo + foo',
+    'WITH (a=ABS(up), ABS(x)=down, f(y)=y) f(a) + ABS(up)': 'down + down',
+    'WITH (f(start,x)=x) f(1, up @ start())': 'up @ 1',
+    'WITH (f(end,x)=x) f(1, up @ end())': 'up @ 1',
+    'WITH (a=up @ START(), START()=1, f(y)=y) f(a) + START()': '(up @ 1) + 1',
+    'WITH (f(START,x)=x) f(1, up @ START())': 'up @ 1',
+}
+
+# VM skips these declarations. EXPANSION_ERRORS exercises their reachable forms.
+UNUSED = {
+    'WITH (f(x)="a"+x,v=f(up),s=f("a")) up{job=s}': 'up{job="aa"}',
+    'WITH(f(x)=up{job=x}+up offset x) down': 'down',
+}
+
+# The Go parser accepts the syntax. Check each reason on VM itself below.
+EXECUTION_ERRORS = {
+    'topk(3,up,down)': 'unexpected number of args; got 3; want 2',
+    'up @ "1"': 'modifier must return a non-NaN value',
+    'up @ ("1")': 'modifier must return a non-NaN value',
+    'count_values(1,mc_temperature)': 'arg #1 must be a string',
+    'quantiles(1,0.5,mc_temperature)': 'arg #1 must be a string',
+    'topk_avg(2,mc_temperature,1)': 'arg #3 must be a string',
+}
 
 
 def oracle(texts, env):
@@ -1880,7 +1909,8 @@ def check_generated(cases, env):
 
 
 def check(env):
-    sources = POSITIVE + NEGATIVE + UNSUPPORTED + CAPTURES
+    expansions = {**FILTER_LOSS, **CAPTURES, **UNUSED}
+    sources = POSITIVE + NEGATIVE + list(expansions) + list(EXECUTION_ERRORS)
     upstream = oracle(sources, env)
     results = native(sources, mode='metricsql')
     normalized = []
@@ -1892,13 +1922,20 @@ def check(env):
                 failures.append((source, reference, result))
                 continue
             normalized.append((source, value, reference))
+        elif source in EXPANSION_ERRORS:
+            expected, reason = EXPANSION_ERRORS[source]
+            if (reference['ok'] or reference['error'] != 'cannot expand WITH expressions: ' + reason
+                    or (status, kind) != ('err', expected)):
+                failures.append((source, reference, result, expected, reason))
         elif index < len(POSITIVE) + len(NEGATIVE):
             if not (not reference['ok'] and status == 'err'):
                 failures.append((source, reference, result))
         else:
-            expected = 'Validation' if source in CAPTURES else 'Unsupported'
-            if not (reference['ok'] and (status, kind) == ('err', expected)):
+            expected = 'Unsupported' if source in FILTER_LOSS else 'Validation'
+            if not reference['ok'] or (status, kind) != ('err', expected):
                 failures.append((source, reference, result))
+            elif source in expansions and reference['expanded'] != expansions[source]:
+                failures.append((source, expansions[source], reference['expanded']))
     rendered = oracle([text for _, text, _ in normalized], env)
     for (source, text, reference), result in zip(normalized, rendered):
         if not result['ok']:
@@ -1908,13 +1945,35 @@ def check(env):
         elif source in SCOPED and result['expanded'] != reference['expanded']:
             failures.append((source, text, reference['expanded'], result['expanded']))
     assert not failures, failures
-    print('Rust and Python MetricsQL parsing: {} valid roundtrips, {} invalid, {} unsupported, {} capture witnesses.'.format(
-        len(POSITIVE), len(NEGATIVE), len(UNSUPPORTED), len(CAPTURES)))
+    print('Rust and Python MetricsQL parsing: {} valid roundtrips, {} invalid, {} filter loss, '
+          '{} captures, {} unused, {} execution errors.'.format(
+              len(POSITIVE), len(NEGATIVE), len(FILTER_LOSS), len(CAPTURES), len(UNUSED), len(EXECUTION_ERRORS)))
+
+
+def check_execution_errors(client, timestamp, report):
+    from metricraft import MCHTTPError
+
+    for source, expected in EXECUTION_ERRORS.items():
+        row = {'mode': 'metricsql', 'name': 'rejected_' + source, 'query': source,
+               'expected_error': expected, 'status': 'failed'}
+        report['cases'].append(row)
+        try:
+            client.query(source, time=timestamp, step='60s')
+        except MCHTTPError as exc:
+            message = exc.response_data.get('error', '')
+            row.update(http_status=exc.status_code, actual_error=message)
+            if (exc.status_code != 422 or exc.response_data.get('status') != 'error'
+                    or not isinstance(message, str) or expected not in message):
+                raise
+        else:
+            raise AssertionError(('expected VM execution error', source, expected))
+        row['status'] = 'passed'
 
 
 def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
+    check_execution_errors(client, start + 600, report)
     cases = [
         ('WITH (s="a",b=s+"pi" keep_metric_names) sum(mc_temperature{job=b})', [({}, 30)]),
         ('WITH(f(x)=x,s=f("api") keep_metric_names) sum(mc_temperature{job=~s})', [({}, 30)]),

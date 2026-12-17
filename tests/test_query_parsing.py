@@ -1269,8 +1269,25 @@ def test_lexical_builtin_shadowing_rechecks_edited_arguments():
     changed = query.replace_at([1, 0], Q.from_metric("down"))
     assert changed.at_path([0]).shares_node(query.at_path([0]))
     assert "abs(down)" in changed.build()
+    nested = query.replace_at([1, 0], query.at_path([1]))
+    assert nested.at_path([0]).shares_node(query.at_path([0]))
+    assert nested.at_path([1, 0]).shares_node(query.at_path([1]))
+    assert "abs(abs(up))" in nested.build()
+    assert Q.parse(nested.build(), "metricsql").build() == nested.build()
+    later = Q.parse("WITH (abs(x)=abs(x)+1, g(t)=t) abs(up) + g(down)", "metricsql")
     with pytest.raises(ValueError, match="capture"):
-        query.replace_at([1, 0], query.at_path([1]))
+        later.replace_at([2, 1, 0], later.at_path([2, 0]))
+
+
+def test_modifier_capture_follows_the_substituted_label_and_caller():
+    source = Q.parse("WITH (f(l)=sum by(l)(up),g(job,a)=a) g(zone,f(team))", "metricsql")
+    edited = source.replace_at([2, 1, 0], Q.from_metric("instance"))
+    for path in ([0], [1], [2, 0]):
+        assert edited.at_path(path).shares_node(source.at_path(path))
+    assert Q.parse(edited.build(), "metricsql").build() == edited.build()
+    with pytest.raises(ValueError, match="capture"):
+        source.replace_at([2, 1, 0], Q.from_metric("job"))
+    assert "f(team)" in source.build()
 
 
 def test_scoped_builtin_spelling_survives_edits_and_rejects_exact_capture():

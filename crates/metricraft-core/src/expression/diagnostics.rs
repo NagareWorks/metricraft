@@ -83,7 +83,10 @@ impl Write for Json {
     }
 }
 
-fn children<'a>(expr: &'a Expr, mut visit: impl FnMut(&'a Expr) -> Result<()>) -> Result<()> {
+pub(super) fn children<'a>(
+    expr: &'a Expr,
+    mut visit: impl FnMut(&'a Expr) -> Result<()>,
+) -> Result<()> {
     match &expr.0.kind {
         Kind::Template(template) => {
             for child in template.children() {

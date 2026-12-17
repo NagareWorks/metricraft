@@ -980,6 +980,20 @@ UNARY_TRANSFORMS = (
     'rad sin sinh sqrt tan tanh sgn scalar'
 ).split()
 SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
+    'WITH (f(t)=ABS(t),g(ABS,y)=y) f(up)+g(up,down)',
+    'WITH (g(ABS,y)=y,f(t)=ABS(t)) f(up)+g(up,down)',
+    'WITH (abs(x)=abs(x)+1) abs(abs(up))',
+    'WITH (f(job,x)=x) f(1,up) + sum by(job)(down)',
+    'WITH (f(start,x)=x) f(1,up) + down @ start()',
+    'WITH (f(x)=abs(x), g(abs,y)=y) f(up)+g(1,down)',
+    'WITH (a=ABS(up), ABS(x)=down, f(y)=y) a + ABS(up)',
+    'WITH (f(l)=sum by(l)(up),g(job,a)=a) g(1,f(zone))',
+    'WITH (job(x)=x,f(a)=a) f(sum by(job)(up))',
+    'WITH (f(job,x)=x) f(1,up) + (WITH(g(a)=a) g(sum by(job)(down)))',
+    'WITH(f(job,x)=job) f(1, sum by(job)(up))',
+    'WITH(a=abs(up),b=WITH(abs(x)=x) a,f(x)=x) f(b)',
+    'WITH (x=abs(up),abs(y)=down,f(z)=up) f(x) + abs(up)',
+    'WITH (f(start,x)=x) f(1,up) + (WITH(g(a)=a) g(down @ start()))',
     'WITH(m=up{job="a" or job="b"},f(s,x)=WITH(n={__name__=s}) {x or __name__="n"}) f("up",{job="a"})+f("m",{__name__=~"a"})',
     'WITH(m=up{job="a" or job="b"},f(s,x)=WITH(n={__name__=s}) {x or __name__="n"},g(s,x)=WITH(n={__name__=s}) {x or __name__="n"}) f("up",{job="a"})+g("up",{job="a"})',
     'WITH(m=up{job="a" or job="b"},f(s)=WITH(n={__name__=s}[5m]) n{zone="a" or zone="b"}) f("up")',
@@ -1159,6 +1173,12 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'WITH (f(t)=ABS(t),g(ABS,y)=y) g(up,f(down))',
+    'WITH (f(l)=sum by(l)(up),g(job,a)=a) g(1,f(job))',
+    'WITH (f(l)=sum by(l)(up),g(job,a)=a) g(1,f((zone,job)))',
+    'WITH(f(job,x)=x,g(a)=f(1,a)) g(sum by(job)(up))',
+    'WITH (a=abs(up),f(abs)=WITH(g(x)=x) g(a)) f(1)',
+    'WITH (f(l)=sum by(l)(up),g(job,a)=a) g(1,f({__name__="job"}))',
     'WITH(m=up{job="a" or job="b"},f(s,x)=WITH(n={__name__=s}) {x or __name__="n"},g(s,x)=WITH(n={__name__=s}) {x or __name__="n"}) f("m",{job="a"})+g("up",{job="a"})',
     'WITH(m=up{job="a" or job="b"},f(s)=WITH(n={__name__=s}[5m]) n{zone="a" or zone="b"}) f("m")',
     'WITH(m=up{job="a" or job="b"},f(s)=WITH(n()={__name__=s}) n{zone="a" or zone="b"}) f("m")',
@@ -1576,11 +1596,14 @@ UNSUPPORTED = [
 # VM can resolve these names again while substituting an argument. A typed
 # tree must reject the ambiguous capture before it can emit a different query.
 CAPTURES = [
+    'WITH (f(l)=sum by(l)(up),g(job,a)=a) g(zone,f(job))',
+    'WITH (f(job,x)=x) f(zone,sum by(job)(up))',
+    'WITH (a=up @ start(),f(start)=WITH(g(x)=x) g(a)) f(1)',
+    'WITH (a=sum by(job)(up),f(job)=WITH(g(x)=x) g(a)) f(zone)',
     'WITH(f(x,s)={__name__=s}) f(1,"x")',
     'WITH(f(s)={__name__=s}) f("s")',
     'WITH (f(x)=abs(x),abs(y)=f(y)+1,g(t)=t) g(abs(up))',
     'WITH (f1(x)=ceil(x),ceil(x)=x,a=f1(foo),g(x)=x) g(a)+ceil(foo)',
-    'WITH (abs(x)=abs(x)+1) abs(abs(up))',
     'WITH (a=ABS(up), ABS(x)=down, f(y)=y) f(a) + ABS(up)',
     'WITH (f(start,x)=x) f(1, up @ start())',
     'WITH (f(end,x)=x) f(1, up @ end())',
@@ -1661,6 +1684,9 @@ def check_results(client, start, report, compare):
     """Real VM evaluation: original and normalized text plus fixed-value cases."""
     from metricraft import QueryBuilder as Q
     cases = [
+        ('WITH(abs(x)=abs(x)+1) abs(abs(sum(mc_temperature)))', [({}, 42)]),
+        ('WITH (f(job,x)=x) sum(f(1,mc_temperature)) + sum(sum by(job)(mc_temperature))',
+         [({}, 80)]),
         ('WITH(f(s)={__name__=s+"_temperature",job="api"}) sum(f("mc"))', [({}, 30)]),
         ('WITH(m=mc_temperature,f(s)={__name__=s,job="worker"},g(t)=f(t)) sum(g("m"))', [({}, 10)]),
         (r'WITH(f(a,b)=mc_temperature{job=~a+b}) sum(f(`\Q`,`api\E`))', [({}, 30)]),

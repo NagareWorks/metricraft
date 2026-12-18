@@ -37,6 +37,8 @@ CONFIG = {
     "to_dict": "Export configured HTTP settings and extras as a dictionary.",
 }
 RETURNS = {
+    "find": "Iterator[metricraft.ast.Occurrence] — lazy, ordered matches, including each occurrence of shared nodes.",
+    "rewrite": "QueryBuilder — immutable edited root sharing unchanged nodes. The original root is validated and shared when no replacement is selected.",
     "fields": "metricraft.ast.Fields — a frozen record for this node, or None for a structural node.",
     "node_kind": "str — native node category. This is independent of the value type.",
     "value_type": "Literal['scalar', 'string', 'instant', 'range', 'tuple'] — native value category.",
@@ -74,6 +76,8 @@ for name in ("fill", "fill_left", "fill_right"):
     NOTES[name] = "Requires features=('promql-binop-fill-modifiers',) and matching server support."
 EXAMPLES = {
     "integral": 'Q.from_metric("hourly_cost").integral("7d", strategy=2).build("promql", experimental_functions=True)',
+    "find": 'list(Q.parse("up > 10").find(lambda m: m.node.node_kind() == "selector"))',
+    "rewrite": 'Q.parse("up > 10").rewrite(lambda m: Q.from_scalar(20) if m.path == (1,) else None, "promql").build("promql")',
     "fields": 'Q.parse("sum by(job)(up)").fields()',
     "node_kind": 'Q.parse("up > 10").node_kind()',
     "value_type": 'Q.parse("up > 10").value_type()',

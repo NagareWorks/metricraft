@@ -1,6 +1,6 @@
 """Static consumer contract, checked against an installed wheel outside the repo."""
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union, assert_type
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple, Union, assert_type
 
 from metricraft import (
     Config, DatabaseClient, DBType, HttpClientOptions, MetricsInsertData,
@@ -14,7 +14,7 @@ from metricraft.transports import HTTPBody, HTTPHeaders, HTTPParams, HTTPRespons
 from metricraft.models import LabelsResult, LabelValuesResult, SeriesResult
 from metricraft import ParseError
 from metricraft.builder.parsing import ParseErrorKind
-from metricraft.ast import Fields, Selector
+from metricraft.ast import Binding, Fields, Occurrence, Selector
 from metricraft.builder.editing import ValueType
 
 
@@ -23,6 +23,10 @@ assert_type(Q.parse("up", "promql", max_depth=32), Q)
 assert_type(base.at_path([]), Q)
 assert_type(base.children(), Tuple[Q, ...])
 assert_type(base.node_kind(), str)
+visits = base.find(lambda item: item.parent is None)
+assert_type(visits, Iterator[Occurrence])
+assert_type(next(visits).binding, Optional[Binding])
+assert_type(base.rewrite(lambda item: item.node, "promql", all_matches=True), Q)
 assert_type(base.fields(), Fields)
 metadata = base.fields()
 if isinstance(metadata, Selector):

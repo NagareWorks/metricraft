@@ -1,14 +1,14 @@
 """Traversal and occurrence edits of the immutable native expression graph."""
 from __future__ import annotations
 
-from typing import Iterable, Literal, Optional, Tuple, TYPE_CHECKING
+from typing import Callable, Iterable, Iterator, Literal, Optional, Tuple, TYPE_CHECKING
 
 from ._types import BuildMode
 from .capabilities import QueryMode
 from .parsing import Validation, _source_mode
 
 if TYPE_CHECKING:
-    from ..ast import Fields
+    from ..ast import Fields, Occurrence
     from .query_builder import QueryBuilder
 
 ValueType = Literal["scalar", "string", "instant", "range", "tuple"]
@@ -106,5 +106,43 @@ class EditingMixin:
             0 if selected == QueryMode.PROMQL else 1, max_output_bytes,
             max_expanded_nodes, experimental_functions, features,
             _source_mode(selected, validation),
+        )
+        return self._from_handle(handle)
+
+    def find(
+        self, predicate: Callable[[Occurrence], bool], *, within: Iterable[int] = (),
+        max_work: Optional[int] = None,
+    ) -> Iterator[Occurrence]:
+        """Yield matching occurrences in preorder with absolute paths and lexical scope.
+
+        Limit the search to a subtree with within. The default traversal budget
+        covers scheduled nodes, visited path indexes and declaration characters.
+        """
+        from .. import _traversal
+        self._editing_handle()
+        return _traversal.find(self, predicate, within, max_work)
+
+    def rewrite(
+        self, transform: Callable[[Occurrence], Optional[QueryBuilder]],
+        mode: BuildMode = QueryMode.METRICSQL, *,
+        within: Iterable[int] = (), all_matches: bool = False,
+        max_work: Optional[int] = None, max_output_bytes: Optional[int] = None,
+        max_expanded_nodes: Optional[int] = None, experimental_functions: bool = False,
+        features: Iterable[str] = (), validation: Validation = "strict",
+    ) -> QueryBuilder:
+        """Replace the first match, or every outermost match when all_matches=True.
+
+        Return None from transform to continue into children, or a QueryBuilder
+        to replace this occurrence and skip its descendants. Edits refer to the
+        original tree. The final root is validated even when nothing matches.
+        WITH references must be explicit, including in value-only scopes.
+        """
+        from .. import _native_batch
+        self._editing_handle()
+        selected = QueryMode(mode)
+        handle = _native_batch.rewrite(
+            self, transform, within, max_work, all_matches,
+            0 if selected == QueryMode.PROMQL else 1, _source_mode(selected, validation),
+            max_output_bytes, max_expanded_nodes, experimental_functions, features,
         )
         return self._from_handle(handle)

@@ -141,6 +141,16 @@ CONFIG_PARAMS = {
 
 
 def parameter(cls, method, name):
+    if cls == "QueryBuilder" and method in ("find", "rewrite"):
+        traversal = {
+            "predicate": ("Callable[[Occurrence], bool]", "Return True to include this occurrence in the preorder search. A shared node may match at several paths."),
+            "transform": ("Callable[[Occurrence], QueryBuilder | None]", "Return a replacement to select this occurrence and prune its descendants, or None to continue. A non-root replacement preserves value type."),
+            "within": ("Iterable[int]", "Restrict callbacks to this original subtree. Paths remain absolute and retain their enclosing WITH scope. Up to 1024 unsigned child indexes, excluding bool. Empty selects the root."),
+            "all_matches": ("bool", "False stops after the first replacement. True applies all outermost matches as one edit to the original tree."),
+            "max_work": ("int | None", "Positive traversal budget. Counts scheduled nodes, visited path indexes and declaration characters, including ancestors of within. Defaults to 1,000,000."),
+        }
+        if name in traversal:
+            return traversal[name]
     if cls == "QueryBuilder" and method == "fields" and name == "max_items":
         return "int | None", "Positive item budget for the node and every matcher, modifier label, binding or parameter. Defaults to 10,000."
     if cls == "QueryBuilder" and method in ("at_path", "replace_at", "shares_node"):

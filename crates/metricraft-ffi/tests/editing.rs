@@ -53,7 +53,7 @@ fn invalid_arguments_leave_child_output_untouched_and_errors_recover() {
         assert!(mc_expr_at_path(&query, ptr::null(), 1025).is_null());
         assert!(mc_expr_at_path(&query, [2].as_ptr(), 1).is_null());
         assert_eq!(mc_expr_shares_node(&query, ptr::null()), -1);
-        assert!(mc_expr_node_info(&query, 2).is_null());
+        assert!(mc_expr_node_info(&query, 4).is_null());
         assert!(mc_expr_node_info(ptr::null(), 0).is_null());
         let error = mc_last_error();
         assert!(!error.is_null());
@@ -62,7 +62,7 @@ fn invalid_arguments_leave_child_output_untouched_and_errors_recover() {
         assert!(mc_last_error().is_null());
         assert!(!(*error).message.is_null());
         mc_error_free(error);
-        for (kind, expected) in [(0, "binary"), (1, "instant")] {
+        for (kind, expected) in [(0, "binary"), (1, "instant"), (2, "none")] {
             let info = mc_expr_node_info(root, kind);
             assert_eq!(CStr::from_ptr(info).to_str().unwrap(), expected);
             mc_string_free(info);

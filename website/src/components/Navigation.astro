@@ -1,72 +1,35 @@
 ---
-import {
-  isApiPage,
-  localizedGroups,
-  href as localizedHref,
-} from "../data/navigation.mjs";
+import { sectionGroups, href as localizedHref } from "../data/navigation.mjs";
 import { translator, type Locale } from "../data/translate";
 interface Props {
   current?: string;
   locale?: Locale;
 }
 const { current, locale = "en" } = Astro.props;
-const groups = localizedGroups(locale);
-const href = (slug = "") => localizedHref(slug, locale);
+const groups = sectionGroups(current, locale);
 const t = translator(locale);
 ---
 
-<nav aria-label={t("Documentation")}>
-  {
-    groups.map((group) => (
-      <div class="nav-group">
-        <p>{group.title}</p>
-        <ul>
-          {group.pages
-            .filter((page) => !("parent" in page))
-            .map((page) => (
+{
+  groups.length > 0 && (
+    <nav aria-label={t("Documentation")}>
+      {groups.map((group) => (
+        <div class="nav-group">
+          <p>{group.title}</p>
+          <ul>
+            {group.pages.map((page) => (
               <li>
-                {page.slug === "reference/api" ? (
-                  <details class="api-nav" open={isApiPage(current)}>
-                    <summary>Python API</summary>
-                    <ul>
-                      <li>
-                        <a
-                          href={href(page.slug)}
-                          aria-current={
-                            current === page.slug ? "page" : undefined
-                          }
-                        >
-                          {t("Overview")}
-                        </a>
-                      </li>
-                      {group.pages
-                        .filter((p) => "parent" in p && p.parent === page.slug)
-                        .map((p) => (
-                          <li>
-                            <a
-                              href={href(p.slug)}
-                              aria-current={
-                                current === p.slug ? "page" : undefined
-                              }
-                            >
-                              {p.title}
-                            </a>
-                          </li>
-                        ))}
-                    </ul>
-                  </details>
-                ) : (
-                  <a
-                    href={href(page.slug)}
-                    aria-current={current === page.slug ? "page" : undefined}
-                  >
-                    {page.title}
-                  </a>
-                )}
+                <a
+                  href={localizedHref(page.slug, locale)}
+                  aria-current={page.slug === current ? "page" : undefined}
+                >
+                  {page.title}
+                </a>
               </li>
             ))}
-        </ul>
-      </div>
-    ))
-  }
-</nav>
+          </ul>
+        </div>
+      ))}
+    </nav>
+  )
+}

@@ -1,23 +1,14 @@
-# 查询后端
+# 向服务器发送查询
 
-`DatabaseClient` 提供同步与异步 HTTP 调用。执行已保存的查询字符串时，不需要加载 Rust 构建器库。
+状态页上只想看一个时刻的值，用 `query()`。要画一段时间的曲线，用 `query_range()`。两者都能直接接收存好的字符串。只负责执行查询的服务无须加载 Rust 构建器。
 
-```mermaid
-flowchart TB
-  accTitle: 客户端如何选择后端并返回结果
-  accDescr: 端点配置决定路由；同步或异步客户端接收查询文本，后端执行后返回结果模型。
-config["后端配置"] --> client["DatabaseClient"]
-  query["查询字符串"] --> client
-  client --> sync["同步请求"]
-  client --> async["异步请求"]
-  sync --> server[("配置的后端")]
-  async --> server
-  server --> result["MetricsQueryResult"]
-```
+下面的例子会访问本机的 Prometheus。如果手头没有服务，可以先跑[离线 SQLite 示例](examples/02_saved_query/README.md)。
 
 <a id="choose-an-endpoint"></a>
 
-## 选择端点
+## 选择要连接的服务器
+
+按部署方式选择下面的一种配置。示例使用本机的默认端口。创建配置时还不会发请求。
 
 ```python
 from metricraft import (
@@ -35,11 +26,13 @@ cluster = VMClusterConfig(
 )
 ```
 
-集群配置会为查询与写入端点添加租户路径前缀。请求级 `account_id` 覆盖只适用于 `VMClusterConfig`。Prometheus 不支持客户端的 VictoriaMetrics 写入 API。
+连接单机版 VictoriaMetrics 时，把下面的 `prometheus` 换成 `single`。集群版用 `cluster`，客户端会在查询和写入路径中加上租户信息。只有 `VMClusterConfig` 允许在单次请求中覆盖 `account_id`。客户端提供的 VictoriaMetrics 写入方法不能用于 Prometheus。
 
 <a id="instant-and-range-queries"></a>
 
-## 即时查询与范围查询
+## 查看当前值，或画一小时的曲线
+
+这里查询的是 `up`。第一次调用取当前值，第二次从 UTC 零点到一点每分钟算一次。运行前，把时间改成服务器上确实有数据的那一小时。
 
 ```python
 with DatabaseClient(prometheus) as client:
@@ -53,11 +46,26 @@ with DatabaseClient(prometheus) as client:
     print(instant.is_success, history.is_success)
 ```
 
-这些示例需要运行中的服务器。范围查询的结果取决于请求时间段内的数据。复现事件或对比结果时，建议显式设置起止时间。查询时间支持 Unix 时间戳和 RFC3339 字符串；VictoriaMetrics 还支持相对时间字符串。
+`True True` 表示两次调用都成功了。成功的查询也可能没有数据。遇到空结果，先检查时间范围、指标名和标签值。复盘故障时，用 Unix 时间戳或 RFC 3339 字符串固定起止时间。VictoriaMetrics 还接受相对时间。
+
+```mermaid
+flowchart TB
+  accTitle: 客户端如何选择后端并返回结果
+  accDescr: 端点配置决定路由；同步或异步客户端接收查询文本，后端执行后返回结果模型。
+config["后端配置"] --> client["DatabaseClient"]
+  query["查询字符串"] --> client
+  client --> sync["同步请求"]
+  client --> async["异步请求"]
+  sync --> server[("配置的后端")]
+  async --> server
+  server --> result["MetricsQueryResult"]
+```
 
 <a id="asynchronous-calls"></a>
 
-## 异步调用
+## 在异步应用里发请求
+
+在异步函数里，用 `await` 等待 `query_async()` 或 `query_range_async()`。下面的脚本会启动事件循环。如果应用已有事件循环，在里面调用 `await read()` 即可。
 
 ```python
 import asyncio
@@ -71,26 +79,36 @@ async def read():
 asyncio.run(read())
 ```
 
-范围查询使用 `.query_range_async()`。异步上下文管理器会等待传输资源清理；如果自行管理生命周期，应调用 `await client.aclose()`。
+退出 `async with` 时会等待清理完成。如果多次请求共用一个客户端，请等请求全部结束后再调用 `await client.aclose()`。
+
+<a id="handle-results-and-failures"></a>
+
+## 区分空结果和调用失败
+
+- 先看 `MetricsQueryResult` 的 `is_success`。成功后再读结果类型和数据。如果服务器返回错误，查看结果里的错误详情。
+- HTTP 错误、超时和连接失败可能分别抛出 `MCHTTPError`、`TimeoutError` 和 `ConnectionError`，从 `metricraft` 导入这些异常。
+- 不确定有哪些标签时，试试 `series()`、`labels()` 和 `label_values()`。它们都有异步版本。
+
+执行已保存的查询前，确认调用者有权读取相关数据。客户端会原样发送字符串。谁能编辑、保存和运行查询，由应用决定。
 
 <a id="configure-transport-behavior"></a>
 
-## 配置传输行为
+## 分别设置连接和读取超时
 
 ```python
 options = HttpClientOptions(timeout=(5.0, 30.0))
 config = PrometheusConfig("http://localhost:9090", http_options=options)
 ```
 
-元组分别指定连接超时和读取超时，单位为秒。查询方法中的 `timeout="30s"` 则是独立的服务器查询超时。`HttpClientOptions` 也支持请求头以及注入同步、异步传输。凭据应保存在应用的机密配置中，不应写入持久化查询文本。
+这里给建立连接留了 5 秒，读取超时设为 30 秒。要限制服务器计算查询的时间，给查询方法传 `timeout="30s"`。请求头可以通过 `HttpClientOptions` 设置。凭据放到应用的密钥配置里，别写进查询文本。
 
 <a id="replace-the-http-transport"></a>
 
-## 替换 HTTP 传输
+## 复用应用已有的 HTTP 客户端
 
-HTTP 层是公开扩展点。你可以将应用已有的连接池、认证、链路追踪或重试逻辑包装成适配器，通过 `HttpClientOptions` 注入。四个公开契约都可从 `metricraft` 导入：
+如果应用已经管理连接池、认证、链路追踪或重试，可以写一个适配器，把它或创建它的工厂传给 `HttpClientOptions`。下表四种类型都能从 `metricraft` 导入。同时提供实例和工厂时，优先使用实例。
 
-| 插槽 | 公开契约 | 选择规则 |
+| 参数 | 类型 | 什么时候用 |
 | --- | --- | --- |
 | `client` | `SyncHTTPTransport` | 同步调用使用这个实例。 |
 | `async_client` | `AsyncHTTPTransport` | 异步调用使用这个实例。 |
@@ -111,9 +129,9 @@ flowchart TB
 
 <a id="implement-an-adapter"></a>
 
-### 实现适配器
+### 实现 get 和 post
 
-契约使用结构化 `Protocol`，不要求继承或注册。两种传输都提供下列签名的 `get()` 和 `post()`；异步适配器将两者写成 `async def`。类型检查器会校验参数名称和解析后的 `HTTPResponse` 字典返回值。嵌套 JSON 值的类型是 `object`，访问前应先缩小类型。下面包装内置传输；接入自己的 HTTP 库时，保持接口一致，替换内部实现即可。
+按下面的签名实现方法，保留参数名。类型检查器通过 `Protocol` 核对接口，无须继承基类或注册。异步版的两个方法都写成 `async def`。这里先用内置客户端演示，接入自己的 HTTP 库时，替换调用 `self.inner` 的几行就行。
 
 ```python
 from typing import Optional
@@ -152,15 +170,15 @@ with DatabaseClient(config) as client:
     result = client.query("up")
 ```
 
-查询需要运行中的服务器。适配器应返回后端 JSON 解析得到的字典，不能直接返回 requests/httpx 的 Response 对象。写入时，`post()` 还需接受文本或 bytes 请求体。如果希望应用沿用内置传输的异常处理方式，应将传输错误转换为 `metricraft` 中的 `MCHTTPError`、`TimeoutError` 或 `ConnectionError`。
+返回前先把响应里的 JSON 解码为 `HTTPResponse` 字典。嵌套值的静态类型是 `object`，访问前要先确认具体类型。支持写入时，`post` 还要能接收文本和字节。如果调用方依赖前面三种 SDK 异常，就把网络错误转换成相应的异常。
 
-`get_text(url) -> str` 是可选能力，用于纯文本健康检查端点；没有它时，健康检查回退到 `get()`。通用 `request()` 方法也是可选的：默认异步桥接层优先调用它，否则分别调用 `get()` 和 `post()`。即使应用目前只查询，也建议实现完整签名，以兼容写入和异步桥接。
+健康检查需要读取纯文本时，可以实现 `get_text(url) -> str`，缺省时客户端会调用 `get()`。默认的异步桥接优先调用 `request()`，没有这个方法时会调用 `get()` 和 `post()`。
 
 <a id="construct-transports-with-factories"></a>
 
-### 使用工厂创建传输
+### 用工厂读取配置
 
-工厂在构造 `DatabaseClient` 时执行。两个工厂都通过关键字接收 `http_options`（规范化后的选项）和 `connection_info`（后端连接配置）。异步工厂还会收到已选定的 `sync_client`；工厂本身是普通函数，返回异步传输对象，不是协程工厂。沿用上面的适配器：
+传入现成实例时，请求头、超时、认证和重试都沿用实例自己的设置。如果需要读取 SDK 配置，可以像下面这样写工厂函数。创建客户端时，工厂通过关键字参数接收 `http_options` 和 `connection_info`。异步传输的工厂也用普通的 `def` 定义，它还接收 `sync_client`，返回异步传输实例。
 
 ```python
 from typing import Mapping
@@ -186,24 +204,12 @@ options = HttpClientOptions(
 config = PrometheusConfig("http://localhost:9090", http_options=options)
 ```
 
-将 `config` 传给 `DatabaseClient` 后，照常使用 `query()` 或 `await query_async()`。未指定异步实例或工厂时，SDK 通过线程池桥接选定的同步传输；需要原生异步 I/O 时，提供 `async_client` 或 `async_client_factory`。
-
-注入的传输自行管理 HTTP 策略：已有实例不会自动套用配置中的请求头、超时、认证和重试逻辑。工厂可以读取配置并显式应用这些设置。
+把 `config` 传给 `DatabaseClient` 即可。省略异步实例和工厂时，客户端会在线程池里运行同步调用。需要原生异步 I/O 时，传入相应的异步实例，或让工厂创建它。
 
 <a id="own-transport-lifetime"></a>
 
-### 管理传输生命周期
+### 关闭客户端，保留共享连接池
 
-`DatabaseClient` 负责清理选定的传输，包括注入的实例。同步传输可提供 `close()`；异步传输可提供 `aclose()`、`close()` 或两者。`with` 执行同步清理；`async with` 优先等待 `aclose()`，然后关闭同步传输。需要异步清理的适配器必须使用 `async with` 或 `await client.aclose()`。
+`DatabaseClient` 会清理自己选中的传输实例，包括你传入的实例。`with` 执行同步清理。同步传输可以实现 `close()`，异步传输可以实现 `aclose()`、`close()` 或同时实现两个。需要等待清理完成时，使用 `async with` 或 `await client.aclose()`。客户端会先等待已有的 `aclose()` 完成，再关闭同步传输。
 
-内置异步桥接层借用同步传输和外部执行器，不会关闭借用的资源；所属的 `DatabaseClient` 负责关闭同步传输。如果适配器包装应用共享的连接池，应让适配器的清理钩子保留该池，由应用统一关闭。关闭前先等待未完成请求结束。共享的适配器需要支持并发调用，包括自由线程 Python 和默认异步桥接场景。
-
-<a id="handle-results-and-failures"></a>
-
-## 处理结果与失败
-
-`MetricsQueryResult` 提供 `is_success`、结果类型、数据和服务器错误。传输失败使用 SDK 的 `MCHTTPError`、`TimeoutError`、`ConnectionError`，均可从 `metricraft` 导入。
-
-元数据方法包括 `series()`、`labels()`、`label_values()`，也都有异步版本。
-
-客户端会发送传入的字符串，不解析或清理已保存的查询。授权、输入校验和存储由应用负责。不需要服务器的可运行示例见[先保存，再查询](examples/02_saved_query/README.md)。
+内置异步桥接会借用同步传输和外部线程池。同步传输由客户端关闭，外部线程池和共享连接池留给应用关闭。写适配器的清理方法时，请保留其他请求还在用的连接池。多个请求可能同时执行时，要保证适配器线程安全，尤其是在自由线程 Python 或默认异步桥接下。

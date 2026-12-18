@@ -1,33 +1,35 @@
-# Save query text and execute it later
+# Save a query in SQLite
 
-This application builds a query string, writes and reads it using SQLite, then
-passes the loaded string to the client. The SQLite code belongs to the example
-application; the SDK has no persistence API. YAML, XML or another database can
-serve the same role.
+A dashboard can save a query when someone clicks **Save**, then read it on every refresh. This example combines both steps in one script so you can try it without setting up a server.
 
-Install the published package in your application's virtual environment:
+<a id="offline"></a>
 
-```sh
-python -m pip install metricraft
-```
+## Try it offline
 
-Save [the complete example](main.py) as `main.py`, then run `python main.py`.
-Matching wheels include the native library; no Rust build is needed.
-If you already have the repository, you can instead run
-`python docs/examples/02_saved_query/main.py` from its root.
-See [installation](../../getting-started.md) for supported platforms and uv usage.
-
-The default uses an in-memory database and an injected offline HTTP transport.
-To keep the application's database and query a real single-node VictoriaMetrics:
+Save [the example](main.py) as `main.py` in a Python project. Run these commands in that directory.
 
 ```sh
-python main.py --database queries.sqlite --url http://localhost:8428
+uv add metricraft
+uv run python main.py
 ```
 
-The endpoint is supplied by the application. No deployment or dashboard is included.
-`DatabaseClient` accepts the loaded string directly, without parsing, escaping or
-sanitizing it. The safe-construction boundary ended when `build()` returned text;
-the application owns subsequent edits, storage integrity and access control.
+If you already have a checkout with dependencies installed, run `python docs/examples/02_saved_query/main.py` from the project root. Either way, expect two lines.
 
-For client-only use, construct `DatabaseClient(VMSingleConfig(url))` and call
-`client.query(loaded_text)` without importing a builder or loading a native library.
+```text
+sum by (job) (rate(http_requests_total[5m]))
+Query succeeded (offline transport).
+```
+
+The script writes the query as `request_rate`, reads it back and calls `client.query(loaded)`. A test transport checks the exact text and returns an empty result. SQLite keeps everything in memory for this run. No HTTP request leaves your machine.
+
+<a id="keep-the-query"></a>
+
+## Keep a copy or use your server
+
+Add `--database queries.sqlite` to keep the database on disk. Each run replaces the entry named `request_rate`. Use a separate file for this example. To try a running single-node VictoriaMetrics server, also pass its URL.
+
+```sh
+uv run python main.py --database queries.sqlite --url http://localhost:8428
+```
+
+Your application can replace SQLite with YAML, XML or another database. A process that only runs saved queries needs `DatabaseClient(VMSingleConfig(url))` and the text. It can skip loading the Rust builder. Check permissions and protect the stored text from unauthorized edits. The client sends exactly what it reads.

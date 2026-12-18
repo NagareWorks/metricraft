@@ -1,29 +1,47 @@
-# 可配置查询的职责边界
+# 把表单选项变成查询
 
-把用户选项转换成查询，再按应用自己的方式保存和执行。构建阶段不需要数据库连接，执行阶段只需要查询文本。
+假设仪表盘上有两个选项，服务名和时间窗口。用户能看哪个租户的数据，由服务端根据登录信息决定。表单只需要提交这两个选项。
 
-```mermaid
-flowchart LR
-  accTitle: 查询的构建、保存与执行
-  accDescr: 应用校验输入，MetriCraft 构建字符串，应用保存并读取字符串，客户端向后端发送查询。
-subgraph build["1. 构建并保存"]
-    direction TB
-    ui["界面选项"] --> policy["应用校验与权限"] --> builder["MetriCraft 构建器"]
-    builder --> query["查询字符串"] --> storage[("应用存储")]
-  end
-  subgraph execute["2. 读取并执行"]
-    direction TB
-    load["应用读取查询"] --> client["MetriCraft HTTP 客户端"] --> backend[("Prometheus / VictoriaMetrics")]
-  end
-  build --> execute
+<a id="form-inputs"></a>
+
+## 先定好可选项
+
+```python
+from metricraft import QueryBuilder as Q
+
+def request_rate(tenant, service, minutes):
+    if service not in ("api", "worker"):
+        raise ValueError("Unknown service")
+    if type(minutes) is not int or minutes not in (1, 5, 15):
+        raise ValueError("Choose 1, 5 or 15 minutes")
+
+    base = Q.from_metric("http_requests_total").where_eq("tenant", tenant)
+    selected = base.where_eq("service", service)
+    return selected.rate(f"{minutes}m").sum().build("promql")
+
+print(request_rate("north", "api", 5))
 ```
 
-构建器只生成查询字符串；保存与读取由应用负责，查询求值由后端负责。两个阶段可以分开运行。
+```promql
+sum (rate(http_requests_total{tenant="north",service="api"}[5m]))
+```
 
-- **应用负责**：允许的指标、标签、操作、权限和成本限制，以及 YAML/XML/数据库中的保存与读取。选项变化时，从合适的基础表达式重新派生。
-- **构建器负责**：验证表达式结构、名称、时长与函数目录；转义标签值和字符串参数。重复匹配器按逻辑与组合，不会覆盖已有租户等约束。正则仍有正则语义，其成本由应用与后端负责。
-- **客户端负责**：将查询交给后端，提供同步/异步查询、元数据、写入、自定义传输、结果模型和集群路由。先按目标方言构建并保存文本；读取后执行时，不会重新选择方言或验证文本。
+示例中的 `north` 代表服务端已授权的租户。指标和聚合方式由应用选定。MetriCraft 会给标签值加引号、转义特殊字符并检查表达式。生成上面的 PromQL 不需要连接监控服务。
 
-构建保证只适用于结构化输入。构建器没有原始表达式插入口；客户端不会解析、清理或修复任意查询字符串。保存后的编辑、完整性和授权由应用负责。
+<a id="change-filters"></a>
 
-参见[结构化选项示例](examples/01_configurable_query/README.md)和[保存查询示例](examples/02_saved_query/README.md)。
+## 切换服务时别把旧条件带过去
+
+用户把服务从 `api` 切到 `worker` 时，再调用一次 `request_rate("north", "worker", 5)`。两次查询都有租户条件。如果在上次的选择后直接追加 `service="worker"`，旧的 `service="api"` 也会保留，结果就空了。
+
+按名称精确查找时，即使服务名带有 `.` 或 `*` 也用 `where_eq`。只有明确允许用户输入正则时才用 `where_regex`。应用还要限制可选的模式和时间范围，避免一次查询扫描太多数据。
+
+<a id="after-saving"></a>
+
+## 根据下次操作决定存什么
+
+- 下次只要画图，就把查询文本和目标后端一起写入 YAML、XML 或数据库。读取时检查权限，再把文本传给 `client.query()` 或 `client.query_range()`。
+- 下次还要打开同一张表单，就把服务名和时间窗口也存下来。重新生成查询时，按当前用户的权限取租户。
+- 如果允许直接编辑文本，提交前要重新检查修改后的查询。客户端会原样发送传入的字符串。
+
+接着可以运行[完整表单示例](examples/01_configurable_query/README.md)，或[把查询存到 SQLite](examples/02_saved_query/README.md)。

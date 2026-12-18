@@ -1,87 +1,94 @@
 # Build queries
 
-```mermaid
-flowchart TB
-  accTitle: From metric to query text
-  accDescr: Select a metric and labels, apply a time-window function, aggregate series, and render a chosen dialect.
-select["from_metric: choose a metric"] --> filter["where_*: select labels"]
-  filter --> rollup["rate / avg_over_time: window function"]
-  rollup --> aggregate["sum / avg: aggregate series"]
-  aggregate --> group["by / without: group"]
-  group --> build["build: validate dialect and render"]
-```
+What fraction of requests end in a 5xx response? Count failures and all requests over the same five minutes, then divide the two rates for each job. Run the snippets in order in one Python session.
 
-The request-rate example below follows this pipeline. Each step returns a new expression.
+<a id="start-with-a-value"></a>
 
-
-## Start with a value
+## Select the requests you care about
 
 ```python
 from metricraft import QueryBuilder as Q
 
 requests = Q.from_metric("http_requests_total")
-selected = requests.where_eq("job", "api").where_regex("status", "5..")
+failures = requests.where_regex("status", "5[0-9]{2}")
+api_failures = failures.where_eq("job", "api")
+print(api_failures.build("promql"))
 ```
 
-Factories also construct scalars (`Q.from_scalar(1)`), strings
-(`Q.from_string("api")`) and unnamed selectors (`Q.from_labels(job="api")`).
-There is no metric-name setter. Start a new expression to select another metric.
+```promql
+http_requests_total{status=~"5[0-9]{2}",job="api"}
+```
 
-Use `.where_eq()`, `.where_ne()`, `.where_regex()` and `.where_not_regex()` to
-add matchers. Values are escaped as query literals; regex methods intentionally
-preserve regex meaning. Repeated filters are conjunctive, not replacements.
+Use `where_eq` for a literal value and `where_regex` for a pattern. A pattern must match the whole label. To exclude a value or a pattern, use `where_ne` or `where_not_regex`.
 
-## Roll up, then aggregate
+Every filter you add must match. To switch from `api` to `worker`, start again from `failures`. Adding another equality test to `api_failures` would require one label to have two different values.
+
+Pick another metric with a new `Q.from_metric(...)` call. Other starting points include `Q.from_labels(job="api")` for any metric with a matching label, `Q.from_scalar(1)` for a number and `Q.from_string("api")` for a string.
+
+<a id="roll-up-then-aggregate"></a>
+
+## Choose which labels to keep
 
 ```python
-rate = selected.rate("5m")
+rate = requests.rate("5m")
 by_job = rate.sum().by("job")
 total = rate.sum()
 without_instance = rate.sum().without("instance")
 ```
 
-Ungrouped aggregation is valid in both PromQL and MetricsQL. `.by()` and
-`.without()` are mutually exclusive grouping choices on an aggregate. Do not
-pass both; the native validator rejects conflicting forms.
+Calculate `rate` for each counter first. A single instance can restart while the others keep running. Summing first can hide that reset.
 
-## Compose arithmetic and matching
+- `by_job` gives one value per job.
+- `total` gives one total across all matching series. Both languages allow this.
+- `without_instance` combines series that differ only by instance. Different status codes still produce separate results.
 
-```python
-all_requests = requests.rate("5m").sum().by("job")
-failures = requests.where_regex("status", "5..").rate("5m").sum().by("job")
-fraction = (failures / all_requests).on("job")
-text = fraction.build("promql")
-```
+Choose either `by` or `without` on a given aggregation. The builder rejects using both.
 
-Python arithmetic and comparison operators construct expressions. Use explicit
-parentheses for complex combinations. Python `and`, `or` and `if expression`
-request a truth value and are not query operations; use `.and_()` / `.or_()` for
-set operations. Matching uses `.on()` or `.ignoring()`, with
-`.group_left()` / `.group_right()` where the language allows it.
+<a id="compose-arithmetic-and-matching"></a>
 
-## Use the function catalog
-
-Fluent methods cover the catalog, with a generic entry point for explicit calls:
+## Match failures to the right total
 
 ```python
-rounded = Q.function("round", Q.from_metric("temperature_celsius"), 0.1)
-text = rounded.build("promql")
+failed_by_job = failures.rate("5m").sum().by("job")
+fraction = (failed_by_job / by_job).on("job")
+alert = fraction > 0.02
+print(fraction.build("promql"))
 ```
 
-Arguments remain typed values. `Q.function("rate", "requests[5m]")` does not
-parse the string into an expression. Use `requests.rate("5m")` or pass a range
-expression. Both fluent and generic calls use the Rust signature catalog.
+`on("job")` pairs each job’s failure rate with its own total. A rate of 3 failures out of 100 requests per second gives `0.03`, which passes the 2% threshold. A job with no matching failure series can disappear from the division. A missing result and a measured zero mean different things.
 
-## Render within a budget
+```mermaid
+flowchart TB
+  accTitle: Calculate each job’s failure ratio
+  accDescr: Divide the 5xx rate by the total for the same job.
+  req["All requests"] --> fail["Only 5xx"]
+  fail --> numerator["Failures per second by job"]
+  req --> denominator["Requests per second by job"]
+  numerator --> fraction["Divide by job"]
+  denominator --> fraction
+```
+
+Python arithmetic and comparisons build expressions. Use parentheses to make the order clear. For set operations use `and_()` and `or_()`. Python’s `and`, `or` and `if` try to evaluate a truth value immediately. See [operators and matching](reference/operators.md) for `ignoring`, `group_left` and `group_right`.
+
+<a id="use-the-function-catalog"></a>
+
+## Pass an expression to a function
 
 ```python
-text = by_job.build("promql", max_output_bytes=64_000, max_expanded_nodes=10_000)
+rounded = Q.function("round", fraction, 0.001)
+print(rounded.build("promql"))
 ```
 
-Defaults are 1 MiB of output and 100,000 expanded node occurrences. Shared nodes
-count each time they appear in output. These limits bound rendering, not retained
-application roots, server query cost or server-side template expansion.
+This rounds the fraction to the nearest thousandth. The Rust core checks argument types for both `Q.function` and named methods. A Python string such as `"requests[5m]"` is a literal, so passing it to `rate` as a range vector fails. Use `requests.rate("5m")`.
 
-For subqueries, offsets, scoped MetricsQL templates and experimental Prometheus
-forms, see [language support](language-support.md) and the
-[extension example](examples/03_language_extensions/README.md).
+<a id="render-within-a-budget"></a>
+
+## Limit the size of generated queries
+
+```python
+text = fraction.build("promql", max_output_bytes=64_000, max_expanded_nodes=10_000)
+```
+
+By default, `build` allows 1 MiB of output and 100,000 node occurrences. A shared expression used twice counts twice in the output. These settings only limit the work of generating text. Set separate limits for saved revisions, server execution and server-side template expansion.
+
+For subqueries, offsets, templates and experimental functions, see [language support](language-support.md) and the [extension example](examples/03_language_extensions/README.md).

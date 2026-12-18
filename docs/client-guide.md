@@ -1,22 +1,14 @@
-# Query your backend
+# Run a query on your server
 
-`DatabaseClient` handles synchronous and asynchronous HTTP calls. It can execute
-saved query strings without loading the Rust builder library.
+Use `query()` to show the current value on a status page. Use `query_range()` to draw a chart. Both accept the saved query string directly, so a service that only reads queries can run without loading the Rust builder.
 
-```mermaid
-flowchart TB
-  accTitle: Client configuration, transport and results
-  accDescr: Configuration chooses routing. Sync or async client calls send query text and return a result model after backend evaluation.
-config["Backend configuration"] --> client["DatabaseClient"]
-  query["Query string"] --> client
-  client --> sync["Synchronous request"]
-  client --> async["Asynchronous request"]
-  sync --> server[("Configured backend")]
-  async --> server
-  server --> result["MetricsQueryResult"]
-```
+The examples use a local Prometheus server. If you don’t have one handy, start with the [offline SQLite example](examples/02_saved_query/README.md).
 
-## Choose an endpoint
+<a id="choose-an-endpoint"></a>
+
+## Choose the server
+
+Create the configuration that matches your deployment. These examples use the default local ports. Creating a configuration makes no HTTP request.
 
 ```python
 from metricraft import (
@@ -34,11 +26,13 @@ cluster = VMClusterConfig(
 )
 ```
 
-Cluster configuration adds tenant prefixes to query and insert endpoints.
-Per-request `account_id` overrides only apply to `VMClusterConfig`. Prometheus
-does not support the client's VictoriaMetrics ingestion API.
+Pass `single` instead of `prometheus` for single-node VictoriaMetrics. For a cluster, use `cluster`. The client adds the tenant to the query and insert paths. Only `VMClusterConfig` lets you override `account_id` on a request. The client’s VictoriaMetrics write methods require VictoriaMetrics.
 
-## Instant and range queries
+<a id="instant-and-range-queries"></a>
+
+## Check the latest value or plot an hour
+
+Here `up` is the query. The first call asks for its latest value. The second evaluates it every minute from 00:00 to 01:00 UTC. Replace the dates with a period for which your server has data.
 
 ```python
 with DatabaseClient(prometheus) as client:
@@ -52,12 +46,26 @@ with DatabaseClient(prometheus) as client:
     print(instant.is_success, history.is_success)
 ```
 
-These examples require a running server. Range results depend on data available
-at the requested times. Prefer explicit bounds when reproducing an incident or
-comparing results. Query times accept Unix timestamps and RFC3339 strings;
-VictoriaMetrics additionally supports relative time strings.
+`True True` means both calls succeeded. Either result can still be empty. Check your time range, metric name and label values before investigating the network. For repeatable results, use Unix timestamps or RFC 3339 strings. VictoriaMetrics also accepts relative times.
 
-## Asynchronous calls
+```mermaid
+flowchart TB
+  accTitle: Client configuration, transport and results
+  accDescr: Configuration chooses routing. Sync or async client calls send query text and return a result model after backend evaluation.
+config["Backend configuration"] --> client["DatabaseClient"]
+  query["Query string"] --> client
+  client --> sync["Synchronous request"]
+  client --> async["Asynchronous request"]
+  sync --> server[("Configured backend")]
+  async --> server
+  server --> result["MetricsQueryResult"]
+```
+
+<a id="asynchronous-calls"></a>
+
+## Call from an async application
+
+In an async handler, await `query_async()` or `query_range_async()`. The following script starts its own event loop. If your application already runs one, call `await read()` there instead of starting a second loop.
 
 ```python
 import asyncio
@@ -71,28 +79,36 @@ async def read():
 asyncio.run(read())
 ```
 
-Use `.query_range_async()` for ranges. The asynchronous context manager awaits
-transport cleanup. If managing lifetime yourself, call `await client.aclose()`.
+`async with` waits for cleanup. If you keep a client around for multiple requests, wait for them to finish before calling `await client.aclose()`.
 
-## Configure transport behavior
+<a id="handle-results-and-failures"></a>
+
+## Tell an empty result from a failure
+
+- Check `is_success` on `MetricsQueryResult`. A successful result includes the result type and data. If the server reports an error, inspect its error details.
+- HTTP, timeout and connection failures can raise `MCHTTPError`, `TimeoutError` or `ConnectionError`. Import the exceptions from `metricraft`.
+- If you are unsure which labels exist, try `series()`, `labels()` or `label_values()`. Each has an async counterpart.
+
+Before running stored text, check that the caller can access the selected data. The client sends the string unchanged. Your application decides who may edit, store and run it.
+
+<a id="configure-transport-behavior"></a>
+
+## Set connection and read timeouts
 
 ```python
 options = HttpClientOptions(timeout=(5.0, 30.0))
 config = PrometheusConfig("http://localhost:9090", http_options=options)
 ```
 
-The tuple specifies connection and read timeouts in seconds. The query method's
-`timeout="30s"` is a separate server query timeout. `HttpClientOptions` also
-supports headers and injected sync/async transports. Keep credentials in your
-application's secret configuration, not persisted query strings.
+This allows 5 seconds to connect and 30 seconds to read. To limit how long the server evaluates a query, pass `timeout="30s"` to the query method. Configure headers with `HttpClientOptions`. Keep credentials in your application’s secret store and out of saved queries.
 
-## Replace the HTTP transport
+<a id="replace-the-http-transport"></a>
 
-The HTTP layer is a public extension point. Wrap your application's HTTP pool,
-authentication, tracing or retry policy in an adapter and inject it through
-`HttpClientOptions`. The four contracts are importable from `metricraft`:
+## Use an existing HTTP client
 
-| Slot | Public contract | Selection |
+If you already have a connection pool, authentication, tracing or retries, wrap them in an adapter. Pass the adapter or a factory to `HttpClientOptions`. You can import all four types below from `metricraft`. An instance takes priority over the corresponding factory.
+
+| Option | Type | When to use it |
 | --- | --- | --- |
 | `client` | `SyncHTTPTransport` | Use this instance for synchronous calls. |
 | `async_client` | `AsyncHTTPTransport` | Use this instance for asynchronous calls. |
@@ -111,14 +127,11 @@ flowchart TB
   sync -. "borrowed by default bridge" .-> async
 ```
 
-### Implement an adapter
+<a id="implement-an-adapter"></a>
 
-These are structural `Protocol` contracts: inheritance and registration are not
-required. Both transports provide `get()` and `post()` with the signatures below;
-an async adapter uses `async def` for both. Type checkers verify the named arguments
-and decoded `HTTPResponse` dictionary. Nested JSON values have type `object`, so
-narrow them before accessing them. This wrapper uses the built-in transport; replace
-its internals with your HTTP library while preserving the same contract.
+### Implement get and post
+
+Implement the methods below with the same parameter names. Python’s `Protocol` checks the shape, so there is no base class to inherit or registry to update. For async I/O, use `async def` for both methods. This example delegates to the built-in client. Replace the calls to `self.inner` with your library’s equivalents.
 
 ```python
 from typing import Optional
@@ -157,25 +170,15 @@ with DatabaseClient(config) as client:
     result = client.query("up")
 ```
 
-The query requires a running server. A requests/httpx response object is not the
-contract: your adapter must decode the backend JSON object before returning it.
-For ingestion, `post()` must also accept a text or bytes body. Map transport failures
-to `MCHTTPError`, `TimeoutError` or `ConnectionError` from `metricraft` if you want
-applications to handle the same exception types as the built-in transport.
+Decode the response JSON into an `HTTPResponse` dictionary before returning. Check the types of nested values before reading them because they are typed as `object`. For writes, `post` also needs to accept text and bytes. Map network errors to the three SDK exceptions above if callers rely on them.
 
-`get_text(url) -> str` is optional and supports plain-text health endpoints. Without
-it, health checks fall back to `get()`. A generic `request()` method is optional;
-the default async bridge uses it when present, otherwise it delegates to `get()`
-and `post()`. Implement the full signatures even if your application currently only
-queries, so the adapter also works with ingestion and the async bridge.
+For plain-text health checks, optionally provide `get_text(url) -> str`. Otherwise the client uses `get()`. The default async bridge uses `request()` when available and falls back to `get()` and `post()`.
 
-### Construct transports with factories
+<a id="construct-transports-with-factories"></a>
 
-Factories run during `DatabaseClient` construction. Both receive keyword-only
-`http_options` (normalized settings) and `connection_info` (backend configuration).
-The async factory also receives the selected `sync_client`; it is a regular
-function returning an async transport, not a coroutine factory. Building on the
-adapter above:
+### Create a transport from configuration
+
+An existing instance uses its own headers, timeouts, authentication and retry policy. To apply SDK settings, read them in a factory. Both factories run during client creation and take `http_options` and `connection_info` as keyword arguments. The async factory is a regular function that also receives `sync_client` and returns an async transport.
 
 ```python
 from typing import Mapping
@@ -201,36 +204,12 @@ options = HttpClientOptions(
 config = PrometheusConfig("http://localhost:9090", http_options=options)
 ```
 
-Pass `config` to `DatabaseClient` and use `query()` or `await query_async()` as usual.
-Without an async instance or factory, the SDK bridges the selected sync transport
-through a thread pool. Supply `async_client` or `async_client_factory` to use native
-async I/O. Injected transports own their HTTP policy: settings such as headers,
-timeouts, authentication and retries are not automatically applied to an existing
-instance. A factory can read and apply them explicitly.
+Pass `config` to `DatabaseClient`. Without an async instance or factory, the client runs synchronous calls in a thread pool. For native async I/O supply an async transport directly or return one from the factory.
 
-### Own transport lifetime
+<a id="own-transport-lifetime"></a>
 
-`DatabaseClient` owns cleanup of its selected transports, including injected
-instances. A sync transport can supply `close()`; an async transport can supply
-`aclose()`, `close()`, or both. `with` calls synchronous cleanup; `async with` awaits
-`aclose()` when available and then closes the sync transport. Use `async with` or
-`await client.aclose()` for adapters that require asynchronous cleanup.
+### Close the client and keep shared pools alive
 
-The built-in async bridge borrows its sync transport and external executor; it
-does not close those borrowed resources. The owning `DatabaseClient` closes its
-sync transport. If your adapter wraps a pool shared by the application, make its
-cleanup hook preserve that pool and let the application close it. Finish in-flight
-requests before closing. Shared adapters must support concurrent calls, including
-when using free-threaded Python or the default async bridge.
+`DatabaseClient` cleans up the transports it selected, including instances you supplied. `with` performs synchronous cleanup. A sync transport can implement `close()`. An async transport can implement `aclose()`, `close()` or both. Use `async with` or `await client.aclose()` when cleanup needs to be awaited. The client awaits `aclose()` when present and then closes the sync transport.
 
-## Handle results and failures
-
-`MetricsQueryResult` exposes `is_success`, result type, data and server errors.
-Transport failures use the SDK's `MCHTTPError`, `TimeoutError` and
-`ConnectionError` exceptions, all available from `metricraft`.
-Metadata methods include `series()`, `labels()` and `label_values()`, with
-asynchronous counterparts.
-
-The client sends supplied strings; it does not parse or sanitize stored queries.
-Applications own authorization, validation and storage. For a runnable example
-that needs no server, see [save now, query later](examples/02_saved_query/README.md).
+The built-in async bridge borrows the synchronous transport and any external executor. The client closes the sync transport. Your application closes the external executor and any shared pools. Keep shared pools open in the adapter’s cleanup hook. If several calls can overlap, make the adapter thread-safe, including with free-threaded Python and the default async bridge.

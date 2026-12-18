@@ -2,71 +2,71 @@
   {
     "id": "construction",
     "title": "Factories & building",
-    "description": "Start a typed expression and render it with explicit dialect and resource limits."
+    "description": "Start from a metric, reopen a saved query or generate PromQL and MetricsQL."
   },
   {
     "id": "selectors",
     "title": "Selectors & filters",
-    "description": "Choose metrics and attach literal label constraints."
+    "description": "Keep or exclude series by label value or regular expression."
   },
   {
     "id": "aggregation",
     "title": "Aggregation & grouping",
-    "description": "Reduce across series and choose one grouping strategy."
+    "description": "Sum requests by service, average across hosts or keep the top five results."
   },
   {
     "id": "operators",
     "title": "Operators & matching",
-    "description": "Compose arithmetic, comparisons and vector matching."
+    "description": "Divide errors by requests, set a threshold or match series by label."
   },
   {
     "id": "time",
     "title": "Time & subqueries",
-    "description": "Set windows, evaluation time, offsets and subquery resolution."
+    "description": "Compare with an hour ago, evaluate at a fixed time or choose a subquery step."
   },
   {
     "id": "rollups",
     "title": "Rates & window statistics",
-    "description": "Compute rates and summaries over each series' lookbehind window."
+    "description": "Calculate requests per second, count changes or average the last five minutes."
   },
   {
     "id": "metricsql-rollups",
     "title": "MetricsQL rollups",
-    "description": "Use VictoriaMetrics-specific sample statistics and rollup variants."
+    "description": "Count samples above a threshold or run several calculations over one window."
   },
   {
     "id": "functions",
     "title": "Math, sorting & histograms",
-    "description": "Transform values, extract calendar fields and estimate histogram statistics."
+    "description": "Round values, sort results or estimate a percentile from histogram buckets."
   },
   {
     "id": "labels",
     "title": "Label operations",
-    "description": "Transform output labels without modifying source expressions."
+    "description": "Copy, rename or combine labels in the result."
   },
   {
     "id": "transforms",
     "title": "MetricsQL transforms",
-    "description": "Shape complete query intervals, fill gaps and work with histogram buckets."
+    "description": "Fill gaps with the last value, interpolate samples or limit histogram buckets."
   },
   {
     "id": "templates",
     "title": "MetricsQL templates",
-    "description": "Define scoped immutable values and reusable expression templates."
+    "description": "Use WITH to name an expression and reuse it in the same query."
   },
   {
     "id": "diagnostics",
     "title": "Validation & diagnostics",
-    "description": "Inspect shared graph structure and bounded rendered source spans."
+    "description": "Check a query, inspect its tree and locate an expression in the generated text."
   },
   {
     "id": "client",
     "title": "Client & requests",
-    "description": "Execute saved queries, read metadata and manage sync/async transports."
+    "description": "Run a query, list available labels or write samples to VictoriaMetrics."
   },
   {
     "id": "configuration",
     "title": "Connection configuration",
-    "description": "Choose endpoints, tenant routing, timeouts and transport options."
+    "description": "Set the server address, choose a tenant or change HTTP timeouts."
   }
 ]

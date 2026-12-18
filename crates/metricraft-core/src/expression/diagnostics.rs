@@ -4,6 +4,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::{self, Write};
 use std::sync::Arc;
 
+mod fields;
+
 pub(super) fn name(kind: &Kind) -> &'static str {
     match kind {
         Kind::Template(_) => "template",
@@ -364,65 +366,7 @@ pub(super) fn inspect(
                             None => out.write_str(",\"matcher\":null")?,
                         }
                     }
-                    Kind::Number(n) | Kind::Extra(super::Extra::TemplateNumber(_, n)) => {
-                        out.write_str(",\"value\":")?;
-                        if n.is_finite() {
-                            write!(out, "{n}")?;
-                        } else {
-                            out.quoted(&n.to_string())?;
-                        }
-                    }
-                    Kind::ByteString(bytes) => {
-                        out.write_str(",\"value_hex\":")?;
-                        out.hex(bytes)?;
-                    }
-                    Kind::String(s)
-                    | Kind::Call(s, _)
-                    | Kind::Unary(s, _)
-                    | Kind::Range(_, s)
-                    | Kind::Offset(_, s)
-                    | Kind::At(_, s) => {
-                        out.write_str(",\"value\":")?;
-                        out.quoted(s)?;
-                    }
-                    Kind::Aggregate(n, _, groups, without) => {
-                        out.write_str(",\"name\":")?;
-                        out.quoted(n)?;
-                        write!(out, ",\"without\":{without},\"grouping\":")?;
-                        if let Some(groups) = groups {
-                            out.strings(groups.iter().map(super::ModifierLabel::as_str))?;
-                        } else {
-                            out.write_str("null")?;
-                        }
-                    }
-                    Kind::Binary(b) => {
-                        out.write_str(",\"operator\":")?;
-                        out.quoted(&b.op)?;
-                        write!(out, ",\"bool\":{}", b.return_bool)?;
-                        for (key, modifier) in
-                            [("matching", &b.matching), ("grouping", &b.grouping)]
-                        {
-                            write!(out, ",\"{key}\":")?;
-                            if let Some(m) = modifier {
-                                out.write_str("{\"kind\":")?;
-                                out.quoted(&m.0)?;
-                                out.write_str(",\"labels\":")?;
-                                out.strings(m.1.iter().map(super::ModifierLabel::as_str))?;
-                                out.write_char('}')?;
-                            } else {
-                                out.write_str("null")?;
-                            }
-                        }
-                    }
-                    Kind::Subquery {
-                        window: w, step: s, ..
-                    } => {
-                        out.write_str(",\"window\":")?;
-                        out.quoted(w.as_str())?;
-                        out.write_str(",\"step\":")?;
-                        out.quoted(s.as_str())?;
-                    }
-                    _ => {}
+                    kind => fields::common(out, kind)?,
                 }
                 out.write_char('}')?;
             }

@@ -23,6 +23,9 @@ char *mc_expr_build_with_limits(const McExpr *expr, uint32_t mode,
 char *mc_expr_build_with_options(const McExpr *expr, uint32_t mode,
                                  size_t max_output_bytes, size_t max_expanded_nodes,
                                  uint32_t flags);
+/* kind 0 = shared graph, 1 = analysis, 2 = rendered spans, 3 = local fields.
+ * Kind 3 emits schema 1 JSON without visiting children. max_items counts the
+ * node plus matcher, label, binding and parameter entries. Free with mc_string_free. */
 char *mc_expr_inspect(const McExpr *expr, uint32_t kind, uint32_t mode,
                       size_t max_output_bytes, size_t max_items, uint32_t flags);
 

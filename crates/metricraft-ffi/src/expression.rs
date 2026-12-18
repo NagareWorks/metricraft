@@ -7,7 +7,7 @@ use std::{
     ptr,
 };
 
-/// Read-only diagnostics: kind 0 = shared graph, 1 = analysis, 2 = rendered spans.
+/// Read-only diagnostics: kind 0 = shared graph, 1 = analysis, 2 = rendered spans, 3 = local fields.
 /// Zero budgets select 1 MiB output and 10,000 work items. Only spans expand nodes.
 /// Mode/flags have the same meaning as mc_expr_build_with_options.
 ///
@@ -51,6 +51,7 @@ pub unsafe extern "C" fn mc_expr_inspect(
                     syntax_features: flags & 30,
                 },
             )?,
+            3 => expr.node_fields(max_bytes, max_items)?,
             _ => return Err("invalid diagnostic kind".into()),
         };
         CString::new(text)

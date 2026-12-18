@@ -141,6 +141,8 @@ CONFIG_PARAMS = {
 
 
 def parameter(cls, method, name):
+    if cls == "QueryBuilder" and method == "fields" and name == "max_items":
+        return "int | None", "Positive item budget for the node and every matcher, modifier label, binding or parameter. Defaults to 10,000."
     if cls == "QueryBuilder" and method in ("at_path", "replace_at", "shares_node"):
         editing = {
             "path": ("Iterable[int]", "Zero-based expression child indexes, at most 1024. Each must fit unsigned size_t; booleans, negatives, non-integers and missing children are rejected. Empty selects the root. Iterators are consumed only up to the depth limit."),

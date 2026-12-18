@@ -49,6 +49,10 @@ impl Signature {
         }
     }
 
+    pub(super) fn parameters(&self) -> &[String] {
+        &self.names
+    }
+
     pub(super) fn arity(&self) -> usize {
         self.names.len()
     }

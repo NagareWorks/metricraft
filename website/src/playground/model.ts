@@ -1,3 +1,5 @@
+export const maxFilters = 12;
+
 export interface Plan {
   metric: string;
   matchers: { label: string; op: "=" | "!=" | "=~" | "!~"; value: string }[];

@@ -354,12 +354,12 @@ impl<'a> TypeChecks<'a> {
     }
 }
 
-// VM expands an argument to one plain metric name or a flat list of
-// names, preserving order. Duplicates are removed by the backend.
-pub(super) fn modifier_names(expr: &Expr) -> bool {
-    fn name(value: &Expr) -> bool {
+// MetricsQL getMetricName and isOnlyMetricName require a common
+// nonempty exact name with no additional filters in any OR branch.
+pub(super) fn modifier_name(expr: &Expr) -> Option<&[u8]> {
+    fn name(value: &Expr) -> Option<&[u8]> {
         let Kind::Selector(s) = &value.0.kind else {
-            return false;
+            return None;
         };
         let mut name = s.name.as_bytes();
         let mut current = s.matchers.as_deref();
@@ -369,17 +369,29 @@ pub(super) fn modifier_names(expr: &Expr) -> bool {
                 || m.value.is_empty()
                 || !name.is_empty() && m.value.as_ref() != name
             {
-                return false;
+                return None;
             }
             name = &m.value;
             current = m.previous.as_deref();
         }
-        !name.is_empty()
+        (!name.is_empty()).then_some(name)
     }
+    if let Kind::Extra(syntax::Extra::Selectors(items, ..)) = &expr.0.kind {
+        let (first, rest) = items.split_first()?;
+        let common = name(first)?;
+        return rest
+            .iter()
+            .all(|item| name(item) == Some(common))
+            .then_some(common);
+    }
+    name(expr)
+}
+
+pub(super) fn modifier_names(expr: &Expr) -> bool {
     match &expr.0.kind {
-        Kind::Tuple(args) => args.iter().all(name),
-        Kind::Parenthesized(value) => name(value),
-        _ => name(expr),
+        Kind::Tuple(args) => args.iter().all(|item| modifier_name(item).is_some()),
+        Kind::Parenthesized(value) => modifier_name(value).is_some(),
+        _ => modifier_name(expr).is_some(),
     }
 }
 

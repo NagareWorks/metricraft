@@ -123,7 +123,7 @@ impl<'a> Walk<'a> {
         argc: Option<usize>,
         budget: &mut Budget,
     ) -> Result<()> {
-        let Some((value, prefix, caller)) = self.lookup(scope, name, budget)? else {
+        let Some((value, _, caller)) = self.lookup(scope, name, budget)? else {
             return Ok(());
         };
         let (arity, target) = match &value.0.kind {
@@ -140,8 +140,12 @@ impl<'a> Walk<'a> {
                         "invalid number of arguments for rebound call {name:?}"
                     ));
                 }
-            } else {
-                self.modifier(target, caller.unwrap_or(prefix), budget)?;
+            } else if let Some(caller) = caller {
+                self.modifier(target, caller, budget)?;
+            } else if !matches!(&target.0.kind, Kind::Tuple(items) if items.is_empty()) {
+                // VM reads modifier arguments directly. Only call arguments
+                // have already been expanded to metric names at this stage.
+                return Err(format!("unexpanded WITH declaration in modifier {name:?}"));
             }
             return Ok(());
         }
@@ -156,7 +160,10 @@ impl<'a> Walk<'a> {
             charge(budget)?;
             // A plain selector contains no references. Every call of a
             // shared definition can reuse this matcher-chain check.
-            let context = if matches!(expr.0.kind, Kind::Selector(_)) {
+            let context = if matches!(
+                expr.0.kind,
+                Kind::Selector(_) | Kind::Extra(crate::expression::Extra::Selectors(..))
+            ) {
                 (Scope::default(), false)
             } else {
                 (scope, list)
@@ -198,7 +205,7 @@ impl<'a> Walk<'a> {
                     pending.push((reference, scope, list));
                 }
                 Kind::Parenthesized(item) if list => pending.push((item, scope, false)),
-                Kind::Selector(_) if super::matchers::modifier_names(expr) => {}
+                _ if super::matchers::modifier_name(expr).is_some() => {}
                 _ => return Err("expected a label name for rebound modifier".into()),
             }
         }

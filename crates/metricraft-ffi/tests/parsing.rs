@@ -249,3 +249,28 @@ fn metricsql_source_exports_preserve_ownership_limits_and_strict_builds() {
         mc_string_free(output);
     }
 }
+
+#[test]
+fn resolved_metricsql_graph_outlives_source_owner() {
+    use metricraft_ffi::editing::mc_expr_resolve_metricsql;
+    use metricraft_ffi::parsing::mc_expr_parse_metricsql_source;
+    unsafe {
+        let query = b"WITH (x=up) x+x";
+        let root = mc_expr_parse_metricsql_source(
+            query.as_ptr(),
+            query.len(),
+            ptr::null(),
+            ptr::null_mut(),
+        );
+        assert!(!root.is_null());
+        assert!(mc_expr_resolve_metricsql(root, ptr::null(), 1).is_null());
+        let expanded = mc_expr_resolve_metricsql(root, ptr::null(), 0);
+        assert!(!expanded.is_null());
+        mc_expr_free(root);
+        let text = mc_expr_build(expanded, 1);
+        assert!(!text.is_null());
+        mc_expr_free(expanded);
+        assert_eq!(CStr::from_ptr(text).to_bytes(), b"(up + up)");
+        mc_string_free(text);
+    }
+}

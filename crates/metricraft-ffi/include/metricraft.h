@@ -83,6 +83,9 @@ McExpr *mc_expr_parse_metricsql_source(const uint8_t *source, size_t source_len,
 McExpr *mc_expr_replace_metricsql_source_at(const McExpr *expr, const size_t *indexes, size_t len,
                                             const McExpr *replacement, const McBuildOptions *options);
 char *mc_expr_render_metricsql_source(const McExpr *expr, const McBuildOptions *options);
+/* Expand explicit WITH definitions. The result has a new owner. Free it with
+ * mc_expr_free. Zero max_work uses the parser default. */
+McExpr *mc_expr_resolve_metricsql(const McExpr *expr, const McBuildOptions *options, size_t max_work);
 
 #ifdef __cplusplus
 }

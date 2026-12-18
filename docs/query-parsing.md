@@ -939,6 +939,35 @@ an intermediate tree, pass `validation="source"` to `replace_at` as well.
 Every `build()` still uses strict validation. Existing callers, including
 the client, never opt into source mode implicitly.
 
+### Inspect the expanded tree
+
+**Unreleased.** Call `resolve()` to substitute explicit MetricsQL `WITH`
+bindings. Keep the original rule for editing. The returned tree shares
+unchanged nodes and passes strict MetricsQL validation. No query is sent.
+
+```python
+from metricraft import QueryBuilder as Q
+
+rule = Q.parse(
+    "WITH (f(job,x)=x) f(zone,sum by(job)(up))",
+    "metricsql",
+    validation="source",
+)
+assert rule.resolve().build() == "sum by (zone) (up)"
+changed = rule.replace_at([1, 0], Q.from_metric("region"), validation="source")
+assert changed.resolve().build() == "sum by (region) (up)"
+assert rule.resolve().build() == "sum by (zone) (up)"
+```
+
+VM expands arguments in the caller and may substitute names again at the
+point of use. Check the expanded tree before using it. For example, the
+empty binding above resolves to `{}`, dropping the job filter. Neither the
+client nor `build()` performs this substitution automatically.
+
+Expansion is bounded by `max_work`, `max_expanded_nodes` and `max_output_bytes`.
+It preserves ordinary functions and arithmetic for the server to evaluate.
+A source-only error such as `topk(3,up,down)` still fails strict validation.
+
 ### How to interpret a rejected MetricsQL query
 
 The conformance checks distinguish three cases on the pinned versions.
@@ -955,7 +984,7 @@ The conformance checks distinguish three cases on the pinned versions.
 - **The editable tree would be misleading.** VM expands
   `WITH (m={}) m{job="api"}` to `{}`, discarding the filter. It can
   also resolve a reference against a different binding during substitution.
-  The SDK rejects filter loss and scope capture. It also checks declarations
+  Strict parsing rejects filter loss and scope capture. Both modes check declarations
   that VM skips. For example, `WITH(f(x)=up{job=x}+up offset x) down`
   returns `down` on VM. Calling `f("s")` fails at the offset and calling
   `f(1m)` fails at the matcher. The SDK requires a consistent parameter

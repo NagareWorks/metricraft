@@ -141,6 +141,27 @@ impl NativeQuery {
             .map_err(|e| JsError::new(&e))
     }
 
+    pub fn replace_at(
+        &self,
+        path: &[u32],
+        replacement: &NativeQuery,
+        vm: bool,
+        source: bool,
+        json: &str,
+    ) -> Result<NativeQuery, JsError> {
+        let path = indexes(path)?;
+        let options = Options::read(json)?.build();
+        match (vm, source) {
+            (false, true) => return Err(JsError::new("source validation requires MetricsQL")),
+            (true, true) => self
+                .0
+                .replace_metricsql_source_at(&path, &replacement.0, options),
+            (_, false) => self.0.replace_at(&path, &replacement.0, mode(vm), options),
+        }
+        .map(Self)
+        .map_err(|e| JsError::new(&e))
+    }
+
     pub fn shares_node(&self, other: &NativeQuery) -> bool {
         self.0.shares_node(&other.0)
     }
@@ -151,4 +172,57 @@ fn indexes(path: &[u32]) -> Result<Vec<usize>, JsError> {
         return Err(JsError::new("AST path exceeds 1024 steps"));
     }
     Ok(path.iter().map(|&i| i as usize).collect())
+}
+
+/// Short-lived staging area. JS never receives pointers or transfers ownership
+/// of caller handles. The core validates the original paths and commits once.
+#[wasm_bindgen]
+pub struct NativeEdits {
+    entries: Vec<(Vec<usize>, Expr)>,
+    remaining: usize,
+    options: BuildOptions,
+}
+
+#[wasm_bindgen]
+impl NativeEdits {
+    pub fn create(json: &str) -> Result<NativeEdits, JsError> {
+        let opts = Options::read(json)?;
+        Ok(Self {
+            entries: Vec::new(),
+            remaining: opts.parse().max_work,
+            options: opts.build(),
+        })
+    }
+
+    pub fn add(&mut self, path: &[u32], replacement: &NativeQuery) -> Result<(), JsError> {
+        if self.entries.len() >= self.options.limits.max_expanded_nodes {
+            return Err(JsError::new("edit count exceeds max_expanded_nodes"));
+        }
+        self.remaining = self
+            .remaining
+            .checked_sub(1 + path.len())
+            .ok_or_else(|| JsError::new("edit paths exceed max_work"))?;
+        self.entries.push((indexes(path)?, replacement.0.clone()));
+        Ok(())
+    }
+
+    pub fn apply(
+        &self,
+        root: &NativeQuery,
+        vm: bool,
+        source: bool,
+    ) -> Result<NativeQuery, JsError> {
+        let edits: Vec<_> = self
+            .entries
+            .iter()
+            .map(|(p, e)| (p.as_slice(), e))
+            .collect();
+        match (vm, source) {
+            (false, true) => return Err(JsError::new("source validation requires MetricsQL")),
+            (true, true) => root.0.replace_metricsql_source_many(&edits, self.options),
+            (_, false) => root.0.replace_many(&edits, mode(vm), self.options),
+        }
+        .map(NativeQuery)
+        .map_err(|e| JsError::new(&e))
+    }
 }

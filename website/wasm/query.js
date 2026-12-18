@@ -1,5 +1,5 @@
 // Browser interface to the generated bindings. No parsing or rendering in JS.
-import { NativeQuery } from "./builder.js";
+import { NativeEdits, NativeQuery } from "./builder.js";
 export { default, initSync } from "./builder.js";
 
 const flags = new Map([
@@ -162,6 +162,42 @@ export class Query {
     const checked = indexes(path);
     return new Query(owned, this.#live().at_path(checked));
   }
+  replaceAt(path, replacement, input = {}) {
+    const { vm, source, json } = options(input, [
+      ...buildKeys,
+      "mode",
+      "validation",
+    ]);
+    const checked = indexes(path);
+    return new Query(
+      owned,
+      this.#live().replace_at(checked, replacement.#live(), vm, source, json),
+    );
+  }
+
+  replaceMany(edits, input = {}) {
+    if (!Array.isArray(edits))
+      throw new TypeError("Expected an array of edits");
+    const { vm, source, json } = options(input, [
+      ...buildKeys,
+      "mode",
+      "validation",
+      "maxWork",
+    ]);
+    this.#live();
+    const count = edits.length;
+    const batch = NativeEdits.create(json);
+    try {
+      for (let i = 0; i < count; ++i) {
+        const { path, replacement } = edits[i];
+        batch.add(indexes(path), replacement.#live());
+      }
+      return new Query(owned, batch.apply(this.#live(), vm, source));
+    } finally {
+      batch.free();
+    }
+  }
+
   sharesNode(other) {
     return this.#live().shares_node(other.#live());
   }

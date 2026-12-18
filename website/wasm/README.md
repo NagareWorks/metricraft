@@ -48,3 +48,38 @@ Paths are arrays of up to 1024 zero-based unsigned 32-bit integers.
 - `ParseError` carries `kind`, `message`, `start` and `end`. Offsets are
   UTF-8 bytes with an exclusive end. A JavaScript string index counts UTF-16
   code units. Other operations throw ordinary errors.
+
+## Immutable edits
+
+```js
+const rule = Query.parse("up > 100");
+const limit = Query.parse("250");
+try {
+  const revised = rule.replaceAt([1], limit, { mode: "promql" });
+  try {
+    console.log(revised.build({ mode: "promql" })); // (up > 250)
+    console.log(rule.build({ mode: "promql" })); // (up > 100)
+  } finally {
+    revised.free();
+  }
+} finally {
+  rule.free();
+  limit.free();
+}
+```
+
+- `replaceAt(path, replacement, options)` borrows a query and returns a new
+  owner. Non-root replacements must preserve value type. Untouched nodes
+  stay shared. The single edit uses the same WITH rules as Python's
+  `replace_at`.
+- `replaceMany([{path, replacement}, ...], options)` validates once against
+  the original paths. Use lexicographic order with no overlaps or duplicates.
+  Reference a WITH binding explicitly, for example by reusing a reference
+  returned by `atPath`. A bare metric cannot silently become a reference.
+  A failed batch leaves every input usable. Even an empty batch validates
+  the root. The expanded-node budget bounds the entry count and rebuilt
+  child slots. Staging costs one unit per entry plus one per index against
+  `maxWork` (default 1,000,000).
+- Both methods accept the build options above and default to strict MetricsQL.
+  Pass `{mode: "promql"}` for PromQL or `{mode: "metricsql", validation: "source"}`
+  for a deferred edit. Free all returned handles, even for a no-op.

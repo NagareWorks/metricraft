@@ -10,7 +10,7 @@ dialog {
   margin: 10vh auto auto;
 }
 dialog::backdrop {
-  background: #0b211b80;
+  background: #11163075;
   backdrop-filter: blur(4px);
 }
 .dialog-top {
@@ -30,10 +30,10 @@ dialog::backdrop {
   border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: 15px;
 }
 .search-status {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
   margin: 15px 0;
 }
@@ -58,11 +58,11 @@ dialog::backdrop {
   background: var(--soft);
 }
 #search-results strong {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 700;
 }
 #search-results p {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
   line-height: 1.8;
   margin-top: 5px;
@@ -71,7 +71,7 @@ dialog::backdrop {
   display: flex;
   justify-content: space-between;
   gap: 15px;
-  font-size: 9px;
+  font-size: 11px;
   color: var(--muted);
   border-top: 1px solid var(--line);
   padding-top: 16px;
@@ -86,9 +86,9 @@ dialog::backdrop {
   font-size: 16px;
 }
 #mobile-navigation .nav-group a {
-  font-size: 13px;
+  font-size: 15px;
   padding: 7px 12px;
 }
 #mobile-navigation .nav-group > p {
-  font-size: 11px;
+  font-size: 13px;
 }

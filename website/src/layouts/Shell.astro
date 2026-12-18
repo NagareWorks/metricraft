@@ -3,6 +3,7 @@ import Navigation from "../components/Navigation.astro";
 import {
   href as localizedHref,
   asset,
+  isApiPage,
   repository,
 } from "../data/navigation.mjs";
 import { translator, type Locale } from "../data/translate";
@@ -34,6 +35,7 @@ const {
 } = Astro.props;
 const href = (slug = "") => localizedHref(slug, locale);
 const t = translator(locale);
+const apiSection = isApiPage(current);
 const canonical = new URL(href(current), Astro.site);
 const alternative = locale === "zh" ? "en" : "zh";
 ---
@@ -126,22 +128,25 @@ const alternative = locale === "zh" ? "en" : "zh";
     <a class="skip-link" href="#content">{t("Skip to content")}</a>
     <header class="site-header">
       <a class="brand" href={href()} aria-label={t("MetriCraft home")}>
-        <svg viewBox="0 0 40 40" width="32" height="32" aria-hidden="true"
-          ><rect width="40" height="40" rx="11" fill="#164c43"></rect><path
-            d="M10 28V12l10 9 10-9v16M20 21v7"
-            stroke="#c4f1d7"
-            stroke-width="2.4"
-            fill="none"
-            stroke-linejoin="round"></path></svg
-        >
+        <img alt="" width="35" height="35" src={asset("favicon.svg")} />
         MetriCraft<span class="brand-divider">/</span><span class="brand-docs"
           >{t("docs")}</span
         >
       </a>
       <nav class="header-nav" aria-label={t("Main")}>
-        <a href={href("getting-started")}>{t("Guide")}</a><a
-          href={href("reference/api")}>Python API</a
-        ><a href={href("playground")}>{t("Playground")}</a>
+        <a
+          href={href("getting-started")}
+          aria-current={current && !apiSection && current !== "playground"
+            ? "true"
+            : undefined}>{t("Guide")}</a
+        ><a
+          href={href("reference/api")}
+          aria-current={apiSection ? "true" : undefined}>Python API</a
+        ><a
+          href={href("playground")}
+          aria-current={current === "playground" ? "page" : undefined}
+          >{t("Playground")}</a
+        >
       </nav>
       <div class="header-actions">
         <a

@@ -123,10 +123,13 @@ function plan(): Plan {
         : Number(field("threshold").value),
   };
 }
+let chartObserver: ResizeObserver | undefined;
 function clearResults(
   message = t("Selections changed. Run the query to refresh results."),
 ) {
   el("result-status").textContent = message;
+  chartObserver?.disconnect();
+  chartObserver = undefined;
   el("result-chart").replaceChildren();
   el("result-rows").replaceChildren();
   el("result-empty").hidden = true;
@@ -206,14 +209,7 @@ function labelText(labels: Record<string, string>): string {
     .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
     .join(", ")}}`;
 }
-const colors = [
-  "#26745d",
-  "#cf7243",
-  "#5879be",
-  "#a464aa",
-  "#9b8526",
-  "#27959c",
-];
+const colors = Array.from({ length: 6 }, (_, i) => `var(--series-${i + 1})`);
 const ns = "http://www.w3.org/2000/svg";
 function svgNode(tag: string, attrs: Record<string, string>, text = "") {
   const node = document.createElementNS(ns, tag);
@@ -245,81 +241,102 @@ function drawChart(
     .filter(Number.isFinite);
   const minimum = Math.min(0, ...values),
     maximum = Math.max(1, ...values);
-  const x = (t: number) => 55 + (t / Math.max(end, 1)) * 820;
-  const y = (v: number) => 205 - ((v - minimum) / (maximum - minimum)) * 180;
-  const svg = svgNode("svg", {
-    viewBox: "0 0 900 240",
-    role: "img",
-    "aria-label":
-      locale === "zh"
-        ? `从 0 到 ${end} 秒的模拟查询结果。即时值见下方表格。`
-        : `Simulated query results from 0 to ${end} seconds. Instant values are in the table below.`,
-  });
-  for (let i = 0; i <= 3; i++) {
+  const ticks = Array.from({ length: 4 }, (_, i) => {
     const value = minimum + ((maximum - minimum) * i) / 3;
-    svg.append(
-      svgNode("line", {
-        x1: "55",
-        x2: "875",
-        y1: String(y(value)),
-        y2: String(y(value)),
-        stroke: "var(--line)",
-      }),
-    );
-    svg.append(
-      svgNode(
-        "text",
-        { x: "47", y: String(y(value) + 4), "text-anchor": "end" },
-        Number(value.toPrecision(3)).toString(),
-      ),
-    );
-  }
-  for (const t of [0, end / 2, end])
-    svg.append(
-      svgNode(
-        "text",
-        { x: String(x(t)), y: "229", "text-anchor": "middle" },
-        `${t}s`,
-      ),
-    );
-  const legend = document.createElement("div");
-  legend.className = "chart-legend";
-  let index = 0;
-  for (const [key, points] of series) {
-    const color = colors[index++ % colors.length];
-    let path = "",
-      connected = false;
-    for (const t of steps) {
-      const value = points.get(t);
-      if (value === undefined || !Number.isFinite(value)) {
-        connected = false;
-        continue;
-      }
-      path += `${connected ? "L" : "M"}${x(t)},${y(value)} `;
-      connected = true;
+    return { value, label: Number(value.toPrecision(3)).toString() };
+  });
+  const left = Math.max(44, ...ticks.map(({ label }) => label.length * 8 + 10));
+  // Resize the plot without re-evaluating the query or scaling down labels.
+  const container = el("result-chart");
+  chartObserver?.disconnect();
+  let lastWidth = 0;
+  const draw = () => {
+    const width = Math.max(226, container.clientWidth);
+    if (width === lastWidth) return;
+    lastWidth = width;
+    const right = width - 24;
+    const x = (t: number) => left + (t / Math.max(end, 1)) * (right - left);
+    const y = (v: number) => 205 - ((v - minimum) / (maximum - minimum)) * 180;
+    const svg = svgNode("svg", {
+      viewBox: `0 0 ${width} 240`,
+      role: "img",
+      "aria-label":
+        locale === "zh"
+          ? `从 0 到 ${end} 秒的模拟查询结果。即时值见下方表格。`
+          : `Simulated query results from 0 to ${end} seconds. Instant values are in the table below.`,
+    });
+    for (const { value, label } of ticks) {
       svg.append(
-        svgNode("circle", {
-          cx: String(x(t)),
-          cy: String(y(value)),
-          r: "2",
-          fill: color,
+        svgNode("line", {
+          x1: String(left),
+          x2: String(right),
+          y1: String(y(value)),
+          y2: String(y(value)),
+          stroke: "var(--line)",
         }),
       );
+      svg.append(
+        svgNode(
+          "text",
+          {
+            x: String(left - 8),
+            y: String(y(value) + 4),
+            "text-anchor": "end",
+          },
+          label,
+        ),
+      );
     }
-    svg.append(
-      svgNode("path", {
-        d: path,
-        stroke: color,
-        "stroke-width": "2",
-        fill: "none",
-      }),
-    );
-    const label = document.createElement("span");
-    label.textContent = key;
-    label.style.borderColor = color;
-    legend.append(label);
-  }
-  el("result-chart").replaceChildren(svg, legend);
+    for (const t of end === 0 ? [0] : [0, end / 2, end])
+      svg.append(
+        svgNode(
+          "text",
+          { x: String(x(t)), y: "229", "text-anchor": "middle" },
+          `${t}s`,
+        ),
+      );
+    const legend = document.createElement("div");
+    legend.className = "chart-legend";
+    let index = 0;
+    for (const [key, points] of series) {
+      const color = colors[index++ % colors.length];
+      let path = "",
+        connected = false;
+      for (const t of steps) {
+        const value = points.get(t);
+        if (value === undefined || !Number.isFinite(value)) {
+          connected = false;
+          continue;
+        }
+        path += `${connected ? "L" : "M"}${x(t)},${y(value)} `;
+        connected = true;
+        svg.append(
+          svgNode("circle", {
+            cx: String(x(t)),
+            cy: String(y(value)),
+            r: "2",
+            fill: color,
+          }),
+        );
+      }
+      svg.append(
+        svgNode("path", {
+          d: path,
+          stroke: color,
+          "stroke-width": "2",
+          fill: "none",
+        }),
+      );
+      const label = document.createElement("span");
+      label.textContent = key;
+      label.style.borderColor = color;
+      legend.append(label);
+    }
+    container.replaceChildren(svg, legend);
+  };
+  draw();
+  chartObserver = new ResizeObserver(draw);
+  chartObserver.observe(container);
 }
 function execute() {
   if (!currentPlan || !data) return;

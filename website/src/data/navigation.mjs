@@ -167,6 +167,14 @@ export const groups = [
 export const pages = groups.flatMap((group) =>
   group.pages.map((page) => ({ ...page, group: group.title })),
 );
+export function isApiPage(slug = "") {
+  return pages.some(
+    (page) =>
+      page.slug === slug &&
+      (page.slug === "reference/api" ||
+        ("parent" in page && page.parent === "reference/api")),
+  );
+}
 export function localizedPage(page, locale = "en") {
   if (locale === "en") return page;
   const translation = chinese.pages[page.slug];

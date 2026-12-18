@@ -5,7 +5,7 @@
   margin: 0 auto;
   padding: 0 30px;
   justify-content: center;
-  gap: 46px;
+  gap: 40px;
 }
 .sidebar {
   position: sticky;
@@ -20,7 +20,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
   margin-bottom: 29px;
 }
@@ -28,7 +28,7 @@
   font-family: "IBM Plex Mono", monospace;
   border: 1px solid var(--line);
   border-radius: 4px;
-  font-size: 8px;
+  font-size: 11px;
   margin-left: auto;
   padding: 0 4px;
 }
@@ -36,7 +36,7 @@
   margin-bottom: 24px;
 }
 .nav-group > p {
-  font-size: 10px;
+  font-size: 14px;
   font-weight: 800;
   color: var(--ink);
   margin: 0 12px 8px;
@@ -50,7 +50,7 @@
   display: block;
   text-decoration: none;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
   padding: 5px 12px;
   border-radius: 5px;
   line-height: 1.65;
@@ -71,12 +71,12 @@
   max-width: 100%;
 }
 .doc-main > h1 {
-  font-size: 38px;
+  font-size: 40px;
   line-height: 1.2;
   margin: 13px 0 15px;
 }
 .doc-intro {
-  font-size: 15px;
+  font-size: 17px;
   color: var(--muted);
   line-height: 1.85;
   padding-bottom: 28px;
@@ -84,8 +84,8 @@
   margin-bottom: 26px;
 }
 .prose {
-  font-size: 13px;
-  line-height: 1.95;
+  font-size: 16px;
+  line-height: 1.8;
   overflow-wrap: break-word;
 }
 .prose > p,
@@ -93,12 +93,12 @@
   margin: 17px 0;
 }
 .prose h2 {
-  font-size: 23px;
+  font-size: 26px;
   margin: 38px 0 16px;
   scroll-margin-top: 100px;
 }
 .prose h3 {
-  font-size: 18px;
+  font-size: 20px;
   margin: 26px 0 14px;
   scroll-margin-top: 100px;
 }
@@ -140,7 +140,7 @@
   overflow: auto;
   border-collapse: collapse;
   width: 100%;
-  font-size: 11px;
+  font-size: 13px;
   margin: 22px 0;
   line-height: 1.8;
 }
@@ -182,7 +182,7 @@
   color: var(--muted);
   border-radius: 4px;
   padding: 3px 8px;
-  font-size: 9px;
+  font-size: 12px;
   opacity: 0;
   transition: opacity 0.15s;
 }
@@ -190,17 +190,24 @@
 .code-block:focus-within .copy-code {
   opacity: 1;
 }
+.copy-code:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
 .code-window .copy-code {
-  background: #1e3831;
-  border-color: #475c4c;
-  color: #d8e6dc;
+  top: -40px;
+  right: var(--gutter);
+  opacity: 1;
+  background: #242e49;
+  border-color: #424f73;
+  color: #e3e9ff;
 }
 .source-link {
   margin-top: 38px;
   border-top: 1px solid var(--line);
   padding-top: 21px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
 }
 .source-link a {
   text-decoration: none;
@@ -219,7 +226,7 @@
   border: 1px solid var(--line);
   border-radius: 7px;
   text-decoration: none;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
 }
 .page-neighbors a:hover {
@@ -231,7 +238,7 @@
 .page-neighbors span {
   display: block;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12px;
   margin-bottom: 4px;
   font-weight: 400;
 }
@@ -249,7 +256,7 @@
   margin: 15px 0;
 }
 .table-of-contents a {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.8;
   text-decoration: none;
   color: var(--muted);
@@ -261,7 +268,7 @@
   text-decoration: underline;
 }
 .toc-note {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
   border-top: 1px solid var(--line);
   padding-top: 20px;
@@ -276,16 +283,16 @@
   background-color: var(--shiki-dark-bg) !important;
 }
 .api-filter {
-  padding: 18px;
+  padding: 16px 20px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: var(--soft);
+  background: var(--surface);
   margin: 23px 0;
 }
 .api-filter label {
   display: block;
   font-weight: 700;
-  font-size: 11px;
+  font-size: 13px;
   margin-bottom: 7px;
 }
 .api-filter input {
@@ -295,10 +302,10 @@
   border-radius: 5px;
   background: var(--surface);
   color: var(--ink);
-  font-size: 12px;
+  font-size: 14px;
 }
 .api-filter p {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
   margin-top: 6px;
 }
@@ -307,7 +314,7 @@
   flex-wrap: wrap;
   gap: 8px 18px;
   font-family: "IBM Plex Mono", monospace;
-  font-size: 10px;
+  font-size: 12px;
 }
 .api-method {
   border-bottom: 1px solid var(--line);
@@ -315,11 +322,14 @@
 }
 .api-method summary {
   cursor: pointer;
-  padding: 10px 0;
+  padding: 18px 0;
   display: flex;
   gap: 12px;
-  align-items: center;
-  font-size: 12px;
+  align-items: flex-start;
+  font-size: 14px;
+}
+.api-method summary:hover .api-summary-purpose {
+  color: var(--ink);
 }
 .api-method summary:before {
   content: "+";
@@ -334,21 +344,25 @@
   background: none;
   border: 0;
   padding: 0;
-  font-size: 11px;
+  font-size: 14px;
+  color: var(--accent);
 }
 .api-group {
   margin-left: auto;
-  font-size: 9px;
+  font-size: 12px;
   color: var(--muted);
   text-align: right;
 }
 .api-detail {
-  padding: 0 0 17px 19px;
+  padding: 0 0 25px 19px;
+}
+.prose .api-detail pre.api-signature {
+  border-left: 3px solid var(--accent);
 }
 .api-detail pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 11px;
+  font-size: 13px;
   margin: 13px 0;
   padding: 15px 18px;
   text-align: left;
@@ -359,24 +373,14 @@
 .api-summary-purpose {
   display: block;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.7;
   margin-top: 6px;
   font-family: Manrope, sans-serif;
 }
-.api-method summary {
-  padding: 18px 0;
-  align-items: flex-start;
-}
 .api-method summary > span:first-of-type {
   flex: 1;
   min-width: 0;
-}
-.prose .api-method summary code {
-  font-size: 13px;
-}
-.api-detail {
-  padding: 0 0 25px 19px;
 }
 .api-parameters {
   overflow-x: auto;
@@ -385,7 +389,7 @@
 .prose .api-parameters table {
   display: table;
   width: 100%;
-  font-size: 12px;
+  font-size: 14px;
   margin: 0;
 }
 .api-parameters caption {
@@ -401,7 +405,7 @@
 .api-type,
 .api-default {
   display: block;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
   overflow-wrap: anywhere;
   margin-top: 6px;
@@ -413,14 +417,14 @@
 .prose .api-return,
 .prose .api-note,
 .prose .api-no-params {
-  font-size: 12px;
+  font-size: 14px;
 }
 .api-return strong {
   display: block;
   margin-bottom: 5px;
 }
 .api-example h4 {
-  font-size: 12px;
+  font-size: 14px;
   margin: 20px 0 8px;
 }
 .api-note {
@@ -441,25 +445,29 @@
   border-radius: 8px;
   background: var(--surface);
 }
+.prose .api-category-grid > a:hover {
+  border-color: var(--accent);
+  background: var(--soft);
+}
 .api-category-grid strong {
-  font-size: 13px;
+  font-size: 15px;
   display: block;
 }
 .api-category-grid strong span {
   float: right;
 }
 .prose .api-category-grid p {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--muted);
   margin: 8px 0;
 }
 .api-category-grid small {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--accent);
 }
 .api-directory > summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: 15px;
   margin-top: 25px;
 }
 .prose .api-directory-links {
@@ -473,10 +481,10 @@
 }
 .api-directory-links span {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 .api-nav summary {
-  font-size: 11px;
+  font-size: 13px;
   cursor: pointer;
   padding: 5px 12px;
   color: var(--muted);
@@ -499,6 +507,17 @@
   .api-category-grid {
     grid-template-columns: 1fr;
   }
+  .api-parameters table {
+    table-layout: fixed;
+  }
+  .prose .api-parameters :is(th, td) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    padding: 9px 8px;
+  }
+  .api-parameters thead th:first-child {
+    width: 37%;
+  }
   .api-detail {
     padding-left: 0;
   }
@@ -509,7 +528,7 @@
   flex-wrap: wrap;
 }
 .api-badges span {
-  font-size: 9px;
+  font-size: 12px;
   background: var(--soft);
   border-radius: 3px;
   padding: 1px 7px;
@@ -517,14 +536,14 @@
 }
 .api-docstring {
   white-space: pre-wrap;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.8;
   overflow-wrap: anywhere;
 }
 .api-links {
   display: flex;
   justify-content: space-between;
-  font-size: 9px;
+  font-size: 12px;
   margin-top: 14px;
 }
 .not-found {

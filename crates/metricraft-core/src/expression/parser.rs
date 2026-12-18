@@ -12,7 +12,7 @@ mod selectors;
 mod time;
 mod with;
 
-use super::{BuildOptions, Expr, Mode};
+use super::{BuildOptions, Expr, Mode, Validation};
 use lexer::{Token, Value};
 use std::fmt;
 
@@ -95,6 +95,21 @@ impl Expr {
     }
 
     pub fn parse_with_options(source: &str, mode: Mode, options: ParseOptions) -> Result<Self> {
+        Self::parse_checked(source, mode, options, Validation::Strict)
+    }
+
+    /// Read editable MetricsQL, deferring substitution capture, empty selector
+    /// filter loss and ranking arity to strict builds. All input limits apply.
+    pub fn parse_metricsql_source(source: &str, options: ParseOptions) -> Result<Self> {
+        Self::parse_checked(source, Mode::MetricsQl, options, Validation::Source)
+    }
+
+    fn parse_checked(
+        source: &str,
+        mode: Mode,
+        options: ParseOptions,
+        validation: Validation,
+    ) -> Result<Self> {
         if options.max_input_bytes == 0
             || options.max_tokens == 0
             || options.max_work == 0
@@ -126,6 +141,7 @@ impl Expr {
             )?,
             index: 0,
             options,
+            validation,
             work: 0,
             bindings: Vec::new(),
             in_with: false,
@@ -153,8 +169,15 @@ impl Expr {
             options.build.limits.max_output_bytes,
             options.max_work - parser.work,
         );
-        super::render::emit(&expr, mode, options.build, |_, _| Ok(()), &mut budget)
-            .map_err(|message| ParseError::kind(budget.kind, 0, source.len(), message))?;
+        super::render::emit(
+            &expr,
+            mode,
+            options.build,
+            validation,
+            |_, _| Ok(()),
+            &mut budget,
+        )
+        .map_err(|message| ParseError::kind(budget.kind, 0, source.len(), message))?;
         Ok(expr)
     }
 }
@@ -166,6 +189,7 @@ struct Parser<'a> {
     tokens: &'a [Token<'a>],
     index: usize,
     options: ParseOptions,
+    validation: Validation,
     work: usize,
     // A variable occurrence shares its typed reference, never an expanded value.
     in_with: bool,

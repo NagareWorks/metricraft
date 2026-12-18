@@ -1,7 +1,7 @@
 //! One syntax emitter supplies both cached expansion sizes and iterative rendering.
 use super::selector::{Matcher, Selector};
 use super::templates::{Signature, Template, TypeChecks};
-use super::{comparison, identifier, quote, quote_len, Expr, Kind, Mode, Result, Type};
+use super::{comparison, identifier, quote, quote_len, Expr, Kind, Mode, Result, Type, Validation};
 use std::fmt::{self, Write};
 
 pub(super) fn byte_string_len(bytes: &[u8]) -> usize {
@@ -998,13 +998,38 @@ pub(super) fn build_observed(
     observe: impl FnMut(&Expr, usize) -> Result<()>,
 ) -> Result<String> {
     let mut budget = super::parser::regex::Budget::new(options.limits.max_output_bytes, usize::MAX);
-    emit(root, mode, options, observe, &mut budget)
+    emit(
+        root,
+        mode,
+        options,
+        Validation::Strict,
+        observe,
+        &mut budget,
+    )
+}
+
+impl Expr {
+    /// Serialize the editable MetricsQL source without expanding WITH.
+    /// Use build for the strict, execution-facing contract.
+    pub fn render_metricsql_source(&self, options: BuildOptions) -> Result<String> {
+        let mut budget =
+            super::parser::regex::Budget::new(options.limits.max_output_bytes, usize::MAX);
+        emit(
+            self,
+            Mode::MetricsQl,
+            options,
+            Validation::Source,
+            |_, _| Ok(()),
+            &mut budget,
+        )
+    }
 }
 
 pub(super) fn emit(
     root: &Expr,
     mode: Mode,
     options: BuildOptions,
+    validation: Validation,
     mut observe: impl FnMut(&Expr, usize) -> Result<()>,
     budget: &mut super::parser::regex::Budget,
 ) -> Result<String> {
@@ -1015,7 +1040,7 @@ pub(super) fn emit(
         .map_err(|_| "unable to reserve query output")?;
     let mut pending = vec![Part::Child(root)];
     let mut scopes = Vec::new();
-    let mut checks = TypeChecks::default();
+    let mut checks = TypeChecks::new(validation);
     let mut selector_filters = Vec::new();
     // Keep the selector context out of every Part. Its stack only grows
     // when a matcher contains an expression that can enter a selector.
@@ -1296,6 +1321,12 @@ pub(super) fn emit(
                             checks.string_fragment(&scopes, expr, budget)?;
                         }
                     }
+                    Kind::Aggregate(name, args, ..)
+                        if validation == Validation::Strict
+                            && super::aggregation::deferred_rank(name, args) =>
+                    {
+                        return Err(format!("invalid argument count for {name}"));
+                    }
                     Kind::Call(name, _) | Kind::Aggregate(name, ..) => {
                         checks.check_capture(&scopes, name, true)?
                     }
@@ -1406,7 +1437,7 @@ pub(super) fn emit(
             }
         }
     }
-    checks.substitutions.finish(budget)?;
+    checks.finish(budget)?;
     debug_assert!(saved_filters.is_empty());
     debug_assert_eq!(out.len(), cost.output_bytes);
     Ok(out)

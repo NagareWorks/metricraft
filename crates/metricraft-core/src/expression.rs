@@ -26,6 +26,15 @@ pub enum Mode {
     PromQl,
     MetricsQl,
 }
+// Source operations keep editable VM syntax without granting permission
+// to build it. The choice belongs to each operation, never to an Expr.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Validation {
+    #[default]
+    Strict,
+    Source,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Type {
     Scalar,

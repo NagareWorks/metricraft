@@ -96,7 +96,10 @@ impl Resolver {
         let added = branches(filters);
         self.charge(added.len() + from.len())?;
         let empty = |v: &Expr| syntax::selector_counts(v) == Some((1, 1));
-        let distribute = added.len() > 1 && matches!(target.0.kind, Kind::Selector(_));
+        // VM's {} has zero groups. An OR of bare references to it
+        // adds no filters and therefore just returns the original binding.
+        let distribute =
+            added.len() > 1 && matches!(target.0.kind, Kind::Selector(_)) && !empty(&target);
         if !distribute && added.iter().all(empty) {
             return Ok(base.clone());
         }

@@ -464,3 +464,19 @@ fn nested_union_rebuilds_charge_each_name_scan() {
     assert!(matches!(limited,Err(error) if error.contains("max_work")));
     assert_eq!(resolve(&root).children().len(), 25);
 }
+
+#[test]
+fn repeated_names_on_a_zero_branch_binding_do_not_add_filters() {
+    for text in [
+        r#"WITH(a={}) {__name__="a" or __name__="a"}"#,
+        r#"WITH(a={},f(x)=x) f({__name__="a" or __name__="a"})"#,
+        r#"WITH(f(a)={__name__="a" or __name__="a"}) f({})"#,
+        r#"WITH(m={},a=m) {__name__="a" or __name__="a"}"#,
+    ] {
+        let root = source(text);
+        assert_eq!(render(&resolve(&root)), "{}");
+        assert!(render(&root).contains(" or "));
+    }
+    let filtered = r#"WITH(a={}) {__name__="a" or __name__="a",job="api"}"#;
+    assert!(Expr::parse_metricsql_source(filtered, ParseOptions::default()).is_err());
+}

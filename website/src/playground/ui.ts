@@ -1,10 +1,12 @@
 import {
   fixture,
   initialPlan,
+  maxFilters,
   parseDataset,
   type Plan,
   type Series,
 } from "./model.ts";
+import { connectSource } from "./source.ts";
 import { evaluate } from "./evaluate.ts";
 import { pythonCode } from "./python.ts";
 import { compileMatchers, type LabelPredicate } from "./matchers.ts";
@@ -26,7 +28,7 @@ const error = el("lab-error");
 const rows = el("filter-rows");
 
 function addFilter(label = "", op = "=", value = "") {
-  if (rows.children.length >= 12) return;
+  if (rows.children.length >= maxFilters) return;
   const row = document.createElement("div");
   row.className = "lab-filter-row";
   const key = document.createElement("input");
@@ -70,7 +72,25 @@ function addFilter(label = "", op = "=", value = "") {
   });
   row.append(key, operator, literal, remove);
   rows.append(row);
-  el<HTMLButtonElement>("add-filter").disabled = rows.children.length >= 12;
+  el<HTMLButtonElement>("add-filter").disabled =
+    rows.children.length >= maxFilters;
+}
+
+function loadPlan(next: Plan) {
+  field("metric").value = next.metric;
+  field("rollup").value = next.rollup;
+  field("window").value = String(next.window);
+  field("aggregate").value = next.aggregate;
+  field("grouping").value = next.grouping;
+  field("group-labels").value = next.labels.join(", ");
+  field("arithmetic").value = next.arithmetic;
+  field("operand").value = String(next.operand);
+  field("scalar-side").value = next.scalarSide;
+  field("comparison").value = next.comparison;
+  field("threshold").value = String(next.threshold);
+  rows.replaceChildren();
+  for (const { label, op, value } of next.matchers) addFilter(label, op, value);
+  update();
 }
 
 function plan(): Plan {
@@ -154,7 +174,8 @@ function update() {
     "**",
   ].includes(arithmetic);
   if (field("scalar-side").disabled) field("scalar-side").value = "right";
-  el<HTMLButtonElement>("add-filter").disabled = rows.children.length >= 12;
+  el<HTMLButtonElement>("add-filter").disabled =
+    rows.children.length >= maxFilters;
   if (!build) return;
   try {
     const next = plan();
@@ -437,8 +458,11 @@ document
     button.addEventListener("click", async () => {
       const original = button.textContent;
       try {
+        const target = el(button.dataset.copyLab!);
         await navigator.clipboard.writeText(
-          el(button.dataset.copyLab!).textContent || "",
+          target instanceof HTMLTextAreaElement
+            ? target.value
+            : target.textContent || "",
         );
         button.textContent = t("Copied");
       } catch {
@@ -451,8 +475,8 @@ addFilter(initialPlan.matchers[0].label, "=", initialPlan.matchers[0].value);
 dataEditor.value = JSON.stringify(fixture(), null, 2);
 datasetChanged();
 async function initialize() {
+  const base = import.meta.env.BASE_URL.replace(/\/$/, "");
   try {
-    const base = import.meta.env.BASE_URL.replace(/\/$/, "");
     const module = await import(
       /* @vite-ignore */ `${base}/playground-wasm/builder.js`
     );
@@ -465,6 +489,17 @@ async function initialize() {
     error.textContent = `${t("The Rust WebAssembly builder could not load. Reload to retry.")} ${String(e)}`;
     runButton.textContent = t("Builder unavailable");
     runButton.disabled = true;
+    return;
+  }
+  try {
+    const { Query } = await import(
+      /* @vite-ignore */ `${base}/playground-wasm/query.js`
+    );
+    if (build) connectSource(locale, Query.parse, build, loadPlan);
+  } catch {
+    el("source-status").textContent = t(
+      "Can’t load the query editor. Reload the page to try again.",
+    );
   }
 }
 void initialize();

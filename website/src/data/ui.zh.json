@@ -86,8 +86,6 @@
   "Parser checks and expected results from real backends.": "解析器检查，以及真实后端的预期结果验证。",
   "Native wheels are available on PyPI. Install MetriCraft, try an example, and help shape what comes next.": "PyPI 已提供包含原生库的 wheel。安装 MetriCraft，运行示例，一起完善后续版本。",
   "Find us on GitHub ↗": "在 GitHub 找到我们 ↗",
-  "Local workspace": "本地工作区",
-  "Rust builder · browser sample data": "Rust 构建器 · 浏览器示例数据",
   "Configure a query": "配置查询",
   "Metric": "指标",
   "Label filters": "标签过滤",
@@ -229,5 +227,17 @@
   "Explore the SDK": "深入了解 SDK",
   "Guides and reference": "指南与参考",
   "Install MetriCraft": "安装 MetriCraft",
-  "Open source": "开源项目"
+  "Open source": "开源项目",
+  "Open a saved query": "打开已有查询",
+  "Paste a query up to 16 KiB. Load a matching PromQL query into the form, or check and edit the text here.": "粘贴一条不超过 16 KiB 的查询。表单能完整表示的 PromQL 可以载入，其他查询可以在这里检查和修改。",
+  "Query text": "查询语句",
+  "Query language": "查询语言",
+  "Load into form": "载入表单",
+  "Check MetricsQL": "检查 MetricsQL",
+  "Copy text": "复制原文",
+  "Couldn’t load this query. The form is unchanged.": "无法载入这条查询，表单保持不变。",
+  "MetricsQL parsed. You can edit and copy the text here. The sample data runs PromQL from the form below.": "MetricsQL 解析成功。可以在这里修改和复制，下面的示例数据只运行表单生成的 PromQL。",
+  "This PromQL parsed, but the form can’t represent every part. Edit and copy the text here. The form is unchanged.": "PromQL 解析成功，但表单无法表示全部条件。可以在这里修改和复制原文，表单保持不变。",
+  "Loaded. Edit the form below, then run the query. Your original text stays here.": "已载入。可以在下方修改条件，再点击运行查询。这里保留了原文。",
+  "Can’t load the query editor. Reload the page to try again.": "查询编辑器加载失败，请刷新页面重试。"
 }

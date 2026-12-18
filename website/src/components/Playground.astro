@@ -11,11 +11,40 @@ const href = (slug = "") => localizedHref(slug, locale);
 ---
 
 <div class="playground" data-pagefind-ignore>
-  <div class="lab-banner">
-    <span class="status-dot"></span>
-    {t("Local workspace")}
-    <span>{t("Rust builder · browser sample data")}</span>
-  </div>
+  <details class="lab-import">
+    <summary>{t("Open a saved query")}</summary>
+    <p class="lab-hint" id="source-help">
+      {
+        t(
+          "Paste a query up to 16 KiB. Load a matching PromQL query into the form, or check and edit the text here.",
+        )
+      }
+    </p>
+    <label for="query-source">{t("Query text")}</label>
+    <textarea
+      id="query-source"
+      aria-describedby="source-help"
+      rows="3"
+      spellcheck="false"
+      autocapitalize="off"
+      placeholder={'sum by (service) (rate(http_requests_total{environment="production"}[5m])) > 2'}
+    ></textarea>
+    <div class="source-actions">
+      <label class="sr-only" for="source-dialect">{t("Query language")}</label>
+      <select id="source-dialect"
+        ><option value="promql">PromQL</option><option value="metricsql"
+          >MetricsQL</option
+        ></select
+      >
+      <button type="button" id="load-source" class="lab-primary" disabled
+        >{t("Load into form")}</button
+      >
+      <button type="button" class="text-button" data-copy-lab="query-source"
+        >{t("Copy text")}</button
+      >
+    </div>
+    <p id="source-status" role="status"></p>
+  </details>
   <div class="lab-grid">
     <form id="query-controls" class="lab-panel">
       <div class="lab-panel-heading">

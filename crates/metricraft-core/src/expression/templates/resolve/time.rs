@@ -59,15 +59,20 @@ pub(super) fn substitute(
             )
             .map(Some)
         }
-        Kind::Subquery { window, step, .. } => {
-            resolver.charge(window.as_str().len() + step.as_str().len())?;
+        _ => {
+            resolver.charge(literal_cost(expr))?;
             Ok(None)
         }
-        Kind::Range(_, window) | Kind::Offset(_, window) => {
-            resolver.charge(window.len())?;
-            Ok(None)
-        }
-        _ => Ok(None),
+    }
+}
+
+// Rebuilding a time modifier copies its literal fields even if its
+// child is the only expression that changed.
+pub(super) fn literal_cost(expr: &Expr) -> usize {
+    match &expr.0.kind {
+        Kind::Subquery { window, step, .. } => window.as_str().len() + step.as_str().len(),
+        Kind::Range(_, window) | Kind::Offset(_, window) | Kind::At(_, window) => window.len(),
+        _ => 0,
     }
 }
 

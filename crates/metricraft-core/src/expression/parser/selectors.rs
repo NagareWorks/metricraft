@@ -346,7 +346,7 @@ impl Parser<'_> {
                         Error::Unsupported,
                         at,
                         self.tokens[self.index - 1].end,
-                        "WITH filter requires a direct unnamed selector without alternatives or exact __name__",
+                        "WITH filter requires a direct unnamed selector without alternatives or a nonempty exact __name__",
                     ));
                 };
                 // VM expands a shared list before propagating a common name.

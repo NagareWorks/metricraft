@@ -310,7 +310,10 @@ pub(super) fn valid_filters(mut expr: &Expr, on_metric: bool) -> bool {
             Kind::Selector(s) if s.name.is_empty() => {
                 let mut current = s.matchers.as_deref();
                 while let Some(matcher) = current {
-                    if !allowed(&matcher.label, matcher.op) {
+                    // getMetricName treats an empty exact name as an unnamed
+                    // filter list. Direct additions to a bound name remain strict.
+                    let empty_filter = !on_metric && matcher.value.is_empty();
+                    if !empty_filter && !allowed(&matcher.label, matcher.op) {
                         return false;
                     }
                     current = matcher.previous.as_deref();

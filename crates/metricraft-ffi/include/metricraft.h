@@ -75,6 +75,15 @@ McExpr *mc_expr_replace_at(const McExpr *expr, const size_t *indexes, size_t len
                          const McExpr *replacement, uint32_t mode,
                          const McBuildOptions *options);
 
+/* Optional MetricsQL source operations. Same pointer, budget, error and
+ * ownership contracts as parse, replace_at and build. These preserve source
+ * structure for editing. Use a strict build before execution. */
+McExpr *mc_expr_parse_metricsql_source(const uint8_t *source, size_t source_len,
+                                       const McParseOptions *options, McParseErrorInfo *error_info);
+McExpr *mc_expr_replace_metricsql_source_at(const McExpr *expr, const size_t *indexes, size_t len,
+                                            const McExpr *replacement, const McBuildOptions *options);
+char *mc_expr_render_metricsql_source(const McExpr *expr, const McBuildOptions *options);
+
 #ifdef __cplusplus
 }
 #endif

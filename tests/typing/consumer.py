@@ -25,6 +25,9 @@ assert_type(base.node_kind(), str)
 assert_type(base.value_type(), ValueType)
 assert_type(base.shares_node(base), bool)
 assert_type(base.replace_at([], Q.from_metric("other"), "promql"), Q)
+parsed_source = Q.parse("up", "metricsql", validation="source")
+assert_type(parsed_source.render_source(), str)
+assert_type(parsed_source.replace_at([], base, validation="source"), Q)
 try:
     Q.parse("up + @")
 except ParseError as parse_error:

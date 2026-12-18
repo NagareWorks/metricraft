@@ -5,6 +5,7 @@ from typing import Iterable, Literal, Optional, Tuple, TYPE_CHECKING
 
 from ._types import BuildMode
 from .capabilities import QueryMode
+from .parsing import Validation, _source_mode
 
 if TYPE_CHECKING:
     from .query_builder import QueryBuilder
@@ -61,6 +62,7 @@ class EditingMixin:
         mode: BuildMode = QueryMode.METRICSQL, *,
         max_output_bytes: Optional[int] = None, max_expanded_nodes: Optional[int] = None,
         experimental_functions: bool = False, features: Iterable[str] = (),
+        validation: Validation = "strict",
     ) -> QueryBuilder:
         """Replace one occurrence and validate the new root; neither input is mutated.
 
@@ -68,6 +70,7 @@ class EditingMixin:
         must preserve value_type(); an empty path replaces the whole root. Same-node
         replacement keeps native root identity but still validates dialect, flags,
         scopes and build budgets. Defaults match build(), including MetricsQL mode.
+        Use validation="source" for an intermediate MetricsQL edit as in parse().
         """
         from .query_builder import QueryBuilder
         if not isinstance(replacement, QueryBuilder):
@@ -78,5 +81,6 @@ class EditingMixin:
             self._editing_handle(), path, replacement._editing_handle(),
             0 if selected == QueryMode.PROMQL else 1, max_output_bytes,
             max_expanded_nodes, experimental_functions, features,
+            _source_mode(selected, validation),
         )
         return self._from_handle(handle)

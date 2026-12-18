@@ -210,3 +210,42 @@ fn metricsql_uses_the_existing_counted_entrypoint_and_owns_its_source() {
         mc_expr_free(expr);
     }
 }
+
+#[test]
+fn metricsql_source_exports_preserve_ownership_limits_and_strict_builds() {
+    use metricraft_ffi::editing::{
+        mc_expr_render_metricsql_source, mc_expr_replace_metricsql_source_at, McBuildOptions,
+    };
+    use metricraft_ffi::parsing::mc_expr_parse_metricsql_source;
+    unsafe {
+        let mut err = McParseErrorInfo::default();
+        let parse = |s: &str, error: &mut McParseErrorInfo| {
+            mc_expr_parse_metricsql_source(s.as_ptr(), s.len(), ptr::null(), error)
+        };
+        assert!(parse("up +", &mut err).is_null());
+        assert_eq!(err.kind, 1);
+        let root = parse("topk(3,up,down)", &mut err);
+        assert!(!root.is_null());
+        assert_eq!(err.kind, 0);
+        let val = parse("7", &mut err);
+        let edited = mc_expr_replace_metricsql_source_at(root, &0, 1, val, ptr::null());
+        assert!(!edited.is_null());
+        mc_expr_free(root);
+        mc_expr_free(val);
+        assert!(mc_expr_build(edited, 1).is_null());
+        assert!(message().contains("argument count"));
+        let limits = McBuildOptions {
+            max_output_bytes: 2,
+            ..Default::default()
+        };
+        assert!(mc_expr_render_metricsql_source(edited, &limits).is_null());
+        let output = mc_expr_render_metricsql_source(edited, ptr::null());
+        assert!(!output.is_null());
+        mc_expr_free(edited);
+        assert!(CStr::from_ptr(output)
+            .to_str()
+            .unwrap()
+            .contains("7, up, down"));
+        mc_string_free(output);
+    }
+}

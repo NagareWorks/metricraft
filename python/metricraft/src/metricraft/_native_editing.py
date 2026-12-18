@@ -95,7 +95,7 @@ def shares_node(handle, other):
 
 
 def replace_at(handle, path, replacement, mode, max_output_bytes,
-               max_expanded_nodes, experimental_functions, features):
+               max_expanded_nodes, experimental_functions, features, source_mode=False):
     indexes = _path(path)
     if not isinstance(experimental_functions, bool):
         raise TypeError("experimental_functions must be a bool")
@@ -104,6 +104,10 @@ def replace_at(handle, path, replacement, mode, max_output_bytes,
         _native._budget(max_expanded_nodes, "max_expanded_nodes"),
         _native._feature_flags(experimental_functions, features),
     )
-    result = _functions["replace_at"](handle, indexes, len(indexes), replacement,
-                                      mode, ctypes.byref(options))
+    if source_mode:
+        from . import _native_source
+        result = _native_source.replace_at(handle, indexes, len(indexes), replacement, ctypes.byref(options))
+    else:
+        result = _functions["replace_at"](handle, indexes, len(indexes), replacement,
+                                          mode, ctypes.byref(options))
     return _result(result, not result)

@@ -34,7 +34,7 @@ _parse = _bind(_native.lib)
 
 
 def parse(source, mode, max_input_bytes, max_tokens, max_depth, max_work,
-          max_output_bytes, max_expanded_nodes, experimental_functions, features):
+          max_output_bytes, max_expanded_nodes, experimental_functions, features, source_mode=False):
     if not isinstance(source, str):
         raise TypeError("source must be a string")
     if not isinstance(experimental_functions, bool):
@@ -44,7 +44,11 @@ def parse(source, mode, max_input_bytes, max_tokens, max_depth, max_work,
     options = Options(*budgets, _native._feature_flags(experimental_functions, features))
     data = source.encode("utf-8")
     error = ErrorInfo()
-    handle = _parse(data, len(data), mode, ctypes.byref(options), ctypes.byref(error))
+    if source_mode:
+        from . import _native_source
+        handle = _native_source.parse(data, len(data), ctypes.byref(options), ctypes.byref(error))
+    else:
+        handle = _parse(data, len(data), mode, ctypes.byref(options), ctypes.byref(error))
     if not handle:
         try:
             _native.check()

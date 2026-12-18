@@ -914,6 +914,31 @@ The conformance job checks original and normalized queries against the pinned
 Go parser and evaluates both on VictoriaMetrics; selected cases also assert
 independently calculated values. These checks are separate from unit tests.
 
+### Open a MetricsQL rule for repair
+
+**Unreleased.** Use `validation="source"` to keep editable syntax when VM
+would rebind a name during substitution, drop a filter on an empty binding,
+or reject a nonempty `topk` or `bottomk` call at execution for its arity.
+This is a narrow opt-in. Grammar, regex, scope and resource checks still
+apply. `value_type()` describes the source node before substitution.
+
+```python
+from metricraft import QueryBuilder as Q
+
+saved = 'WITH (m={}) m{job="api"}'
+rule = Q.parse(saved, "metricsql", validation="source")
+assert 'm{job="api"}' in rule.render_source()
+fixed = rule.replace_at([0], Q.from_metric("http_requests_total"))
+assert fixed.at_path([1]).shares_node(rule.at_path([1]))
+assert 'm{job="api"}' in fixed.build("metricsql")
+```
+
+`render_source()` normalizes whitespace and retains the declaration and
+its uses. It can return text that a backend cannot execute. To keep editing
+an intermediate tree, pass `validation="source"` to `replace_at` as well.
+Every `build()` still uses strict validation. Existing callers, including
+the client, never opt into source mode implicitly.
+
 ### How to interpret a rejected MetricsQL query
 
 The conformance checks distinguish three cases on the pinned versions.

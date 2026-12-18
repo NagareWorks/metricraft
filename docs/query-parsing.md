@@ -155,6 +155,28 @@ query stays usable; unaffected subtrees share their `Arc` allocations. Parsing
 independent strings creates independent graphs; it does not intern queries or
 retain an unbounded global cache. Applications own loading and saving query text.
 
+### Replace several occurrences atomically (unreleased)
+
+Rust `replace_many` accepts a slice of `(&[usize], &Expr)` pairs. Use
+`replace_metricsql_source_many` for a source-mode edit. The C equivalent is
+`mc_expr_replace_many` with a borrowed array of `McReplacement` entries.
+
+Paths refer to the original root. Supply them in lexicographic order, without
+duplicates or ancestor/descendant overlaps. Each path has at most 1024 indexes.
+The native editor rebuilds affected ancestors once and checks the final root,
+including for an empty batch. An error discards the new tree. Both input trees
+and replacement handles remain valid.
+
+Batch edits require explicit references, including in value-only scopes.
+The existing single-path `replace_at` retains its original binding rules.
+For example, inside `WITH(x=up) down`, a batch replacing `down` with
+`Q.from_metric("x")` fails. Use `Q.reference("x")` to refer to that declaration
+intentionally. A function requiring arguments can still share a bare metric name.
+
+Batch validation rejects computed builder `__name__` values it cannot
+check in a WITH scope. The expanded-node budget also bounds child slots
+during reconstruction. A large subtree can still be replaced wholesale.
+
 ## Supported input
 
 Selectors, quoted UTF-8 names and strings, label matchers, numeric and duration

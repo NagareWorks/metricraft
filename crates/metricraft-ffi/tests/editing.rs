@@ -98,3 +98,40 @@ fn edit_rejections_do_not_mutate_inputs_or_skip_final_root_validation() {
         assert_eq!(render(&query), "(up + 1)");
     }
 }
+
+#[test]
+fn batch_edits_borrow_paths_and_return_one_independent_owner() {
+    unsafe {
+        let root = Expr::parse("up > 10", Mode::PromQl).unwrap();
+        let index = [1];
+        let number = Expr::parse("20", Mode::PromQl).unwrap();
+        let edit = McReplacement {
+            indexes: index.as_ptr(),
+            len: 1,
+            replacement: &number,
+        };
+        assert!(mc_expr_replace_many(&root, ptr::null(), 1, 0, 0, ptr::null()).is_null());
+        assert!(mc_expr_replace_many(&root, &edit, 1, 0, 1, ptr::null()).is_null());
+        assert!(mc_expr_replace_many(&root, &edit, 1, 1, 2, ptr::null()).is_null());
+        let invalid = McReplacement {
+            indexes: ptr::null(),
+            len: 1,
+            replacement: &number,
+        };
+        assert!(mc_expr_replace_many(&root, &invalid, 1, 0, 0, ptr::null()).is_null());
+        let invalid = McReplacement {
+            indexes: index.as_ptr(),
+            len: 1,
+            replacement: ptr::null(),
+        };
+        assert!(mc_expr_replace_many(&root, &invalid, 1, 0, 0, ptr::null()).is_null());
+        let copy = mc_expr_replace_many(&root, ptr::null(), 0, 0, 0, ptr::null());
+        assert_eq!(mc_expr_shares_node(&root, copy), 1);
+        mc_expr_free(copy);
+        let updated = mc_expr_replace_many(&root, &edit, 1, 0, 0, ptr::null());
+        drop(root);
+        drop(number);
+        assert_eq!(render(updated), "(up > 20)");
+        mc_expr_free(updated);
+    }
+}

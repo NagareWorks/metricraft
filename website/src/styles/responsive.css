@@ -248,6 +248,10 @@
     overflow-wrap: anywhere;
   }
 
+  .prose pre[data-language="python"],
+  .prose pre[data-language="sh"] {
+    white-space: pre;
+  }
   .not-found {
     margin: 60px auto 90px;
     padding: 0 24px;

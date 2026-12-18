@@ -23,6 +23,50 @@ const localizedCategories = categories.map((category) => ({
 ---
 
 <section id="signature-index">
+  <details class="api-directory">
+    <summary>{t("Find a method across all categories")}</summary>
+    <div class="api-filter">
+      <label for="api-filter">{t("Method name")}</label><input
+        type="search"
+        id="api-filter"
+        placeholder={t("For example: count_gt_over_time")}
+      /><p id="api-status" role="status"></p>
+    </div>
+    <div class="api-results">
+      {
+        api.map((cls) => (
+          <section data-api-class>
+            <>
+              <h3 id={`api-${cls.name.toLowerCase()}`}>{cls.name}</h3>
+              <ul class="api-directory-links">
+                {cls.methods.map((method) => (
+                  <li
+                    data-api-entry
+                    data-filter={`${cls.name} ${method.name} ${method.category}`.toLowerCase()}
+                  >
+                    <a
+                      id={method.id}
+                      data-api-redirect
+                      href={`${href(`reference/api/${method.category}`)}#${method.id}`}
+                    >
+                      <code>{method.name}</code>
+                      <span>
+                        {
+                          localizedCategories.find(
+                            (category) => category.id === method.category,
+                          )?.title
+                        }
+                      </span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          </section>
+        ))
+      }
+    </div>
+  </details>
   <h2>{t("Choose an API category")}</h2>
   <div class="api-category-grid">
     {
@@ -46,46 +90,4 @@ const localizedCategories = categories.map((category) => ({
       ))
     }
   </div>
-  <details class="api-directory">
-    <summary>{t("Find a method across all categories")}</summary>
-    <div class="api-filter">
-      <label for="api-filter">{t("Method name")}</label><input
-        type="search"
-        id="api-filter"
-        placeholder={t("For example: count_gt_over_time")}
-      /><p id="api-status" role="status"></p>
-    </div>
-    {
-      api.map((cls) => (
-        <section data-api-class>
-          <>
-            <h3 id={`api-${cls.name.toLowerCase()}`}>{cls.name}</h3>
-            <ul class="api-directory-links">
-              {cls.methods.map((method) => (
-                <li
-                  data-api-entry
-                  data-filter={`${cls.name} ${method.name} ${method.category}`.toLowerCase()}
-                >
-                  <a
-                    id={method.id}
-                    data-api-redirect
-                    href={`${href(`reference/api/${method.category}`)}#${method.id}`}
-                  >
-                    <code>{method.name}</code>
-                    <span>
-                      {
-                        localizedCategories.find(
-                          (category) => category.id === method.category,
-                        )?.title
-                      }
-                    </span>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </>
-        </section>
-      ))
-    }
-  </details>
 </section>

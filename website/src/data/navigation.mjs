@@ -96,7 +96,7 @@ export const groups = [
         source: "docs/api-reference.md",
         title: "Python API",
         description:
-          "Find a method by task. Each entry lists its parameters, return value and a working example.",
+          "Search by method name or choose a category to check parameters, defaults and return values.",
       },
       ...apiCategories.map((category) => ({
         slug: `reference/api/${category.id}`,
@@ -187,11 +187,55 @@ export function localizedPage(page, locale = "en") {
     group: chinese.groups[page.group] || page.group,
   };
 }
-export function localizedGroups(locale = "en") {
-  return groups.map((group) => ({
-    title: locale === "zh" ? chinese.groups[group.title] : group.title,
-    pages: group.pages.map((page) => localizedPage(page, locale)),
-  }));
+export function sectionFor(slug = "") {
+  if (!slug) return "home";
+  if (slug === "playground") return "playground";
+  return isApiPage(slug) ? "api" : "guide";
+}
+
+export const guidePages = pages.filter(
+  (page) => sectionFor(page.slug) === "guide",
+);
+
+export function sectionGroups(current = "", locale = "en") {
+  const section = sectionFor(current);
+  if (section === "api") {
+    const reference = pages
+      .filter((p) => isApiPage(p.slug))
+      .map((p) => localizedPage(p, locale));
+    const connection = [
+      "reference/api/client",
+      "reference/api/configuration",
+      "reference/models",
+    ];
+    return [
+      {
+        title: "Python API",
+        pages: reference
+          .filter((p) => p.slug === "reference/api")
+          .map((p) => ({ ...p, title: locale === "zh" ? "概览" : "Overview" })),
+      },
+      {
+        title: "QueryBuilder",
+        pages: reference.filter(
+          (p) => p.slug !== "reference/api" && !connection.includes(p.slug),
+        ),
+      },
+      {
+        title: locale === "zh" ? "客户端与数据类型" : "Client & types",
+        pages: reference.filter((p) => connection.includes(p.slug)),
+      },
+    ];
+  }
+  if (section !== "guide") return [];
+  return groups
+    .map((group) => ({
+      title: locale === "zh" ? chinese.groups[group.title] : group.title,
+      pages: group.pages
+        .filter((page) => sectionFor(page.slug) === "guide")
+        .map((page) => localizedPage(page, locale)),
+    }))
+    .filter((group) => group.pages.length);
 }
 export function href(slug = "", locale = "en") {
   return localizedPath(import.meta.env.BASE_URL, slug, locale);

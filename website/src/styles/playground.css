@@ -326,33 +326,37 @@
   font-weight: 700;
   cursor: pointer;
 }
-.docs-layout:has(.playground) {
-  grid-template-columns: 205px minmax(0, 1fr);
-  max-width: 1450px;
+.play-layout {
+  max-width: 1360px;
+  margin: auto;
+  padding: 0 clamp(18px, 4vw, 48px);
 }
-.docs-layout:has(.playground) .table-of-contents {
-  display: none;
+.play-layout .doc-main {
+  padding-top: 28px;
 }
-.doc-main:has(.playground) .doc-intro {
-  border-bottom: 0;
-  padding-bottom: 0;
-  margin-bottom: 0;
+.play-layout .doc-main > h1 {
+  margin: 0 0 8px;
+  font-size: clamp(28px, 3vw, 36px);
 }
-.doc-main:has(.playground) {
-  max-width: none;
+.play-layout .doc-intro {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.6;
 }
-@media (max-width: 1100px) {
-  .docs-layout:has(.playground) {
-    grid-template-columns: 175px minmax(0, 1fr);
-  }
+.play-layout .playground {
+  margin-top: 18px;
+}
+.lab-guide {
+  max-width: 78ch;
+}
+@media (max-width: 880px) {
   .lab-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 760px) {
-  .docs-layout:has(.playground) {
-    display: block;
-  }
   .lab-panel {
     padding: 17px;
   }

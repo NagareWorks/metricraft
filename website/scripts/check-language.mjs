@@ -56,9 +56,54 @@ function redirect(
   return target;
 }
 
+// Assert the rendered links too. A shared inventory must not turn the three
+// destinations back into a single sidebar or a cross-section reading order.
+function checkSection(html, path, locale) {
+  const slug = path.replace(/index\.html$/, "");
+  if (!slug || slug === "404/") return;
+  const section =
+    slug === "playground/"
+      ? "playground"
+      : slug.startsWith("reference/")
+        ? "api"
+        : "guide";
+  const links = (s) =>
+    [...s.matchAll(/<a\b[^>]*href="([^"]+)"/g)].map((m) => m[1]);
+  const base = html.match(/<a\b[^>]*href="([^"]*\/)getting-started\/"/)?.[1];
+  assert.ok(base?.endsWith("/" + locale + "/"), path);
+  const destinations = [
+    "getting-started/",
+    "reference/api/",
+    "playground/",
+  ].map((p) => base + p);
+  for (const nav of ["header-nav", "mobile-sections"]) {
+    const menu =
+      html.match(
+        new RegExp('<nav class="' + nav + '"[^>]*>([\\s\\S]*?)</nav>'),
+      )?.[1] ?? "";
+    assert.deepEqual(links(menu), destinations, path);
+    assert.equal(menu.match(/aria-current=/g)?.length, 1, path);
+  }
+  const sidebar = html.match(/<aside class="sidebar">([\s\S]*?)<\/aside>/)?.[1];
+  const neighbors = html.match(
+    /<nav class="page-neighbors"[^>]*>([\s\S]*?)<\/nav>/,
+  )?.[1];
+  assert.equal(Boolean(neighbors), section === "guide", path);
+  assert.equal(Boolean(sidebar), section !== "playground", path);
+  if (!sidebar) return;
+  assert.ok(links(sidebar).includes(base + slug), path);
+  assert.equal(sidebar.match(/aria-current="page"/g)?.length, 1, path);
+  for (const link of links(sidebar + (neighbors ?? ""))) {
+    assert.ok(link.startsWith(base) && link !== base + "playground/", link);
+    assert.equal(link.startsWith(base + "reference/"), section === "api", link);
+  }
+}
+
 for (const path of files) {
   const english = read(`en/${path}`),
     chinese = read(`zh/${path}`);
+  checkSection(english, path, "en");
+  checkSection(chinese, path, "zh");
   assert.match(english, /<html lang="en"/);
   assert.match(chinese, /<html lang="zh-CN"/);
   assert.deepEqual(

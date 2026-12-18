@@ -1,7 +1,10 @@
 """Immutable, node-local field records returned by QueryBuilder.fields()."""
 import json
-from dataclasses import dataclass
-from typing import Optional, Tuple, Union
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Mapping, Optional, Tuple, Union
+
+if TYPE_CHECKING:
+    from .builder.query_builder import QueryBuilder
 
 Text = Union[str, bytes]
 
@@ -172,3 +175,61 @@ def _decode(payload: str) -> Fields:
             return Definition(tuple(data["parameters"]))
         return Reference(data["name"], data["called"], _modifier(data), data.get("limit"))
     return None
+
+
+Path = Tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class Binding:
+    """Path to a WITH value or function. A parameter also has its zero-based slot."""
+    name: str
+    path: Path
+    parameter_index: Optional[int] = None
+
+
+@dataclass(frozen=True, eq=False)
+class _Scope:
+    outer: Optional["_Scope"]
+    owner: Path
+    indexes: Mapping[str, int]
+    visible: int
+    role: str
+
+
+@dataclass(frozen=True, eq=False)
+class Occurrence:
+    """A location in the original tree, with its lexical environment."""
+    node: "QueryBuilder"
+    path: Path
+    parent: Optional["QueryBuilder"]
+    _scope: Optional[_Scope] = field(repr=False)
+
+    def lookup(self, name: str) -> Optional[Binding]:
+        """Resolve a lexical name at this occurrence, nearest declaration first."""
+        return self._lookup(name, False)
+
+    def _lookup(self, name: str, called: bool) -> Optional[Binding]:
+        scope = self._scope
+        while scope is not None:
+            i = scope.indexes.get(name)
+            if i is not None and i < scope.visible:
+                if scope.role == "with":
+                    return Binding(name, scope.owner + (i,))
+                if not called:
+                    return Binding(name, scope.owner, i)
+                if scope.role == "typed_parameters":
+                    return None  # Native validation rejects calls to typed parameters.
+                # Calls in builder templates skip untyped parameter frames.
+            scope = scope.outer
+        return None
+
+    @property
+    def binding(self) -> Optional[Binding]:
+        """Lexical declaration for an explicit reference, if visible from this root."""
+        from . import _native_editing
+        role = _native_editing.template_role(self.node)
+        if role not in ("call", "value"):
+            return None
+        name = json.loads(_native_editing.node_info(self.node._editing_handle(), 3))
+        return self._lookup(name, role == "call")

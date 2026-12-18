@@ -63,16 +63,34 @@ def node_info(handle, kind):
     return _native._string(_functions["node_info"](handle, kind))
 
 
+def template_role(node):
+    if node.node_kind() != "template":
+        return "none"
+    try:
+        return node_info(node._editing_handle(), 2)
+    except ValueError as exc:
+        if str(exc) != "invalid node information kind":
+            raise
+        raise RuntimeError(
+            "Native library does not support template traversal. Install a matching "
+            "MetriCraft wheel or rebuild the Rust workspace."
+        ) from exc
+
+
 def at_path(handle, path):
     indexes = _path(path)
     result = _functions["at_path"](handle, indexes, len(indexes))
     return _result(result, not result)
 
 
-def children(handle, wrap):
+def children(handle, wrap, reserve=None):
     function = _functions["children"]
     count = function(handle, None, 0)
     _result(count, count < 0)
+    if reserve is not None:
+        reserve(count)
+    if not count:
+        return ()
     pointers = (_native.pointer * count)()
     owners = []
     result = function(handle, pointers, count)

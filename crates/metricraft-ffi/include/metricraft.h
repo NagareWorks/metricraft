@@ -59,7 +59,9 @@ typedef struct McBuildOptions {
     size_t max_output_bytes, max_expanded_nodes;
     uint32_t flags;
 } McBuildOptions;
-/* kind 0 = node kind, 1 = value type. Free output with mc_string_free. */
+/* kind 0 = node kind, 1 = value type, 2 = template role (none, with,
+ * parameters, typed_parameters, call, value, unbound), 3 = JSON-quoted
+ * reference name (references only). Free output with mc_string_free. */
 char *mc_expr_node_info(const McExpr *expr, uint32_t kind);
 /* Query count with (output=NULL, capacity=0); otherwise fill caller-owned slots.
  * Returns count or -1. Free each returned owner with mc_expr_free. Capacity errors

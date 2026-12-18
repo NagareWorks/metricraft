@@ -106,6 +106,83 @@ does; use `mode="promql"` explicitly for saved Prometheus rules. A child owner
 remains usable after its parent is released. `shares_node()` tests native identity,
 not semantic equality; parsing identical strings separately does not intern them.
 
+### Find and rewrite scoped occurrences (unreleased)
+
+Use `find` to preview changes. In this rule, the multiplier and both
+thresholds have the same numeric value. Only comparison thresholds should
+change.
+
+```python
+from metricraft import QueryBuilder as Q, ast
+
+rule = Q.parse("sum(rate(requests_total[5m])) * 100 > 100 or errors > 100")
+
+def is_threshold(item):
+    if item.parent is None or item.path[-1] != 1:
+        return False
+    parent = item.parent.fields()
+    return (isinstance(parent, ast.Binary) and parent.operator == ">"
+            and item.node.fields() == ast.Number(100))
+
+assert [m.path for m in rule.find(is_threshold)] == [(0, 1), (1, 1)]
+
+def change(item):
+    return Q.from_scalar(250) if is_threshold(item) else None
+
+first = rule.rewrite(change, "promql")
+both = rule.rewrite(change, "promql", all_matches=True)
+right = rule.rewrite(change, "promql", within=(1,))
+assert first.at_path([1]).shares_node(rule.at_path([1]))
+assert right.at_path([0]).shares_node(rule.at_path([0]))
+assert both.build("promql").count("> 250") == 2
+assert "* 100" in both.build("promql")
+```
+
+`find` yields an `ast.Occurrence` for each match in preorder. Paths are
+absolute from the receiver, including when `within` selects a subtree.
+Shared nodes have one occurrence per path. A predicate must return a bool.
+A rewrite callback returns `None` to descend or a builder to select the
+occurrence and skip its descendants. Returning the same node also selects it.
+The default stops after the first selection. With `all_matches=True`, only
+outermost matches are replaced. New nodes are never visited in the same pass.
+
+```python
+from metricraft import QueryBuilder as Q, ast
+
+rule = Q.parse("WITH (n=100) (up>n) or (WITH (n=200) down>n)", "metricsql")
+outer = ast.Binding("n", (0,))
+
+def use_literal(item):
+    return Q.from_scalar(150) if item.binding == outer else None
+
+updated = rule.rewrite(use_literal, "metricsql", within=(1,), all_matches=True)
+assert "up > 150" in updated.build()
+assert "down > 200" in updated.resolve().build()
+```
+
+`item.binding` identifies the visible declaration of an explicit reference.
+`item.lookup(name)` searches the lexical environment at any occurrence.
+Both return `None` if unresolved. A binding path points to its declaration
+value. For a parameter it points to the function definition and
+`parameter_index` gives the zero-based argument slot. Function arguments
+use the caller's scope. Use `resolve()` separately to inspect VM expansion.
+
+In a builder template, a bare parameter and an outer function can share
+a name. `lookup("f")` returns the nearest lexical declaration. For a call,
+`binding` follows native validation and skips untyped parameter scopes.
+Reference names are fetched only when explicitly requested.
+
+The traversal budget `max_work` defaults to 1,000,000 units. It counts each
+scheduled node, each index in a visited path and each character in declaration
+names, including the ancestors of `within`. A child list reserves its node
+slots before allocating Python handles. Paths are limited to 1024 steps.
+Rewrites check the final root even on no match. Dialect, feature and
+output limits follow `replace_at`. Batch scope checks also require explicit
+WITH references. For instance, use `Q.reference("x")` to read an outer
+binding named `x`. A literal selector named `x` would be captured and is
+rejected. A call with no matches still checks those rules. An exception leaves the input intact.
+Keep callbacks pure because the editor cannot undo their external effects.
+
 ## C ABI
 
 The additive ABI-4 entry point `mc_expr_parse` accepts a counted UTF-8 buffer,

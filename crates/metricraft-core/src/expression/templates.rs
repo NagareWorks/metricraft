@@ -215,6 +215,14 @@ pub(super) enum ReferenceKind {
 }
 
 impl ReferenceKind {
+    fn requires_call(&self) -> bool {
+        match self {
+            Self::Aggregate(modifiers) => modifiers.called,
+            Self::ValueCall => false,
+            _ => self.is_call(),
+        }
+    }
+
     pub(super) fn is_call(&self) -> bool {
         matches!(
             self,
@@ -355,6 +363,31 @@ pub(super) fn symbol(name: &str) -> bool {
             name,
             "with" | "WITH" | "on" | "ignoring" | "bool" | "group_left" | "group_right"
         )
+}
+
+impl Expr {
+    /// Local traversal role. Classifying a reference never copies its name.
+    pub fn template_role(&self) -> &'static str {
+        match &self.0.kind {
+            Kind::Template(Template::With(..)) => "with",
+            Kind::Template(Template::Definition(s, _)) if s.types.is_some() => "typed_parameters",
+            Kind::Template(Template::Definition(..)) => "parameters",
+            Kind::Template(Template::Reference(_, _, ReferenceKind::DeferredCall)) => "unbound",
+            Kind::Template(Template::Reference(_, _, kind)) if kind.requires_call() => "call",
+            Kind::Template(Template::Reference(..)) => "value",
+            _ => "none",
+        }
+    }
+
+    /// JSON quoting preserves every decoded reference name across the C boundary.
+    pub fn reference_name_json(&self) -> Result<String> {
+        let Kind::Template(Template::Reference(name, ..)) = &self.0.kind else {
+            return Err("expected a template reference".into());
+        };
+        let mut text = String::new();
+        super::quote(name, &mut text);
+        Ok(text)
+    }
 }
 
 impl Template {
@@ -503,11 +536,7 @@ impl Template {
                     }
                     return checks.defer(scopes);
                 }
-                let called = match kind {
-                    ReferenceKind::Aggregate(modifiers) => modifiers.called,
-                    ReferenceKind::ValueCall => false,
-                    _ => kind.is_call(),
-                };
+                let called = kind.requires_call();
                 for scope in scopes.iter().rev() {
                     match scope {
                         Scope::Parameters(params, _) if !called || params.types.is_some() => {

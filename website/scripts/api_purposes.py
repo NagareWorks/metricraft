@@ -4,6 +4,8 @@ PURPOSES = {
     "integral": "Integrate gauge samples over time in seconds with a selectable quadrature rule. Prometheus 3.16+ requires experimental-functions; MetricsQL's integrate() is a separate function.",
     "render_source": "Render editable MetricsQL with WITH declarations intact, including expressions that fail a strict build.",
     "resolve": "Expand explicit MetricsQL WITH bindings using VM substitution rules. This can rebind labels and remove filters on empty selectors. Keep the source for editing.",
+    "find": "Find occurrences in preorder with absolute paths, parent expressions and WITH scope.",
+    "rewrite": "Replace one or all outermost matching occurrences and validate the complete result.",
     "fields": "Read typed fields of one node without traversing its expression children.",
     "node_kind": "Read the native AST node category, such as selector, function, aggregate or binary.",
     "value_type": "Read the query value category used to validate composition and non-root replacements.",

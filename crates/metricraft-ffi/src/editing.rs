@@ -23,16 +23,23 @@ unsafe fn path<'a>(data: *const usize, len: usize) -> Result<&'a [usize], String
     })
 }
 
-/// Read kind 0 = node kind, 1 = value type. Free the owned string with mc_string_free.
+/// Kinds 0/1 read kind/type, 2 reads template role and 3 reads a JSON-quoted
+/// reference name. Free the owned string with mc_string_free.
 /// # Safety
 /// expr must be null or a live expression pointer for this call.
 #[no_mangle]
 pub unsafe extern "C" fn mc_expr_node_info(expr: *const Expr, kind: u32) -> *mut c_char {
     boundary(|| {
         let expr = expr.as_ref().ok_or("null expression")?;
+        let name;
         let text = match kind {
             0 => expr.node_kind(),
             1 => expr.value_type(),
+            2 => expr.template_role(),
+            3 => {
+                name = expr.reference_name_json()?;
+                &name
+            }
             _ => return Err("invalid node information kind".into()),
         };
         Ok(CString::new(text)

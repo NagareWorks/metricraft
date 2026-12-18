@@ -1,42 +1,12 @@
 # Python API
 
-从 `metricraft` 导入公共入口。`QueryBuilder` 负责不可变构建，`DatabaseClient` 负责 I/O，所有配置也都在同一个包中。
+用 `QueryBuilder` 生成查询字符串，需要发请求时再把字符串传给 `DatabaseClient`。这两个类和连接配置都可以直接从 `metricraft` 导入。
 
-<a id="python-type-hints"></a>
-
-## Python 类型提示
-
-MetriCraft 0.3.0 包含内联类型提示和供类型检查器、编辑器使用的 `py.typed` 标记。
-
-链式调用、Python 运算符以及带方言标记的方法返回 `QueryBuilder`，`build()` 返回 `str`。客户端调用返回 `MetricsQueryResult` 或对应元数据结果，异步等待后的类型也相同。安装包 CI 会验证这些约定，并确保 mypy 和 Pyright 拒绝无效参数类型。
-
-签名使用以下公共输入形式（对应共享类型别名）：
-
-| 类型 | 可接受的 Python 值 |
-| --- | --- |
-| `Number` | `int` 或 `float`（运行时拒绝布尔值） |
-| `ScalarInput` | 数字或 `QueryBuilder` 表达式 |
-| `StringInput` | 字符串或字符串值表达式 |
-| `QueryInput` | 数字、字符串或 `QueryBuilder` 表达式 |
-| `Window` | 时长字符串或时长表达式 |
-| `BuildMode` | `QueryMode`，或字面量 `"promql"` / `"metricsql"` |
-| `MatchInput` | 选择器字符串、`QueryBuilder`，或包含两者的序列，例如列表、元组 |
-
-Python 注解检查参数形式并保留链式返回类型。表达式种类、允许的值、方言和功能开关仍由 Rust 验证。例如，作为标量参数的 `QueryBuilder` 必须在所选语言中表示标量。HTTP 适配器的输入使用只读映射，解析后的响应值为 `object`，使用前应缩小类型，详见[传输契约](client-guide.md#replace-the-http-transport)。诊断信息等其他动态数据仍可能包含 `Any` 值。
-
-<a id="reading-the-reference"></a>
-
-## 阅读参考手册
-
-参考手册按分类组织。签名、参数名、默认值和声明链接直接来自 Python 源码；每个方法还包含用途、参数类型、允许值和返回约定。新增方法或参数缺少说明时，文档构建会失败。
-
-请区分 SDK 校验和后端语义。例如，分位数通常在 `[0, 1]` 内，但后端可能定义范围之外的结果；参考手册不会把所有建议范围都描述为本地强制校验。所有构建器组合都返回新的共享表达式；客户端请求执行 I/O，配置对象则有各自的可变性约定。
-
-`vm_only` 表示仅限 MetricsQL，`prom_only` 表示仅限 PromQL，`prom_experimental` 要求显式启用 Prometheus 实验功能。没有标记并不保证每一种参数形式都适用于两种语言：Rust 会在构建时检查完整表达式。参见[语言支持](language-support.md)。
+手里已经有一条查询，想继续编辑？`QueryBuilder.parse()` 从 0.4.0rc0 候选版开始提供。运行 `uv add "metricraft==0.4.0rc0"` 后，可以试试[解析和编辑示例（英文）](../query-parsing.md)。稳定版 0.3.0 可以构建和执行查询。
 
 <a id="main-entry-points"></a>
 
-## 主要入口
+## 该用哪个类？
 
 | 入口 | 用途 |
 | --- | --- |
@@ -49,4 +19,34 @@ Python 注解检查参数形式并保留链式返回类型。表达式种类、�
 | `register_config`, `get_config`, `set_default_instance` | 可选的命名配置注册表 |
 | `MetricsQueryResult`, `MetricsInsertData`, `TimeValue` | 客户端结果、写入数据与时间约定 |
 
-连贯示例见[构建指南](building-queries.md)和[客户端指南](client-guide.md)。在 GitHub 阅读时，也可以查看[构建器源码](../../python/metricraft/src/metricraft/builder/query_builder.py)与[客户端源码](../../python/metricraft/src/metricraft/client/db_client.py)。
+<a id="reading-the-reference"></a>
+
+## 怎么看方法说明
+
+展开方法名可以看到 Python 签名、每个参数的用途和返回值。点击声明链接能直接看源码。构建文档时会核对签名，发现方法或参数缺少说明就会报错。
+
+选查询语言时留意三个标记。`vm_only` 表示仅限 MetricsQL，`prom_only` 表示仅限 PromQL，`prom_experimental` 表示需要显式开启实验功能。两种语言都有的方法，接受的参数也可能不同。调用 `build` 时，Rust 会检查整个表达式。详见[语言支持](language-support.md)。
+
+参数的建议范围告诉你通常该填什么。比如求第 95 百分位时，填 `0.95`。有些服务器也定义了区间 `[0, 1]` 之外的计算结果，所以不能只凭建议范围判断 SDK 会不会拒绝一个值。
+
+<a id="python-type-hints"></a>
+
+## 签名里的类型名是什么意思？
+
+MetriCraft 随包提供类型提示和 `py.typed` 标记。编辑器可以跟踪 `QueryBuilder` 链式调用，直到 `build()` 返回 `str`。`rate > 2` 会创建一个新表达式，原来的 `rate` 保持不变。同步查询和异步查询等待完成后都会得到 `MetricsQueryResult`。元数据方法有各自的结果类型，配置对象也有自己的修改规则。
+
+| 类型 | 可接受的 Python 值 |
+| --- | --- |
+| `Number` | `int` 或 `float`（运行时拒绝布尔值） |
+| `ScalarInput` | 数字或 `QueryBuilder` 表达式 |
+| `StringInput` | 字符串或字符串值表达式 |
+| `QueryInput` | 数字、字符串或 `QueryBuilder` 表达式 |
+| `Window` | 时长字符串或时长表达式 |
+| `BuildMode` | `QueryMode`，或字面量 `"promql"` / `"metricsql"` |
+| `MatchInput` | 选择器字符串、`QueryBuilder`，或包含两者的序列，例如列表、元组 |
+
+类型检查器能告诉你某个参数可以接收 `QueryBuilder`。如果参数要求标量，还需要 Rust 判断表达式的结果是不是标量。安装 wheel 后，CI 会用 mypy 和 Pyright 检查这些类型。诊断信息等动态数据中仍可能出现 `Any`。
+
+HTTP 适配器接收只读映射。读到类型为 `object` 的响应值时，先检查具体类型再使用。详见[接入自己的 HTTP 客户端](client-guide.md#replace-the-http-transport)。
+
+完整示例见[构建查询](building-queries.md)和[执行查询](client-guide.md)。也可以直接查看[构建器源码](../../python/metricraft/src/metricraft/builder/query_builder.py)和[客户端源码](../../python/metricraft/src/metricraft/client/db_client.py)。

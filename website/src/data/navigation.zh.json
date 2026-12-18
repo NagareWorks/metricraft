@@ -78,59 +78,56 @@
     "contributing": ["参与贡献", "搭建开发环境、运行测试并提交拉取请求。"],
     "reference/api/construction": [
       "创建表达式",
-      "从指标、标签、标量、字符串和函数调用开始构建。"
+      "从指标开始构建，或重新打开已有查询，再生成 PromQL 或 MetricsQL。"
     ],
     "reference/api/selectors": [
       "选择器与过滤",
-      "通过标签匹配器选择时间序列，并组合 MetricsQL 选择器分支。"
+      "按标签值或正则表达式筛选、排除时间序列。"
     ],
     "reference/api/aggregation": [
       "聚合与分组",
-      "跨序列计算聚合结果，设置分组标签、分位数和输出限制。"
+      "按服务求和、计算多台主机的平均值，或只保留数值最高的五条结果。"
     ],
     "reference/api/operators": [
       "运算符与匹配",
-      "组合算术、比较和集合运算，并设置向量匹配规则。"
+      "计算错误比例、设置阈值，或按标签配对两组序列。"
     ],
     "reference/api/time": [
       "时间与范围",
-      "设置回看窗口、子查询、偏移、固定求值时间和时间函数。"
+      "对比一小时前的数据、指定查询时刻，或设置子查询步长。"
     ],
     "reference/api/rollups": [
       "时间窗口计算",
-      "在每条序列的回看窗口内计算速率、变化量和统计值。"
+      "算出每秒请求数、统计变化次数，或求过去五分钟的平均值。"
     ],
     "reference/api/metricsql-rollups": [
       "MetricsQL 窗口扩展",
-      "使用 MetricsQL 特有的窗口统计、阈值计算和组合 rollup。"
+      "统计超出阈值的样本数，或在同一时间窗口内计算多项统计值。"
     ],
     "reference/api/functions": [
       "函数",
-      "使用数学函数、直方图函数、排序和时间转换。"
+      "给数值取整、给结果排序，或从直方图估算百分位数。"
     ],
-    "reference/api/labels": [
-      "标签操作",
-      "设置、复制、移动、过滤或转换结果标签。"
-    ],
+    "reference/api/labels": ["标签操作", "复制、重命名或拼接结果中的标签。"],
     "reference/api/transforms": [
       "MetricsQL 转换",
-      "处理查询区间内的缺失值、异常值、累计统计和序列转换。"
+      "用前一个值填补空缺、对样本做插值，或限制直方图的桶数。"
     ],
     "reference/api/templates": [
       "模板与作用域",
-      "通过 MetricsQL WITH 绑定、名称引用和函数模板复用表达式。"
+      "用 WITH 给表达式起名，在同一条查询里多次引用。"
     ],
     "reference/api/diagnostics": [
       "构建与诊断",
-      "渲染查询、限制输出预算，并检查原生表达式图。"
+      "校验查询、查看表达式树，或在输出文本中定位某段表达式。"
     ],
     "reference/api/client": [
       "HTTP 客户端",
-      "执行即时查询、范围查询、元数据请求和 VictoriaMetrics 写入。"
+      "运行查询、列出可用标签，或向 VictoriaMetrics 写入样本。"
     ],
     "reference/api/configuration": [
       "连接与传输配置",
-      "配置后端地址、集群租户、超时、请求头和自定义传输。"
+      "设置服务器地址、选择租户或调整 HTTP 超时。"
     ]
   }
 }

@@ -1,5 +1,7 @@
 //! The documentation's deliberately small UI contract, backed by the real SDK core.
 //! This is not a published JavaScript SDK or a query execution engine.
+mod query;
+
 use metricraft_core::{Expr, Mode};
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;

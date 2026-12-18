@@ -2,6 +2,8 @@
 use super::{templates::Template, BuildOptions, Expr, Extra, Kind, Mode, Result, Validation};
 use std::sync::Arc;
 
+mod batch;
+
 impl Expr {
     pub fn node_kind(&self) -> &'static str {
         super::diagnostics::name(&self.0.kind)
@@ -86,7 +88,13 @@ impl Expr {
         mode: Mode,
         options: BuildOptions,
     ) -> Result<Self> {
-        self.edit(path, replacement, mode, options, Validation::Strict)
+        self.edit_many(
+            &[(path, replacement)],
+            mode,
+            options,
+            Validation::Strict,
+            false,
+        )
     }
 
     /// Edit a MetricsQL source occurrence. This never relaxes a subsequent build.
@@ -96,73 +104,13 @@ impl Expr {
         replacement: &Self,
         options: BuildOptions,
     ) -> Result<Self> {
-        self.edit(
-            path,
-            replacement,
+        self.edit_many(
+            &[(path, replacement)],
             Mode::MetricsQl,
             options,
             Validation::Source,
+            false,
         )
-    }
-
-    fn edit(
-        &self,
-        path: &[usize],
-        replacement: &Self,
-        mode: Mode,
-        options: BuildOptions,
-        validation: Validation,
-    ) -> Result<Self> {
-        if path.len() > 1024 {
-            return Err("AST path exceeds 1024 steps".into());
-        }
-        let mut parents = Vec::with_capacity(path.len());
-        let mut current = self.clone();
-        for &index in path {
-            let child = current
-                .children()
-                .get(index)
-                .ok_or("AST child index out of range")?
-                .clone();
-            parents.push((current, index));
-            current = child;
-        }
-        if !path.is_empty() && current.0.ty != replacement.0.ty {
-            return Err("replacement must preserve the selected node's value type".into());
-        }
-        let mut result = replacement.clone();
-        if current.shares_node(replacement) {
-            result = self.clone();
-        } else {
-            if replacement.0.ty == super::Type::Tuple {
-                if let Some((parent, index)) = parents.last() {
-                    parent.check_tuple_edit(*index, replacement)?;
-                }
-            }
-            for (parent, index) in parents.into_iter().rev() {
-                if let Kind::Template(Template::Definition(signature, _)) = &parent.0.kind {
-                    // Reject oversized bodies using cached costs before
-                    // inspecting dependencies, even for edits deep inside one.
-                    super::render::checked_complexity(&result, mode, options.limits)?;
-                    // A literal edit preserves every forwarded call shape.
-                    if signature.forwarded()
-                        && matches!(
-                            (&current.0.kind, &replacement.0.kind),
-                            (Kind::Number(_), Kind::Number(_)) | (Kind::String(_), Kind::String(_))
-                        )
-                    {
-                        result = signature.define(result);
-                        continue;
-                    }
-                }
-                result = parent.rebuild_child(index, result, validation)?;
-            }
-        }
-        match validation {
-            Validation::Strict => result.build_with_options(mode, options)?,
-            Validation::Source => result.render_metricsql_source(options)?,
-        };
-        Ok(result)
     }
 
     // A builder tuple with one item renders as grouping. It is legal
@@ -183,20 +131,6 @@ impl Expr {
             return Err("a single parenthesized item is not a series union".into());
         }
         Ok(())
-    }
-
-    fn rebuild_child(
-        &self,
-        index: usize,
-        replacement: Self,
-        validation: Validation,
-    ) -> Result<Self> {
-        let mut children = self.children();
-        *children
-            .get_mut(index)
-            .ok_or("AST child index out of range")? = replacement;
-        let syntax_mode = self.0.required_mode.unwrap_or(Mode::PromQl);
-        self.rebuild_children(children, validation, syntax_mode)
     }
 
     pub(super) fn rebuild_children(

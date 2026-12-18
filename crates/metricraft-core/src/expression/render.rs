@@ -1030,9 +1030,42 @@ pub(super) fn emit(
     mode: Mode,
     options: BuildOptions,
     validation: Validation,
+    observe: impl FnMut(&Expr, usize) -> Result<()>,
+    budget: &mut super::parser::regex::Budget,
+) -> Result<String> {
+    emit_checked(
+        root,
+        mode,
+        options,
+        TypeChecks::new(validation),
+        observe,
+        budget,
+    )
+}
+
+// The batch API requires explicit lexical references. Existing single-path
+// and builder operations allow bare selectors in untyped value-only scopes.
+pub(super) fn validate_rewrite(
+    root: &Expr,
+    mode: Mode,
+    options: BuildOptions,
+    validation: Validation,
+) -> Result<()> {
+    let mut budget = super::parser::regex::Budget::new(options.limits.max_output_bytes, usize::MAX);
+    let mut checks = TypeChecks::new(validation);
+    checks.explicit_references = true;
+    emit_checked(root, mode, options, checks, |_, _| Ok(()), &mut budget).map(drop)
+}
+
+fn emit_checked<'a>(
+    root: &'a Expr,
+    mode: Mode,
+    options: BuildOptions,
+    mut checks: TypeChecks<'a>,
     mut observe: impl FnMut(&Expr, usize) -> Result<()>,
     budget: &mut super::parser::regex::Budget,
 ) -> Result<String> {
+    let validation = checks.validation;
     let limits = options.limits;
     let cost = checked_complexity(root, mode, limits)?;
     let mut out = String::new();
@@ -1040,7 +1073,6 @@ pub(super) fn emit(
         .map_err(|_| "unable to reserve query output")?;
     let mut pending = vec![Part::Child(root)];
     let mut scopes = Vec::new();
-    let mut checks = TypeChecks::new(validation);
     let mut selector_filters = Vec::new();
     // Keep the selector context out of every Part. Its stack only grows
     // when a matcher contains an expression that can enter a selector.

@@ -89,6 +89,7 @@ pub(super) struct TypeChecks<'a> {
     dynamic_reference: Option<&'a str>,
     dynamic_call: Option<&'a str>,
     pub(super) substitutions: capture::Candidates<'a>,
+    pub(super) explicit_references: bool,
     captured_metric: Option<&'a str>,
     unchecked_metric: bool,
     filtered_metric: bool,
@@ -171,9 +172,8 @@ impl<'a> TypeChecks<'a> {
     }
 
     fn validate(&self) -> Result<()> {
-        // A literal selector introduced by an edit must not silently
-        // turn into a template reference under a filtered metric.
-        if self.inferred || self.filtered_metric {
+        // Batches require explicit references even in value-only WITH scopes.
+        if self.inferred || self.filtered_metric || self.explicit_references {
             if self.unchecked_metric {
                 return Err("computed metric name may capture a typed WITH binding".into());
             }
@@ -592,7 +592,10 @@ impl Template {
             Self::With(bindings, _) => {
                 if scopes.is_empty() {
                     checks.finish(budget)?;
-                    *checks = TypeChecks::new(checks.validation);
+                    *checks = TypeChecks {
+                        explicit_references: checks.explicit_references,
+                        ..TypeChecks::new(checks.validation)
+                    };
                     checks.substitutions.root = Some(self);
                 }
                 for (name, value) in bindings {

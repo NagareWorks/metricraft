@@ -224,3 +224,58 @@ pub unsafe extern "C" fn mc_expr_resolve_metricsql(
     })
     .unwrap_or(ptr::null_mut())
 }
+
+/// A borrowed occurrence edit. All three fields are valid for the call only.
+#[repr(C)]
+pub struct McReplacement {
+    pub indexes: *const usize,
+    pub len: usize,
+    pub replacement: *const Expr,
+}
+
+/// Rebuild affected ancestors once. Validation 0 is strict, 1 is MetricsQL source.
+/// Empty input revalidates the expression. The result is owned by the caller.
+/// # Safety
+/// The expression, replacement pointers and options follow mc_expr_replace_at.
+/// For nonzero count, edits must point to count readable, aligned entries.
+/// Each nonempty path requires len readable and aligned size_t indexes.
+#[no_mangle]
+pub unsafe extern "C" fn mc_expr_replace_many(
+    expr: *const Expr,
+    edits: *const McReplacement,
+    count: usize,
+    mode: u32,
+    validation: u32,
+    options: *const McBuildOptions,
+) -> *mut Expr {
+    boundary(|| {
+        let expr = expr.as_ref().ok_or("null expression")?;
+        let options = build_options(options.as_ref().copied().unwrap_or_default())?;
+        if count > options.limits.max_expanded_nodes
+            || count > isize::MAX as usize / std::mem::size_of::<McReplacement>()
+            || (count != 0 && edits.is_null())
+        {
+            return Err("invalid AST edit count or pointer".into());
+        }
+        let items = if count == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(edits, count)
+        };
+        let mut updates = Vec::new();
+        for item in items {
+            updates.push((
+                path(item.indexes, item.len)?,
+                item.replacement.as_ref().ok_or("null replacement")?,
+            ));
+        }
+        let result = match (mode, validation) {
+            (0, 0) => expr.replace_many(&updates, Mode::PromQl, options)?,
+            (1, 0) => expr.replace_many(&updates, Mode::MetricsQl, options)?,
+            (1, 1) => expr.replace_metricsql_source_many(&updates, options)?,
+            _ => return Err("invalid query mode or validation".into()),
+        };
+        Ok(Box::into_raw(Box::new(result)))
+    })
+    .unwrap_or(ptr::null_mut())
+}

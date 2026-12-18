@@ -78,6 +78,20 @@ McExpr *mc_expr_replace_at(const McExpr *expr, const size_t *indexes, size_t len
                          const McExpr *replacement, uint32_t mode,
                          const McBuildOptions *options);
 
+/* Optional ABI-4 batch edit. Borrowed root, paths and replacements must stay
+ * live through the call. Paths refer to original occurrences in lexicographic
+ * order, with no duplicate or overlapping paths. count must fit the expanded
+ * node budget. A null array is legal only with zero count (validate unchanged).
+ * Validation 0 = strict, 1 = MetricsQL source only. Free result with mc_expr_free. */
+typedef struct McReplacement {
+    const size_t *indexes;
+    size_t len;
+    const McExpr *replacement;
+} McReplacement;
+McExpr *mc_expr_replace_many(const McExpr *expr, const McReplacement *edits,
+                           size_t count, uint32_t mode, uint32_t validation,
+                           const McBuildOptions *options);
+
 /* Optional MetricsQL source operations. Same pointer, budget, error and
  * ownership contracts as parse, replace_at and build. These preserve source
  * structure for editing. Use a strict build before execution. */

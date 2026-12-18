@@ -163,3 +163,180 @@ fn ancestor_reconstruction_retains_grouping_matching_and_portable_calls() {
         "histogram_quantiles(b, \"phi\", 0.5)"
     );
 }
+
+#[test]
+fn ordered_edits_rebuild_each_affected_branch_and_keep_untouched_handles() {
+    let shared = Expr::parse("up > 10", Mode::PromQl).unwrap();
+    let pair = Expr::apply("or", "", "", &[shared.clone(), shared.clone()]).unwrap();
+    let root = Expr::apply("or", "", "", &[pair.clone(), pair.clone()]).unwrap();
+    let threshold = number("20");
+    let renamed = metric("healthy");
+    let opts = BuildOptions::default();
+    let revised = root
+        .replace_many(
+            &[
+                (&[0, 0, 0], &renamed),
+                (&[0, 0, 1], &threshold),
+                (&[0, 1, 1], &threshold),
+            ],
+            Mode::PromQl,
+            opts,
+        )
+        .unwrap();
+    assert!(revised.at_path(&[1]).unwrap().shares_node(&pair));
+    assert!(revised.at_path(&[0, 0, 0]).unwrap().shares_node(&renamed));
+    for index in 0..2 {
+        assert!(revised
+            .at_path(&[0, index, 1])
+            .unwrap()
+            .shares_node(&threshold));
+        assert!(root.at_path(&[0, index]).unwrap().shares_node(&shared));
+    }
+    let old = shared.at_path(&[1]).unwrap();
+    let untouched = root
+        .replace_many(&[(&[0, 0, 1], &old), (&[1], &pair)], Mode::PromQl, opts)
+        .unwrap();
+    assert!(untouched.shares_node(&root));
+    let mixed = root
+        .replace_many(
+            &[(&[0, 0, 1], &old), (&[1, 0, 1], &threshold)],
+            Mode::PromQl,
+            opts,
+        )
+        .unwrap();
+    assert!(mixed.at_path(&[0]).unwrap().shares_node(&pair));
+    assert!(mixed.at_path(&[1, 0, 1]).unwrap().shares_node(&threshold));
+}
+
+#[test]
+fn batches_reject_conflicting_paths_and_validate_even_when_empty() {
+    let root = Expr::parse("up > 10", Mode::PromQl).unwrap();
+    let validate = |edits: &[(&[usize], &Expr)]| {
+        root.replace_many(edits, Mode::PromQl, BuildOptions::default())
+    };
+    let metric = metric("healthy");
+    let value = number("20");
+    assert!(validate(&[(&[], &value)]).unwrap().shares_node(&value));
+    assert!(validate(&[(&[], &root), (&[0], &metric)]).is_err());
+    assert!(validate(&[(&[1], &value), (&[0], &metric)]).is_err());
+    assert!(validate(&[(&[0], &metric), (&[0], &metric)]).is_err());
+    assert!(validate(&[(&[0], &metric), (&[0, 0], &metric)])
+        .unwrap_err()
+        .contains("disjoint"));
+    assert!(validate(&[(&[0], &metric), (&[1], &metric)]).is_err());
+    assert!(validate(&[(&[2], &metric)]).is_err());
+    assert!(validate(&[(&[0; 1025], &value)]).is_err());
+    assert!(validate(&[]).unwrap().shares_node(&root));
+    let mut opts = BuildOptions::default();
+    opts.limits.max_output_bytes = 1;
+    assert!(root.replace_many(&[], Mode::PromQl, opts).is_err());
+    assert_eq!(root.build(Mode::PromQl).unwrap(), "(up > 10)");
+}
+
+#[test]
+fn literal_edits_cannot_become_references_on_reparse() {
+    let vm = Mode::MetricsQl;
+    let opts = BuildOptions::default();
+    let root = Expr::parse("WITH(x=up) down", vm).unwrap();
+    for literal in [metric("x"), Expr::parse(r#"{__name__="x"}"#, vm).unwrap()] {
+        assert!(root
+            .replace_many(&[(&[1], &literal)], vm, opts)
+            .unwrap_err()
+            .contains("capture"));
+        assert!(root
+            .replace_many(&[(&[0], &metric("healthy")), (&[1], &literal)], vm, opts)
+            .is_err());
+    }
+    let explicit = Expr::parse("WITH(x=up) x", vm)
+        .unwrap()
+        .at_path(&[1])
+        .unwrap();
+    let edited = root.replace_many(&[(&[1], &explicit)], vm, opts).unwrap();
+    assert_eq!(edited.build(vm).unwrap(), "WITH (x = up) (x)");
+    let other = Expr::parse("WITH(x(a)=a) down", vm).unwrap();
+    assert!(other
+        .replace_many(&[(&[1], &metric("x"))], vm, opts)
+        .is_ok());
+}
+
+#[test]
+fn batch_budget_bounds_open_frames_but_allows_replacing_oversized_subtrees() {
+    let vm = Mode::MetricsQl;
+    let leaf = metric("up");
+    let shared = Expr::apply("series_tuple", "", "", &vec![leaf.clone(); 1024]).unwrap();
+    let root = Expr::apply("series_tuple", "", "", &vec![shared; 1024]).unwrap();
+    let mut opts = BuildOptions::default();
+    opts.limits.max_expanded_nodes = 1025;
+    let paths: Vec<_> = (0..1024).map(|i| [i, 0]).collect();
+    let edits: Vec<_> = paths.iter().map(|path| (path.as_slice(), &leaf)).collect();
+    assert!(root
+        .replace_many(&edits, vm, opts)
+        .unwrap_err()
+        .contains("batch reconstruction"));
+    let shrink: Vec<_> = paths.iter().map(|path| (&path[..1], &leaf)).collect();
+    let small = root.replace_many(&shrink, vm, opts).unwrap();
+    assert_eq!(small.complexity().expanded_nodes, 1025);
+    assert!(small.at_path(&[1023]).unwrap().shares_node(&leaf));
+    let function = Expr::parse("WITH(f(x)=x+1) f(up)", vm).unwrap();
+    opts.limits.max_expanded_nodes = function.complexity().expanded_nodes;
+    assert!(function
+        .replace_many(&[(&[0, 0, 1], &number("2"))], vm, opts)
+        .is_ok());
+}
+
+#[test]
+fn batch_rejects_unchecked_computed_names_in_value_only_scopes() {
+    let vm = Mode::MetricsQl;
+    let root = Expr::parse(r#"WITH(x=up,s="x") down"#, vm).unwrap();
+    let selector = Expr::apply("selector", "", "", &[]).unwrap();
+    let name = Expr::apply("reference", "s", "string", &[]).unwrap();
+    let matcher = Expr::apply("match_expr", "__name__", "=", &[selector, name]).unwrap();
+    let opts = BuildOptions::default();
+    assert!(root
+        .replace_many(&[(&[2], &matcher)], vm, opts)
+        .unwrap_err()
+        .contains("capture"));
+    assert!(root
+        .replace_metricsql_source_many(&[(&[2], &matcher)], opts)
+        .is_err());
+    assert!(root.replace_at(&[2], &matcher, vm, opts).is_ok());
+}
+
+#[test]
+fn shared_metadata_is_charged_before_cloning_each_occurrence() {
+    let vm = Mode::MetricsQl;
+    let name = string(&"n".repeat(2048));
+    let item = Expr::apply("with", "", "", &[metric("down"), name, metric("up")]).unwrap();
+    let pair = Expr::apply("series_tuple", "", "", &[item.clone(), item]).unwrap();
+    let mut opts = BuildOptions::default();
+    opts.limits.max_output_bytes = 3072;
+    let leaf = metric("healthy");
+    let err = pair
+        .replace_many(&[(&[0, 1], &leaf), (&[1, 1], &leaf)], vm, opts)
+        .unwrap_err();
+    assert!(err.contains("batch reconstruction exceeds max_output_bytes"));
+    // Replacing the second occurrence removes its long name from the output.
+    let smaller = pair
+        .replace_many(&[(&[0, 1], &leaf), (&[1], &leaf)], vm, opts)
+        .unwrap();
+    assert!(smaller.at_path(&[1]).unwrap().shares_node(&leaf));
+}
+
+#[test]
+fn shared_polymorphic_signatures_charge_parameters_before_reanalysis() {
+    let vm = Mode::MetricsQl;
+    let name = "y".repeat(256);
+    let src = format!("WITH(f(x,{name})=x) f(up,1)+f(2,1)");
+    let call = Expr::parse(&src, vm).unwrap();
+    let param = call.at_path(&[0, 0]).unwrap();
+    let body = Expr::apply("negate", "", "", &[param]).unwrap();
+    let pair = Expr::apply("series_tuple", "", "", &[call.clone(), call]).unwrap();
+    let edits: &[(&[usize], &Expr)] = &[(&[0, 0, 0], &body), (&[1, 0, 0], &body)];
+    let mut opts = BuildOptions::default();
+    assert!(pair.replace_many(edits, vm, opts).is_ok());
+    opts.limits.max_output_bytes = 400;
+    assert!(pair
+        .replace_many(edits, vm, opts)
+        .unwrap_err()
+        .contains("batch reconstruction exceeds max_output_bytes"));
+}

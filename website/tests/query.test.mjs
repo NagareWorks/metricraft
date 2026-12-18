@@ -140,3 +140,96 @@ test("experimental features must be explicitly enabled on each operation", () =>
   assert.match(query.build(opts), /fill_left/);
   query.free();
 });
+
+test("edits retain borrowed leaves and share untouched ancestors' siblings", () => {
+  const rule = Query.parse("up > 100");
+  const left = rule.atPath([0]);
+  const limit = Query.parse("250");
+  const revised = rule.replaceAt([1], limit, prom);
+  const [retained, inserted] = revised.children();
+  assert.ok(left.sharesNode(retained));
+  assert.ok(limit.sharesNode(inserted));
+  const same = rule.replaceAt([0], left, prom);
+  const empty = rule.replaceMany([], prom);
+  assert.ok(same.sharesNode(rule) && empty.sharesNode(rule));
+  const root = rule.replaceMany([{ path: [], replacement: limit }], prom);
+  assert.ok(root.sharesNode(limit));
+  assert.throws(() => rule.replaceAt([0], limit, prom));
+  assert.throws(() =>
+    rule.replaceAt([1], limit, { ...prom, maxOutputBytes: 2 }),
+  );
+  assert.equal(rule.build(prom), "(up > 100)");
+  for (const q of [left, limit, root, retained, inserted, same, empty, rule])
+    q.free();
+  assert.throws(() => revised.replaceAt([0], left), /freed/);
+  assert.equal(revised.build(prom), "(up > 250)");
+  revised.free();
+});
+
+test("ordered edits target original occurrences and preserve all inputs on failure", () => {
+  const root = Query.parse("up + down");
+  const replacement = Query.parse("other");
+  const edit = (...path) => ({ path, replacement });
+  const both = [edit(0), edit(1)];
+  for (const edits of [
+    [edit(1), edit(0)],
+    [edit(0), edit(0)],
+    [edit(), edit(1)],
+    [edit(0), edit(0, 0)],
+    [edit(0), edit(2)],
+    [edit(0), edit(-1)],
+    [edit(0), edit(true)],
+    [edit(0), {}],
+  ])
+    assert.throws(() => root.replaceMany(edits, prom));
+  assert.throws(() => root.replaceMany(both, { maxWork: 3 }), /max_work/);
+  assert.throws(
+    () => root.replaceMany(both, { maxExpandedNodes: 1 }),
+    /max_expanded_nodes/,
+  );
+  assert.throws(
+    () => root.replaceMany(both, { maxOutputBytes: 1 }),
+    /max_output_bytes/,
+  );
+  const out = root.replaceMany(both, { ...prom, maxWork: 4 });
+  assert.equal(root.build(prom), "(up + down)");
+  assert.equal(replacement.build(prom), "other");
+  root.free();
+  replacement.free();
+  assert.equal(out.build(prom), "(other + other)");
+  const [a, b] = out.children();
+  assert.ok(a.sharesNode(b));
+  for (const q of [out, a, b]) q.free();
+});
+
+test("edits validate the final dialect and preserve deferred source checks", () => {
+  const q = Query.parse("topk(3,up,down)", source);
+  const replacement = Query.parse("other");
+  const edits = [{ path: [1], replacement }];
+  assert.throws(() => q.replaceMany([], vm));
+  assert.throws(() => q.replaceMany(edits, vm));
+  const single = q.replaceAt([1], replacement, source);
+  const batch = q.replaceMany(edits, source);
+  assert.match(batch.renderSource(), /other/);
+  assert.equal(batch.renderSource(), single.renderSource());
+  assert.throws(() => batch.build(vm));
+  const flags = { ...prom, features: ["promql-binop-fill-modifiers"] };
+  const experimental = Query.parse("up + fill(0) down", flags);
+  assert.throws(() => experimental.replaceMany(edits, prom));
+  const enabled = experimental.replaceMany(edits, flags);
+  assert.match(enabled.build(flags), /other/);
+  for (const x of [q, replacement, single, batch, experimental, enabled])
+    x.free();
+});
+
+test("batch edits require explicit WITH references", () => {
+  const root = Query.parse("WITH (x=up) x+down", vm);
+  const metric = Query.parse("x");
+  const ref = root.atPath([1, 0]);
+  const path = [1, 1];
+  assert.throws(() => root.replaceMany([{ path, replacement: metric }], vm));
+  const edited = root.replaceMany([{ path, replacement: ref }], vm);
+  const result = edited.resolve();
+  assert.equal(result.build(vm), "(up + up)");
+  for (const q of [root, metric, ref, edited, result]) q.free();
+});

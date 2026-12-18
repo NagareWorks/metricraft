@@ -21,4 +21,5 @@ run("cargo", "build", "-p", "metricraft-ffi", "--locked", "--target-dir", str(ta
 name = "metricraft_ffi.dll" if sys.platform == "win32" else "libmetricraft_ffi.dylib" if sys.platform == "darwin" else "libmetricraft_ffi.so"
 env["METRICRAFT_NATIVE_LIB"] = str(target / "debug" / name)
 run(sys.executable, "scripts/check-examples.py", cwd=SITE)
+run("node", "scripts/check-query.mjs", cwd=SITE)
 run("node", "scripts/check-playground.mjs", cwd=SITE)

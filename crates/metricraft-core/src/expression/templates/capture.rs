@@ -1,7 +1,7 @@
 //! VM expands a supplied argument in its caller, then again at each use
 //! under the declaration prefix and the parameters preceding that argument.
 use super::{Expr, Kind, Result, Template};
-use crate::expression::{diagnostics, parser::regex::Budget, ModifierLabel};
+use crate::expression::{diagnostics, parser::regex::Budget, ModifierLabel, Validation};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -31,10 +31,19 @@ impl<'a> Candidates<'a> {
         self.uses.insert(name);
     }
 
-    pub(in crate::expression) fn finish(&self, budget: &mut Budget) -> Result<()> {
+    pub(in crate::expression) fn finish(
+        &self,
+        budget: &mut Budget,
+        validation: Validation,
+    ) -> Result<()> {
         if self.typed_args && (self.label_parameter || !self.bindings.is_disjoint(&self.uses)) {
             if let Some(Template::With(bindings, body)) = self.root {
-                Walk::default().check(bindings, body, budget)?;
+                Walk {
+                    frames: Vec::new(),
+                    checked_labels: HashSet::new(),
+                    validation,
+                }
+                .check(bindings, body, budget)?;
             }
         }
         Ok(())
@@ -52,9 +61,10 @@ enum Slots<'a> {
     Arguments(&'a [String], &'a [Expr], Scope),
 }
 
-#[derive(Default)]
 struct Walk<'a> {
+    validation: Validation,
     frames: Vec<(Scope, Slots<'a>)>,
+    checked_labels: HashSet<(*const crate::expression::Node, (Scope, bool))>,
 }
 
 fn charge(budget: &mut Budget) -> Result<()> {
@@ -104,13 +114,92 @@ impl<'a> Walk<'a> {
         Ok(None)
     }
 
-    fn guard(&self, scope: Scope, name: &str, label: bool, budget: &mut Budget) -> Result<()> {
-        if let Some((value, _, _)) = self.lookup(scope, name, budget)? {
-            // VM skips functions with parameters in modifier lists.
-            if !label
-                || !matches!(&value.0.kind, Kind::Template(Template::Definition(sig, _)) if sig.arity() != 0)
-            {
-                return Err(format!("WITH binding would capture {name:?}"));
+    // A call must match the new binding's arity. A modifier instead takes
+    // names from the expanded argument and skips parameterized functions.
+    fn guard(
+        &mut self,
+        scope: Scope,
+        name: &str,
+        argc: Option<usize>,
+        budget: &mut Budget,
+    ) -> Result<()> {
+        let Some((value, prefix, caller)) = self.lookup(scope, name, budget)? else {
+            return Ok(());
+        };
+        let (arity, target) = match &value.0.kind {
+            Kind::Template(Template::Definition(sig, body)) => (sig.arity(), body),
+            _ => (0, value),
+        };
+        if argc.is_none() && arity != 0 {
+            return Ok(());
+        }
+        if self.validation == Validation::Source {
+            if let Some(count) = argc {
+                if count != arity {
+                    return Err(format!(
+                        "invalid number of arguments for rebound call {name:?}"
+                    ));
+                }
+            } else {
+                self.modifier(target, caller.unwrap_or(prefix), budget)?;
+            }
+            return Ok(());
+        }
+        Err(format!("WITH binding would capture {name:?}"))
+    }
+
+    // Arguments are expanded at the call site. Follow the lexical prefix
+    // of a declaration and the caller of an argument, including forwarding.
+    fn modifier(&mut self, value: &'a Expr, scope: Scope, budget: &mut Budget) -> Result<()> {
+        let mut pending = vec![(value, scope, true)];
+        while let Some((expr, scope, list)) = pending.pop() {
+            charge(budget)?;
+            // A plain selector contains no references. Every call of a
+            // shared definition can reuse this matcher-chain check.
+            let context = if matches!(expr.0.kind, Kind::Selector(_)) {
+                (Scope::default(), false)
+            } else {
+                (scope, list)
+            };
+            if !self.checked_labels.insert((Arc::as_ptr(&expr.0), context)) {
+                continue;
+            }
+            match &expr.0.kind {
+                Kind::Template(Template::With(names, body)) => {
+                    let local = self.enter(scope, Slots::Bindings(names));
+                    pending.push((body, local, list));
+                }
+                Kind::Template(Template::Reference(name, args, _)) => {
+                    let (decl, prefix, caller) = self
+                        .lookup(scope, name, budget)?
+                        .ok_or("unbound label argument")?;
+                    if let Kind::Template(Template::Definition(sig, body)) = &decl.0.kind {
+                        if args.len() != sig.arity() {
+                            return Err("invalid WITH argument count".into());
+                        }
+                        let local = self.enter(prefix, Slots::Arguments(&sig.names, args, scope));
+                        pending.push((body, local, list));
+                    } else {
+                        pending.push((decl, caller.unwrap_or(prefix), list));
+                    }
+                }
+                Kind::Tuple(items) if list => {
+                    budget.charge(
+                        items.len(),
+                        items.len(),
+                        "modifier validation limit exceeded",
+                    )?;
+                    pending.extend(items.iter().map(|item| (item, scope, false)));
+                }
+                Kind::Extra(crate::expression::Extra::BoundSelector(reference, filters))
+                    if crate::expression::syntax::selector_counts(filters)
+                        .is_some_and(|(count, empty)| count == empty) =>
+                {
+                    pending.push((reference, scope, list));
+                }
+                Kind::Parenthesized(item) if list => pending.push((item, scope, false)),
+                Kind::Selector(_) if super::matchers::modifier_names(expr) => {}
+                _ => return Err("expected a label name for rebound modifier".into()),
             }
         }
         Ok(())
@@ -140,7 +229,7 @@ impl<'a> Walk<'a> {
                         charge(budget)?;
                         match item {
                             ModifierLabel::Literal(name) => {
-                                self.guard(guard, name, true, budget)?
+                                self.guard(guard, name, None, budget)?
                             }
                             ModifierLabel::Parameter(arg) => {
                                 pending.push((arg, scope, guard, true))
@@ -200,10 +289,10 @@ impl<'a> Walk<'a> {
                     }
                     continue;
                 }
-                Kind::Call(name, _) => self.guard(guard, name, false, budget)?,
-                Kind::Aggregate(name, _, grouping, _) => {
+                Kind::Call(name, args) => self.guard(guard, name, Some(args.len()), budget)?,
+                Kind::Aggregate(name, args, grouping, _) => {
                     labels(grouping.as_deref().unwrap_or_default())?;
-                    self.guard(guard, name, false, budget)?;
+                    self.guard(guard, name, Some(args.len()), budget)?;
                 }
                 Kind::Binary(binary) => {
                     for modifier in [&binary.matching, &binary.grouping].into_iter().flatten() {
@@ -212,16 +301,16 @@ impl<'a> Walk<'a> {
                 }
                 Kind::At(_, text) => {
                     if let Some(name) = text.strip_suffix("()") {
-                        self.guard(guard, name, false, budget)?;
+                        self.guard(guard, name, Some(0), budget)?;
                     }
                 }
                 Kind::Selector(s) if label => {
                     // The ordinary argument check has verified a plain metric name.
                     if !s.name.is_empty() {
-                        self.guard(guard, &s.name, true, budget)?;
+                        self.guard(guard, &s.name, None, budget)?;
                     } else if let Some(m) = &s.matchers {
                         if let Ok(name) = std::str::from_utf8(&m.value) {
-                            self.guard(guard, name, true, budget)?;
+                            self.guard(guard, name, None, budget)?;
                         }
                     }
                 }

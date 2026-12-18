@@ -58,7 +58,8 @@ impl<'a> Names<'a> {
         scopes: &[Scope<'a>],
         checks: &mut TypeChecks<'a>,
         budget: &mut Budget,
-        single: bool,
+        multiple: bool,
+        filtered: bool,
         shared: bool,
     ) -> Result<bool> {
         if !self.pending {
@@ -73,7 +74,8 @@ impl<'a> Names<'a> {
         let context = Context {
             owner,
             scopes: scopes.into(),
-            single,
+            single: multiple && filtered,
+            filtered,
             shared,
         };
         checks.check_fragments(
@@ -92,6 +94,7 @@ pub(super) struct Context<'a> {
     owner: Option<&'a Expr>,
     scopes: Rc<[Scope<'a>]>,
     single: bool,
+    filtered: bool,
     shared: bool,
 }
 
@@ -163,6 +166,17 @@ impl<'a> Context<'a> {
             }
             let single = self.single || branches > 1 && filtered;
             let metric = syntax::metric_source(super::binding_body(target));
+            // A computed name can select a parameter, including a scalar.
+            // Keep the source expression until the call is resolved.
+            if !self.filtered
+                && !filtered
+                && !self.single
+                && branches == 1
+                && checks.validation == crate::expression::Validation::Source
+                && syntax::selector_counts(metric).is_none()
+            {
+                return Ok(());
+            }
             check_metric(metric, single)
                 .map_err(|e| format!("computed metric name would capture a binding: {e}"))?;
             let slot = target as *const Expr;

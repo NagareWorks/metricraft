@@ -411,16 +411,20 @@ impl Parser<'_> {
                 if aggregate && call {
                     let grouping = self.grouping()?;
                     let args = self.arguments(depth, Arguments::Ordinary)?;
-                    let expr = if self.mode == Mode::MetricsQl && args.is_empty() {
-                        // VM accepts empty aggregates at parse time. Execution
+                    let expr = if self.mode == Mode::MetricsQl
+                        && (args.is_empty()
+                            || self.validation == super::Validation::Source
+                                && aggregation::deferred_rank(&keyword, &args))
+                    {
+                        // VM accepts these aggregates at parse time. Execution
                         // can still reject them. Keep the builder's own arity checks.
-                        self.charge(1 + keyword.len())?;
-                        let empty = Expr::new(
-                            Kind::Aggregate(keyword, Vec::new(), None, false),
+                        self.charge(1 + keyword.len() + args.len())?;
+                        let aggregate = Expr::new(
+                            Kind::Aggregate(keyword, args, None, false),
                             Type::Instant,
                             Some(Mode::MetricsQl),
                         );
-                        self.checked_expr(start, self.tokens[self.index - 1].end, empty)?
+                        self.checked_expr(start, self.tokens[self.index - 1].end, aggregate)?
                     } else {
                         self.apply(start, &keyword, "", "", &args)?
                     };

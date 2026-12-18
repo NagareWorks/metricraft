@@ -169,12 +169,11 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+        let counts = syntax::selector_counts(syntax::metric_source(value));
         Ok((
             bare && syntax::is_filter_list(value),
-            matches!(
-                syntax::selector_counts(syntax::metric_source(value)),
-                Some((_, 0))
-            ),
+            matches!(counts, Some((_, 0)))
+                || self.validation == super::Validation::Source && counts == Some((1, 1)),
         ))
     }
 

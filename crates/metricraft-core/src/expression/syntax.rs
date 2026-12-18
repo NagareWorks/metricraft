@@ -413,7 +413,8 @@ impl<'a> FilterCapture<'a> {
                 scopes,
                 checks,
                 budget,
-                self.multiple && self.filtered,
+                self.multiple,
+                self.filtered,
                 self.shared,
             )?
         {

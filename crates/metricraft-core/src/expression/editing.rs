@@ -1,5 +1,5 @@
 //! Occurrence-based edits: clone handles on the ancestor path, never whole trees.
-use super::{templates::Template, BuildOptions, Expr, Extra, Kind, Mode, Result};
+use super::{templates::Template, BuildOptions, Expr, Extra, Kind, Mode, Result, Validation};
 use std::sync::Arc;
 
 impl Expr {
@@ -86,6 +86,33 @@ impl Expr {
         mode: Mode,
         options: BuildOptions,
     ) -> Result<Self> {
+        self.edit(path, replacement, mode, options, Validation::Strict)
+    }
+
+    /// Edit a MetricsQL source occurrence. This never relaxes a subsequent build.
+    pub fn replace_metricsql_source_at(
+        &self,
+        path: &[usize],
+        replacement: &Self,
+        options: BuildOptions,
+    ) -> Result<Self> {
+        self.edit(
+            path,
+            replacement,
+            Mode::MetricsQl,
+            options,
+            Validation::Source,
+        )
+    }
+
+    fn edit(
+        &self,
+        path: &[usize],
+        replacement: &Self,
+        mode: Mode,
+        options: BuildOptions,
+        validation: Validation,
+    ) -> Result<Self> {
         if path.len() > 1024 {
             return Err("AST path exceeds 1024 steps".into());
         }
@@ -128,10 +155,13 @@ impl Expr {
                         continue;
                     }
                 }
-                result = parent.rebuild_child(index, result)?;
+                result = parent.rebuild_child(index, result, validation)?;
             }
         }
-        result.build_with_options(mode, options)?;
+        match validation {
+            Validation::Strict => result.build_with_options(mode, options)?,
+            Validation::Source => result.render_metricsql_source(options)?,
+        };
         Ok(result)
     }
 
@@ -155,7 +185,12 @@ impl Expr {
         Ok(())
     }
 
-    fn rebuild_child(&self, index: usize, replacement: Self) -> Result<Self> {
+    fn rebuild_child(
+        &self,
+        index: usize,
+        replacement: Self,
+        validation: Validation,
+    ) -> Result<Self> {
         let mut children = self.children();
         *children
             .get_mut(index)
@@ -179,7 +214,17 @@ impl Expr {
             }
             Kind::Tuple(_) => apply("tuple", "", ""),
             Kind::Aggregate(name, _, grouping, without) => {
-                let mut expr = Self::apply_with_mode(name, "", "", &children, Some(syntax_mode))?;
+                let mut expr = if validation == Validation::Source
+                    && super::aggregation::deferred_rank(name, &children)
+                {
+                    Self::new(
+                        Kind::Aggregate(name.clone(), children, None, false),
+                        super::Type::Instant,
+                        Some(Mode::MetricsQl),
+                    )
+                } else {
+                    Self::apply_with_mode(name, "", "", &children, Some(syntax_mode))?
+                };
                 if let Some(labels) = grouping {
                     let mut args = vec![expr];
                     for label in labels {

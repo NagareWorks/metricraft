@@ -75,6 +75,7 @@ impl Signature {
 // shared subtrees again or storing validation state on the AST.
 #[derive(Default)]
 pub(super) struct TypeChecks<'a> {
+    pub(super) validation: super::Validation,
     inferred: bool,
     patterns: matchers::patterns::Patterns<'a>,
     deferred: HashSet<*const Expr>,
@@ -100,6 +101,17 @@ pub(super) struct TypeChecks<'a> {
 }
 
 impl<'a> TypeChecks<'a> {
+    pub(super) fn new(validation: super::Validation) -> Self {
+        Self {
+            validation,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn finish(&self, budget: &mut super::parser::regex::Budget) -> Result<()> {
+        self.substitutions.finish(budget, self.validation)
+    }
+
     pub(super) fn parameters(&mut self, params: &'a Signature) -> Result<()> {
         if params.types.is_some() {
             self.inferred = true;
@@ -574,8 +586,8 @@ impl Template {
             }
             Self::With(bindings, _) => {
                 if scopes.is_empty() {
-                    checks.substitutions.finish(budget)?;
-                    *checks = TypeChecks::default();
+                    checks.finish(budget)?;
+                    *checks = TypeChecks::new(checks.validation);
                     checks.substitutions.root = Some(self);
                 }
                 for (name, value) in bindings {

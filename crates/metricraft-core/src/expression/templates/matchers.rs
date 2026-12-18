@@ -272,7 +272,12 @@ impl<'a> TypeChecks<'a> {
             if required.single && self.inherited_alternatives.contains(&slot) {
                 return Err("WITH metric and additional filters cannot both contain or".into());
             }
-            check_metric(metric, required.single)?;
+            if required.single
+                || self.validation != crate::expression::Validation::Source
+                || syntax::selector_counts(metric) != Some((1, 1))
+            {
+                check_metric(metric, required.single)?;
+            }
         }
         if !required.filters {
             return Ok(());
@@ -351,7 +356,7 @@ impl<'a> TypeChecks<'a> {
 
 // VM expands an argument to one plain metric name or a flat list of
 // names, preserving order. Duplicates are removed by the backend.
-fn modifier_names(expr: &Expr) -> bool {
+pub(super) fn modifier_names(expr: &Expr) -> bool {
     fn name(value: &Expr) -> bool {
         let Kind::Selector(s) = &value.0.kind else {
             return false;

@@ -46,6 +46,12 @@ pub(super) fn is_name(name: &str) -> bool {
     NAMES.contains(&name)
 }
 
+// VM accepts these calls in the grammar, then checks their arity in
+// newAggrFuncTopK. Empty calls already have a separate parsing contract.
+pub(super) fn deferred_rank(name: &str, args: &[Expr]) -> bool {
+    matches!(name, "topk" | "bottomk") && !args.is_empty() && args.len() != 2
+}
+
 pub(super) fn construct(name: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Expr> {
     let common = matches!(
         name,

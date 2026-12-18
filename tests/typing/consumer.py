@@ -14,6 +14,7 @@ from metricraft.transports import HTTPBody, HTTPHeaders, HTTPParams, HTTPRespons
 from metricraft.models import LabelsResult, LabelValuesResult, SeriesResult
 from metricraft import ParseError
 from metricraft.builder.parsing import ParseErrorKind
+from metricraft.ast import Fields, Selector
 from metricraft.builder.editing import ValueType
 
 
@@ -22,6 +23,10 @@ assert_type(Q.parse("up", "promql", max_depth=32), Q)
 assert_type(base.at_path([]), Q)
 assert_type(base.children(), Tuple[Q, ...])
 assert_type(base.node_kind(), str)
+assert_type(base.fields(), Fields)
+metadata = base.fields()
+if isinstance(metadata, Selector):
+    assert_type(metadata.metric, str)
 assert_type(base.value_type(), ValueType)
 assert_type(base.shares_node(base), bool)
 assert_type(base.replace_at([], Q.from_metric("other"), "promql"), Q)

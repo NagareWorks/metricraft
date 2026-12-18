@@ -45,6 +45,36 @@ Client-only imports do not load native code. Older ABI-4 libraries can still run
 existing builder methods; calling the new parser on one reports a missing-feature
 error with rebuild/reinstall guidance. No alternate Python parser is used.
 
+### Read node fields (unreleased)
+
+```python
+from metricraft import QueryBuilder as Q, ast
+
+rule = Q.parse('sum by(job)(rate(requests_total[5m])) > 100')
+comparison = rule.fields()
+if isinstance(comparison, ast.Binary) and comparison.operator == ">":
+    left, threshold = rule.children()
+    assert left.fields() == ast.Aggregate("sum", ast.Modifier("by", ("job",)))
+    assert threshold.fields() == ast.Number(100)
+```
+
+`fields()` reads one node into a frozen record. Child expressions stay on the
+native graph. Structural wrappers such as parentheses return `None`.
+
+| Node | Record and local fields in `metricraft.ast` |
+| --- | --- |
+| Selector | `Selector(metric, matchers)` keeps matcher order and duplicates. Each `Matcher` holds a label, operator and value. Non-UTF-8 data returns as bytes. |
+| Literal | `Number.value` is a float. `literal` retains a template spelling when present. `String.value` is text or bytes. |
+| Call, aggregation | `Function.name`, `Aggregate(name, grouping)`, `AggregateLimit.limit`. Missing grouping is `None`. An empty label tuple preserves an explicit empty group. |
+| Operation | `Unary.operator` or `Binary` with operator, return_bool, matching, grouping, copy_all, prefix, prefix_expression, fill, fill_left and fill_right. A prefix expression is child 2. `Modifier.parameter_indexes` marks symbolic labels. |
+| Time | `Time(kind, value)` for literal range, offset, at and duration. `Subquery` exposes window, step, direct and the two reference flags. Computed times remain children. |
+| MetricsQL | `With.bindings` and `Definition.parameters` preserve order. `Reference` gives name, called, grouping and limit. `ComputedMatcher` has label and operator, with the value at child 1. |
+
+`max_items` counts the node plus each matcher, modifier label, binding or
+parameter (default 10,000). `max_output_bytes` bounds native JSON (default
+1 MiB). Both accept positive integers. Rust exposes `Expr::node_fields` and
+C exposes `mc_expr_inspect` kind 3. Both return schema 1 JSON for one node.
+
 ### Edit a saved alert
 
 ```python

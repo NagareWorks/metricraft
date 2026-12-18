@@ -8,6 +8,7 @@ from .capabilities import QueryMode
 from .parsing import Validation, _source_mode
 
 if TYPE_CHECKING:
+    from ..ast import Fields
     from .query_builder import QueryBuilder
 
 ValueType = Literal["scalar", "string", "instant", "range", "tuple"]
@@ -25,6 +26,29 @@ class EditingMixin:
         """Native node category, e.g. selector, function, aggregate, binary or number."""
         from .. import _native_editing
         return _native_editing.node_info(self._editing_handle(), 0)
+
+    def fields(
+        self, *, max_output_bytes: Optional[int] = None, max_items: Optional[int] = None,
+    ) -> Fields:
+        """Read one immutable metricraft.ast record without visiting expression children.
+
+        Structural nodes without local metadata return None. Defaults allow 1 MiB
+        of JSON and 10,000 items including the node and repeated metadata entries.
+        """
+        from .. import _native
+        from ..ast import _decode
+        try:
+            payload = _native.inspect(
+                self._editing_handle(), 3, 0, max_output_bytes, max_items, False,
+            )
+        except ValueError as exc:
+            if str(exc) != "invalid diagnostic kind":
+                raise
+            raise RuntimeError(
+                "Native library does not support AST fields. Install a matching "
+                "MetriCraft wheel or rebuild the Rust workspace."
+            ) from exc
+        return _decode(payload)
 
     def value_type(self) -> ValueType:
         """Native value category: scalar, string, instant, range or tuple."""

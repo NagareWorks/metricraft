@@ -49,8 +49,16 @@ fn diagnostic_failures_preserve_owners_and_clear_after_success() {
         assert!(mc_expr_inspect(ptr::null(), 0, 0, 0, 0, 0).is_null());
         assert!(error_message().contains("null expression"));
         let root = make("metric", "up", "", &[]);
+        let fields = mc_expr_inspect(root, 3, 0, 0, 1, 0);
+        assert!(!fields.is_null());
+        assert!(std::ffi::CStr::from_ptr(fields)
+            .to_str()
+            .unwrap()
+            .contains(r#""metric":"up""#));
+        mc_string_free(fields);
         for (kind, mode, bytes, flags, expected) in [
-            (3, 0, 0, 0, "diagnostic kind"),
+            (4, 0, 0, 0, "diagnostic kind"),
+            (3, 0, 1, 0, "max_output_bytes"),
             (0, 9, 0, 0, "query mode"),
             (0, 0, 0, 32, "option flags"),
             (0, 0, 1, 0, "max_output_bytes"),

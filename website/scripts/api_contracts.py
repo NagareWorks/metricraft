@@ -37,6 +37,7 @@ CONFIG = {
     "to_dict": "Export configured HTTP settings and extras as a dictionary.",
 }
 RETURNS = {
+    "fields": "metricraft.ast.Fields — a frozen record for this node, or None for a structural node.",
     "node_kind": "str — native node category. This is independent of the value type.",
     "value_type": "Literal['scalar', 'string', 'instant', 'range', 'tuple'] — native value category.",
     "children": "tuple[QueryBuilder, ...] — shared children with independent ownership; empty for leaves.",
@@ -73,6 +74,7 @@ for name in ("fill", "fill_left", "fill_right"):
     NOTES[name] = "Requires features=('promql-binop-fill-modifiers',) and matching server support."
 EXAMPLES = {
     "integral": 'Q.from_metric("hourly_cost").integral("7d", strategy=2).build("promql", experimental_functions=True)',
+    "fields": 'Q.parse("sum by(job)(up)").fields()',
     "node_kind": 'Q.parse("up > 10").node_kind()',
     "value_type": 'Q.parse("up > 10").value_type()',
     "children": 'Q.parse("up > 10").children()',

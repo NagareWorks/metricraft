@@ -1,57 +1,73 @@
-# 核心概念
+# 用一条查询做图表和告警
 
 <a id="expressions-are-values"></a>
 
-## 表达式是值
+## 先写图表查询
 
-表达式描述一条查询。创建或组合表达式不会访问服务器。每次操作都返回一个新值，后续操作不会重命名、修改或消耗原有表达式。
+仪表盘要展示所有服务，告警只关心超过阈值的服务。两者都需要每个服务的请求速率，这部分只用写一次。
 
 ```python
 from metricraft import QueryBuilder as Q
 
-requests = Q.from_metric("http_requests_total")
-api = requests.where_eq("job", "api")
-worker = requests.where_eq("job", "worker")
+requests = Q.from_metric("http_requests_total").where_eq("environment", "production")
+rate = requests.rate("5m").sum().by("service")
+
+chart = rate.build("promql")
+alert = (rate > 2).build("promql")
+
+assert rate.build("promql") == chart
+assert alert != chart
 ```
+
+`rate > 2` 会返回一个新表达式。你可以随时调整告警阈值，图表仍然显示全部服务。要保留修改，请把结果赋给一个变量。单独写一行 `requests.where_eq("service", "api")`，原来的 `requests` 不会改变。
 
 ```mermaid
-flowchart TB
-  accTitle: 同一表达式可以派生独立分支
-  accDescr: API 和 worker 分支共享请求指标基础节点，但各自的过滤与后续计算互不修改。
-base["requests：原始指标选择器"] --> api["api：添加 job=api"]
-  base --> worker["worker：添加 job=worker"]
-  api --> rate["rate：计算 API 请求速率"]
-  base -. "仍可复用" .-> next["其他分支"]
+flowchart LR
+  accTitle: 同一个请求速率生成两条查询
+  accDescr: 图表和告警都用过去五分钟的速率，只有告警会按阈值筛选。
+  req["生产环境请求"] --> rate["各服务过去五分钟的请求速率"]
+  rate --> chart["图表 · 所有服务"]
+  rate --> threshold["每秒超过 2 个请求"]
+  threshold --> alert["告警 · 超过阈值的服务"]
 ```
 
-Rust 节点通过引用计数共享不可变子表达式，派生分支不会深拷贝整棵树。但保留大量不同的根表达式仍然会占用内存：共享减少重复，并不会限制应用保存的查询数量。参见[共享与内存](memory.md)。
+Rust 会共享表达式树里没有变化的部分。给告警加阈值时，已有的速率计算可以直接复用，无须复制整棵树。如果应用保留每一次修改的结果，内存占用仍会增加。详见[如何测量内存占用](memory.md)。
 
 <a id="build-chooses-the-dialect"></a>
 
-## 构建时选择方言
+## 生成字符串时选择查询语言
 
-只有一个 `QueryBuilder`。`.build("promql")` 与 `.build("metricsql")` 会根据所选语言验证整个表达式，再渲染成字符串。仅适用于 MetricsQL 的形式在构建为 PromQL 时会失败；仅适用于 PromQL 的形式在构建为 MetricsQL 时也会失败。API 参考会同时标注 `vm_only` 与 `prom_only` 方法。Prometheus 实验功能需要显式构建开关，服务器也要启用对应功能。
+查询 Prometheus 用 `rate.build("promql")`，查询 VictoriaMetrics 用 `rate.build("metricsql")`。默认语言是 MetricsQL。生成字符串前，构建器会检查整个表达式，包括嵌套的函数。
 
-默认构建方言是 MetricsQL。同一个表达式能在两种语言中构建，并不意味着两个服务器会得到相同数值。准确的基线和限制见[语言支持](language-support.md)。
+[Python API](api-reference.md) 会标明哪些方法仅限 MetricsQL 或 PromQL。使用实验语法时，构建器和服务器可能都要打开相应的开关。测试过的版本见[语言支持](language-support.md)。
 
 <a id="strings-are-data-during-construction"></a>
 
-## 构建过程中的字符串是数据
+## 筛选值直接传给方法
 
-将标签值传给 `.where_eq()` 等方法，构建器会把它转义为字面量。表达式参数应传入真正的表达式；传给 `Q.function()` 的字符串是字符串字面量，绝不会作为查询片段嵌入。
+如果用户输入了 `api"east`，把这段文字原样交给 `where_eq`。构建器会处理引号。生成的语句里有一个反斜杠，表示后面的双引号属于标签值。
 
-应用仍然需要决定用户可以请求哪些指标、标签、操作和正则表达式。语法安全的查询也可能计算成本很高，或访问用户不应看到的数据。
+```python
+service = Q.from_metric("up").where_eq("service", 'api"east')
+print(service.build("promql"))
+```
+
+```promql
+up{service="api\"east"}
+```
+
+传给 `Q.function()` 的字符串也会被当作字面量。要嵌套计算，请传入查询表达式。哪些指标、标签和操作可以开放给用户，由应用决定。语法正确的查询也可能消耗很多资源。
 
 <a id="persistence-belongs-to-your-application"></a>
 
-## 持久化由应用负责
+## 保存生成的查询
 
-`.build()` 输出普通字符串。应用可以使用相应格式的标准序列化器，将它保存到数据库、YAML、XML 或其他存储中，之后读取并交给 `DatabaseClient`。
+把 `chart` 和 `alert` 这两个字符串连同目标后端名称一起保存。可以用数据库驱动写入，也可以交给 YAML 或 XML 序列化工具。用户打开图表时，读出查询字符串，指定时间范围，再调用 `client.query_range()`。
 
-MetriCraft 不保存查询，不验证任意已保存的查询文本，也不提供访问控制。构建器保证结构化构建的规则，客户端执行传入的文本。[保存查询示例](examples/02_saved_query/README.md) 使用 SQLite 和离线传输展示了这个边界。
+客户端会直接发送收到的文本。执行前，应用要检查用户是否有权查询这些数据。你可以参考 [SQLite 示例](examples/02_saved_query/README.md)，或在[查询体验区](playground.md)打开已有查询。
 
 <a id="evaluation-belongs-to-the-backend"></a>
 
-## 求值由后端负责
+## 在实际服务器上验证结果
 
-MetriCraft 构建查询语法并处理 HTTP 请求，不执行查询求值，也不实现时序数据库。数据保留、陈旧标记、查询成本和数值行为由后端服务器决定。
+服务器决定能读到哪些样本、怎样计算结果。同一条查询在 Prometheus 和 VictoriaMetrics 上都能运行，结果也可能不同。设置告警阈值时，请在将要执行这条规则的服务器上验证。

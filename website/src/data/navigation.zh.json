@@ -8,74 +8,74 @@
   },
   "pages": {
     "getting-started": [
-      "构建第一条查询",
-      "安装 SDK，组合查询，再选择如何执行。"
+      "第一条查询",
+      "算出每个服务每秒处理多少个请求，再用示例数据验证。"
     ],
     "concepts": [
-      "核心概念",
-      "理解不可变表达式、两种查询方言，以及构建与执行的边界。"
+      "复用一条查询",
+      "请求速率只用写一次。用它画图，再加一个阈值做告警。"
     ],
     "guides/building-queries": [
       "构建查询",
-      "从结构化输入组合选择器、时间窗口计算、聚合和向量匹配规则。"
+      "按标签筛选指标，计算速率，再按服务汇总。"
     ],
     "guides/client": [
-      "查询后端",
-      "通过同步或异步客户端访问 Prometheus 和 VictoriaMetrics。"
+      "执行查询",
+      "向 Prometheus 或 VictoriaMetrics 发送查询，再用 Python 读取结果。"
     ],
     "guides/configurable-queries": [
-      "接收应用输入",
-      "将应用中的选项映射到允许的操作，并将查询值与语法分开处理。"
+      "处理表单输入",
+      "决定哪些条件允许用户修改，再把用户的选择交给构建器。"
     ],
     "guides/language-support": [
       "语言支持",
-      "查看 PromQL、MetricsQL 的支持范围、版本基线和显式功能开关。"
+      "查看我们测试过的服务器版本，以及哪些语法需要手动开启。"
     ],
     "playground": [
       "查询体验区",
-      "选择监控过滤条件，实时查看 Python 与 PromQL，并查询可编辑的示例数据。"
+      "粘贴已有查询，或从表单开始。对照生成的 Python 和 PromQL，再用示例数据试跑。"
     ],
     "examples/structured-selections": [
-      "从界面选项构建查询",
-      "将经过校验的应用选项转换成可复用的查询字符串。"
+      "从表单到 Python",
+      "把仪表盘上的筛选条件转换成查询。"
     ],
     "examples/saved-queries": [
-      "先保存，再查询",
-      "由应用保存查询文本，稍后通过客户端执行。"
+      "保存和读取查询",
+      "把查询保存到 SQLite，需要时再读出来。"
     ],
     "examples/language-extensions": [
       "使用语言扩展",
-      "尝试显式功能开关、标签操作和具有作用域的 MetricsQL 模板。"
+      "试用实验功能、修改标签，或用 WITH 复用一段 MetricsQL。"
     ],
     "reference/api": [
       "Python API",
-      "按分类查找构建器、客户端和配置方法；签名直接来自源码。"
+      "按用途查找方法，查看参数、返回值和用法示例。"
     ],
     "reference/models": [
       "模型与公共类型",
-      "了解结果字段、写入数据、时间值、配置注册辅助函数和异常。"
+      "查阅查询结果的字段、写入样本的格式和异常类型。"
     ],
     "internals/architecture": [
       "架构",
-      "共享的 Rust 表达式树、精简的 C ABI，以及独立的 Python HTTP 客户端。"
+      "从一行 Python 代码开始，看 Rust 怎样构建查询，客户端怎样把查询发给服务器。"
     ],
     "internals/memory": [
       "共享与内存",
-      "理解共享所有权、构建预算、保留的表达式根节点与内存测量。"
+      "看看修改查询时哪些部分可以复用，再测一测保留旧版本会多占多少内存。"
     ],
     "internals/benchmarks": [
       "性能测量",
-      "使用统一测试套件复现构建、渲染、FFI 和内存测量。"
+      "测量构建查询和生成字符串分别要花多长时间、占多少内存。"
     ],
     "internals/backend-validation": [
       "后端验证",
-      "将生成的查询交给真实后端执行，并核对明确的预期结果。"
+      "在 Prometheus 和 VictoriaMetrics 上运行查询，核对返回值是否符合预期。"
     ],
     "internals/comparison": [
       "与 Grafana 对比",
-      "比较查询构建方式、客户端能力及各自的职责。"
+      "看同一条查询用 MetriCraft 和 Grafana 的 PromQL 构建器分别怎么写。"
     ],
-    "contributing": ["参与贡献", "搭建开发环境、验证改动，并了解贡献流程。"],
+    "contributing": ["参与贡献", "搭建开发环境、运行测试并提交拉取请求。"],
     "reference/api/construction": [
       "创建表达式",
       "从指标、标签、标量、字符串和函数调用开始构建。"

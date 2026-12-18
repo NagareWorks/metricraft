@@ -5,6 +5,8 @@ import { RE2JS } from "re2js";
 import init, { ParseError, Query } from "../public/playground-wasm/query.js";
 import { build_query } from "../public/playground-wasm/builder.js";
 import { importQuery } from "../src/playground/import.ts";
+import { fixture, initialPlan } from "../src/playground/model.ts";
+import { evaluate } from "../src/playground/evaluate.ts";
 import { cases } from "./cases.mjs";
 
 await init({
@@ -97,4 +99,28 @@ test("over-limit filters stay in source without compiling any local regexes", (t
   assert.equal(compile.mock.callCount(), 0);
   assert.equal(load(selector(12)).matchers.length, 12);
   assert.equal(compile.mock.callCount(), 12);
+});
+
+test("the first query reopens with the documented sample results", () => {
+  const query = (page) => {
+    const markdown = readFileSync(
+      new URL(`../../docs/${page}.md`, import.meta.url),
+      "utf8",
+    );
+    return markdown.match(/\x60{3}promql\r?\n([^\r\n]+)/)[1];
+  };
+  const text = query("getting-started");
+  assert.equal(query("playground"), text);
+  const plan = load(text);
+  const samples = fixture();
+  assert.deepEqual(
+    evaluate(plan, samples, 600),
+    evaluate(initialPlan, samples, 600),
+  );
+  const filtered = { ...plan, comparison: ">", threshold: 2 };
+  const [api, worker] = evaluate(plan, samples, 600);
+  assert.equal(worker.value, 1);
+  assert.equal(api.value.toFixed(2), "4.78");
+  assert.deepEqual(evaluate(filtered, samples, 600), [api]);
+  assert.equal(evaluate({ ...filtered, window: 60 }, samples, 600)[0].value, 5);
 });

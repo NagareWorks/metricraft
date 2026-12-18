@@ -1,110 +1,76 @@
 # Your first query
 
-MetriCraft is a Python SDK for constructing PromQL and MetricsQL and querying
-Prometheus or VictoriaMetrics. Rust owns the immutable expression tree;
-Python provides the fluent API and an independent HTTP client.
+How many requests per second does each production service handle? Build the
+query locally, then try it on sample data in the [playground](playground.md).
+You can do both without a running Prometheus server.
 
 ## Install from PyPI
 
-Requires Python 3.8+. We recommend [uv](https://docs.astral.sh/uv/) to manage
-your project's dependencies and environment. In an existing uv project, run the
-command below; for a new project, run `uv init` first:
+Use [uv](https://docs.astral.sh/uv/) in a Python 3.8+ project. If you're
+starting in an empty directory, run `uv init` first.
 
 ```sh
 uv add metricraft
 ```
 
-Or use pip in a virtual environment. Create one in your application directory:
-
-```sh
-python -m venv .venv
-```
-
-Activate it with `.venv\Scripts\Activate.ps1` in Windows PowerShell, or
-`source .venv/bin/activate` on Linux/macOS, then install:
-
-```sh
-python -m pip install metricraft
-```
-
-The regression suite covers CPython 3.8–3.15 with the GIL enabled. Python 3.14
-and 3.15 also run isolated installed-wheel checks on every precompiled platform.
-
-Matching wheels include the Rust core: you do not
-need Rust, Cargo, a compiler, or a clone of this repository to use them.
-With uv, run the Python examples using `uv run python` in place of `python`.
-
-### Precompiled platforms
-
-| System | Python architecture | Minimum runtime |
-| --- | --- | --- |
-| Windows | x86_64 (64-bit) | Windows with 64-bit Python |
-| Linux | x86_64 | glibc 2.28 or newer |
-| macOS | x86_64 (Intel) | macOS 11 or newer |
-| macOS | arm64 (Apple Silicon) | macOS 11 or newer |
-
-The wheel must match the running Python interpreter, including its architecture.
-Linux ARM64, Alpine/musl and 32-bit Windows do not currently have precompiled
-wheels. Source installations require Rust and a platform C linker; see
-[source setup](../CONTRIBUTING.md#set-up) if you need to build the SDK.
-
-To require a precompiled wheel and avoid a source build:
-
-```sh
-python -m pip install --only-binary=:all: metricraft
-```
-
-If pip reports no matching distribution, check Python's version and architecture
-and your package index. A mirror may not have synchronized the release yet;
-retry with `--index-url https://pypi.org/simple` when appropriate.
-
-### Free-threaded CPython
-
-CPython 3.14t and 3.15t are tested with the GIL disabled, including installed
-wheels. They use the same platform wheel: the bundled Rust library uses a C ABI
-and does not link to CPython's extension ABI. Free threading became an officially
-supported, optional CPython build in [Python 3.14](https://peps.python.org/pep-0779/).
-
-Check the actual running mode; a free-threaded interpreter can also enable the GIL:
-
-```sh
-python -c "import sys, sysconfig; print(sysconfig.get_config_var('Py_GIL_DISABLED'), sys._is_gil_enabled())"
-```
-
-For free-threaded execution the result is `1 False`. Immutable query expressions
-can be shared between threads. Configure clients before use, finish outstanding
-requests before closing them, and use thread-safe custom transports when sharing
-a client. Concurrent client cleanup releases each owned transport once; it does
-not make user-provided callbacks or mutable configuration thread-safe.
+Already using pip in a virtual environment? Run `python -m pip install metricraft`.
 
 ## Compose a query
+
+Save this as `first_query.py`.
 
 ```python
 from metricraft import QueryBuilder as Q
 
-requests = Q.from_metric("http_requests_total").where_eq("job", "api")
-rate = requests.rate("5m").sum().by("job")
-text = rate.build("promql")
-
-assert text == 'sum by (job) (rate(http_requests_total{job="api"}[5m]))'
-assert requests.build("promql") == 'http_requests_total{job="api"}'
+requests = Q.from_metric("http_requests_total").where_eq("environment", "production")
+per_service = requests.rate("5m").sum().by("service")
+text = per_service.build("promql")
 print(text)
 ```
 
-Save this as `first_query.py` and run `python first_query.py`. It runs offline
-and prints `sum by (job) (rate(http_requests_total{job="api"}[5m]))`.
+Run `uv run python first_query.py`. If you used pip, run `python first_query.py`.
+You should see this line.
 
-The second assertion matters: deriving `rate` leaves `requests` unchanged.
-You can reuse any expression as the starting point for another branch.
+```promql
+sum by (service) (rate(http_requests_total{environment="production"}[5m]))
+```
 
-Choose `"promql"` or `"metricsql"` at build time. The default is `"metricsql"`;
-being explicit makes stored queries easier to associate with their destination.
-Unsupported dialect forms raise an error, including inside nested expressions.
+`rate("5m")` calculates a per-second rate for each counter over five minutes.
+`sum().by("service")` adds up the rates of instances that belong to the same
+service. The order matters because counters on different instances can reset
+at different times.
+
+`build("promql")` checks the expression for Prometheus and returns a string.
+For VictoriaMetrics, use `build("metricsql")`. Calling `build()` without a
+mode selects MetricsQL.
+
+<a id="try-the-query"></a>
+
+## Try a threshold
+
+Copy the printed query into **Open a saved query** in the [playground](playground.md).
+Click **Load into form**, then **Run query**. With the default samples at
+600 seconds, `api` handles about 4.78 requests per second and `worker` handles 1.
+
+To show only services above 2 requests per second, add this line to the script.
+
+```python
+print((per_service > 2).build("promql"))
+```
+
+Load the second line of output into the form and run it. Only `api` remains.
+
+```promql
+(sum by (service) (rate(http_requests_total{environment="production"}[5m])) > 2)
+```
+
+The original `per_service` still includes both services. You can use it for a
+chart and keep the filtered expression for an alert.
 
 ## Execute with the client
 
-The following example requires a reachable Prometheus server. Unlike the offline
-build example, its result depends on the data in that server.
+If Prometheus is running at `http://localhost:9090`, append this code to
+`first_query.py` to run the original query against your own data.
 
 ```python
 from metricraft import DatabaseClient, PrometheusConfig
@@ -114,34 +80,55 @@ with DatabaseClient(PrometheusConfig("http://localhost:9090")) as client:
     print(result.is_success)
 ```
 
-The client also accepts strings loaded from your application's storage. It does
-not need a native library when used with strings alone. Use context managers to
-close transports, or `async with` for asynchronous calls.
+A successful request can return no series. Check that the server has
+`http_requests_total` samples with `environment="production"` and that the
+selected counters have enough samples in the last five minutes.
 
-## Check which package is loaded
+You can also pass `client.query()` a string read from your own storage.
+The client sends it as supplied. See [saved queries](examples/02_saved_query/README.md)
+for a SQLite example and [the client guide](client-guide.md) for async calls.
 
-If an existing development installation is still loading a local checkout:
+<a id="where-to-go-next"></a>
+
+## Next steps
+
+- [Reuse a query](concepts.md) for a chart and an alert.
+- [Build queries](building-queries.md) with filters, grouping and vector matching.
+- [Use form values](examples/01_configurable_query/README.md) in a Python application.
+- [Check language support](language-support.md) before you use experimental syntax.
+
+<a id="check-which-package-is-loaded"></a>
+
+## Installation details
+
+### Precompiled platforms
+
+Precompiled wheels include the Rust library. Choose the row that matches your
+**Python interpreter**, which can differ from the host machine.
+
+| System | Python architecture | Minimum runtime |
+| --- | --- | --- |
+| Windows | x86_64 (64-bit) | Windows with 64-bit Python |
+| Linux | x86_64 | glibc 2.28 or newer |
+| macOS | x86_64 (Intel) | macOS 11 or newer |
+| macOS | arm64 (Apple Silicon) | macOS 11 or newer |
+
+To require a wheel, use `python -m pip install --only-binary=:all: metricraft`.
+If pip finds no match, check your Python version, architecture and package index.
+Linux ARM64, Alpine/musl and 32-bit Windows have no precompiled wheels.
+[Building from source](../CONTRIBUTING.md#set-up) requires Rust and a C linker.
+
+### Free-threaded CPython
+
+CI covers CPython 3.8–3.15 and installed wheels on 3.14 and 3.15. The same
+platform wheel also works on 3.14t and 3.15t. To check whether the GIL is
+disabled in one of those interpreters, run this command.
 
 ```sh
-python -m pip show metricraft
-python -c "import metricraft; print(metricraft.__file__)"
+python -c "import sys, sysconfig; print(sysconfig.get_config_var('Py_GIL_DISABLED'), sys._is_gil_enabled())"
 ```
 
-An `Editable project location` points at source code. To replace that installation
-with the published wheel in the same environment:
-
-```sh
-python -m pip install --force-reinstall --only-binary=:all: --index-url https://pypi.org/simple metricraft
-```
-
-Restart an existing Python process or notebook kernel after replacing the package.
-Release wheels load their own native library. Remove a development-only
-`METRICRAFT_NATIVE_LIB` override if it points to an old or missing library.
-Keep source development installations in a separate virtual environment.
-
-## Where to go next
-
-- [Build queries](building-queries.md) for filtering, grouping and vector matching.
-- [Query your backend](client-guide.md) for configuration and async usage.
-- [From UI selections](examples/01_configurable_query/README.md) for an offline application example.
-- [Language support](language-support.md) for version baselines and feature flags.
+`1 False` means free threading is active. You can share immutable expressions
+across threads. Configure a shared client before use, make sure any custom
+transport and callbacks are thread-safe, and let pending requests finish
+before closing it.

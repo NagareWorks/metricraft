@@ -16,7 +16,7 @@ const href = (slug = "") => localizedHref(slug, locale);
     <p class="lab-hint" id="source-help">
       {
         t(
-          "Paste a query up to 16 KiB. Load a matching PromQL query into the form, or check and edit the text here.",
+          "Paste up to 16 KiB. If the form can reproduce the whole PromQL query, it will load the settings below. You can also check and edit MetricsQL here.",
         )
       }
     </p>
@@ -48,7 +48,9 @@ const href = (slug = "") => localizedHref(slug, locale);
   <div class="lab-grid">
     <form id="query-controls" class="lab-panel">
       <div class="lab-panel-heading">
-        <span class="lab-number">01</span><h2>{t("Configure a query")}</h2>
+        <span class="lab-number">01</span><h2>
+          {t("Choose filters and calculations")}
+        </h2>
       </div>
       <label for="lab-metric">{t("Metric")}</label><input
         id="lab-metric"
@@ -211,7 +213,7 @@ const href = (slug = "") => localizedHref(slug, locale);
       <p class="lab-hint">
         {
           t(
-            "Filters and grouping compose immutable expressions. Your samples stay in this browser.",
+            "Run the form against the local samples. No request is sent to a monitoring server.",
           )
         }
       </p>
@@ -219,7 +221,7 @@ const href = (slug = "") => localizedHref(slug, locale);
     <section class="lab-panel lab-code-panel" aria-label={t("Generated code")}>
       <div class="lab-panel-heading">
         <span class="lab-number">02</span><h2>
-          {t("See the calls and the query")}
+          {t("Python and PromQL")}
         </h2><span class="lab-live">{t("Live")}</span>
       </div>
       <div class="lab-code-heading">
@@ -251,22 +253,17 @@ const href = (slug = "") => localizedHref(slug, locale);
       <p class="lab-hint">
         {
           t(
-            "The browser uses the same Rust core as Python. In your application, persist",
+            "Copy the Python to build this query in your app. If you only need the query text, use Copy PromQL.",
           )
         }
-        <code>query</code>
-        {t("anywhere, then pass it to")}
-        <code>client.query()</code>
-        {t("or")}
-        <code>client.query_range()</code>{locale === "zh" ? "。" : "."}
       </p>
     </section>
   </div>
   <section class="lab-panel lab-results">
     <div class="lab-panel-heading">
-      <span class="lab-number">03</span><h2>{t("Explore the result")}</h2><span
+      <span class="lab-number">03</span><h2>{t("Results")}</h2><span
         id="result-status"
-        role="status">{t("Run a query to evaluate your samples.")}</span
+        role="status">{t("Run the query to see results here.")}</span
       >
     </div>
     <div class="lab-evaluation">
@@ -277,13 +274,12 @@ const href = (slug = "") => localizedHref(slug, locale);
         max="3600"
         step="1"
         value="600"
-      /><span>{t("Chart: 0 → evaluation time, 30-second steps")}</span>
+      /><span>{t("The chart shows one point every 30 seconds.")}</span>
     </div>
     <div id="result-chart" aria-label={t("Query result chart")}></div>
     <div class="lab-table-scroll">
       <table class="lab-result-table">
-        <caption>{t("Instant-vector result at the selected time")}</caption
-        ><thead
+        <caption>{t("Values at the selected time")}</caption><thead
           ><tr
             ><th scope="col">{t("Labels")}</th><th scope="col">{t("Value")}</th
             ></tr
@@ -301,9 +297,9 @@ const href = (slug = "") => localizedHref(slug, locale);
   </section>
   <section class="lab-panel lab-dataset">
     <div class="lab-panel-heading">
-      <h2>{t("Your sample data")}</h2><div class="lab-presets">
+      <h2>{t("Sample data")}</h2><div class="lab-presets">
         <button type="button" data-fixture="counter"
-          >{t("Counter + reset")}</button
+          >{t("Request counter")}</button
         ><button type="button" data-fixture="gauge">{t("Queue depth")}</button
         ><button type="button" id="add-series">{t("+ Add series")}</button>
       </div>
@@ -311,82 +307,99 @@ const href = (slug = "") => localizedHref(slug, locale);
     <p>
       {
         t(
-          "Edit labels and values, add your own metrics, or start from a preset. Samples are",
+          "Each sample is a pair of numbers. The first is the time in seconds and the second is the value.",
         )
       }
-      <code>[seconds, value]</code>
+      {t("For example,")}
+      <code>[30, 42]</code>
+      {t("means the value was 42 at 30 seconds.")}
+    </p>
+    <p>
       {
         t(
-          "relative to time zero. Up to 64 series, 241 samples per series, and 0–3600 seconds. Empty label values count as absent.",
+          "You can enter up to 64 series with 241 samples each. Use increasing times from 0 to 3600 seconds with at most three decimal places. Values must be finite and between −1e12 and 1e12.",
         )
       }
     </p>
-    <label for="sample-data">{t("Editable sample dataset · JSON")}</label
-    ><textarea id="sample-data" spellcheck="false" rows="14"></textarea>
+    <label for="sample-data">{t("Edit samples (JSON)")}</label><textarea
+      id="sample-data"
+      spellcheck="false"
+      rows="14"></textarea>
     <p id="dataset-status" role="status"></p>
   </section>
   <details class="lab-scope">
     <summary>{t("Regex and Python operators")}</summary>
     <p>
-      {t("Regex patterns match the entire label value:")}
-      <code>api</code>
-      {t("matches only")}
-      <code>api</code>{t(", while")}
-      <code>api.*</code>
-      {t("also matches")}
-      <code>api-1</code>{
+      {
         t(
-          ". Missing labels are matched as empty strings. Lookarounds and backreferences are rejected. The demo uses",
+          "A regex matches the entire label. Missing and empty labels both match the empty string.",
         )
       }
-      <a href="https://github.com/le0pard/re2js">RE2JS</a>{t(", with")}
-      <a
+    </p>
+    <p>
+      <code>api-.*</code>
+      {t("matches both")}
+      <code>api-1</code>
+      {t("and")}
+      <code>api-2</code>{locale === "zh" ? "。" : ". "}{
+        t(
+          "The simulator uses RE2JS. Lookarounds and backreferences are unsupported.",
+        )
+      }
+    </p>
+    <p>
+      <a href="https://github.com/le0pard/re2js">RE2JS</a> · <a
         href="https://prometheus.io/docs/prometheus/latest/querying/basics/#instant-vector-selectors"
         >{t("Prometheus matching semantics")}</a
       >
-      {t("checked against the pinned backend.")}
     </p>
     <p>
+      {t("In Python,")}
+      <code>expression &gt; 5</code>
       {
         t(
-          "Operators construct new expressions; they do not compare Python objects or modify the original query. Use explicit parentheses. Python",
+          "builds a filter. It leaves the original query intact. For two vectors, use",
         )
       }
-      <code>and</code>,
-      <code>or</code>{t(", chained comparisons and")}
-      <code>if expression</code>
-      {t("cannot express query logic. For vector sets, use parenthesized")}
-      <code>&amp;</code>
-      /
-      <code>|</code>
+      <code>.and_()</code>
+      {t("for an intersection and")}
+      <code>.or_()</code>
+      {t("for a union. Avoid Python’s")}
+      <code>and</code>
       {t("or")}
-      <code>.and_()</code> / <code>.or_()</code>{t(". See")}
-      <a href={href("reference/api/operators")}>{t("Operators & matching")}</a>
-      {t("for every supported overload, including vector-to-vector examples.")}
-    </p>
-    <p>
-      {t("Reverse")}
-      <code>%</code>
-      {t("and")}
-      <code>**</code>
+      <code>or</code>
       {
         t(
-          "are not overloaded by the SDK, so those choices keep the scalar on the right. Division by zero and other non-finite results appear in the result table and are omitted from the chart.",
+          "for query logic. Avoid chained comparisons and testing an expression in an if statement.",
         )
       }
     </p>
+    <p>
+      {t("For modulo and exponentiation, put the number on the right.")}
+      <code>expression % 2</code> · <code>expression ** 2</code>
+    </p>
+    <a href={href("reference/api/operators")}>{t("Operators & matching")}</a>
   </details>
   <details class="lab-scope">
-    <summary>{t("What this simulation evaluates")}</summary><p>
+    <summary>{t("How the sample data works")}</summary>
+    <p>
       {
         t(
-          "This page evaluates the structured selections above, not arbitrary PromQL text. It supports exact and RE2 regex label matchers, finite float samples, a 5-minute instant lookback with an excluded left boundary (Prometheus 3.15), left-open/right-closed ranges, the listed rollups, counter reset handling and rate extrapolation, aggregations, grouping, scalar arithmetic, unary signs and filtering comparisons. Rate/increase model Prometheus behavior. Histograms, stale markers, vector joins, MetricsQL-specific evaluation and server storage behavior are outside this simulator. Use a real backend to validate production results. Sample values are limited to ±1e12 and timestamps to millisecond precision to bound this demo.",
+          "The chart and table use the form above. They can filter labels, group series, compare values and calculate rates across counter resets. The table includes non-finite results such as division by zero. The chart skips them.",
         )
       }
-    </p><p>
+    </p>
+    <p>
       {
         t(
-          "The Python snippet can run with an installed MetriCraft native build. The simulator belongs to these docs; it is not a new SDK query engine.",
+          "Latest sample looks back five minutes. A range includes the sample at the end of the window and excludes the one exactly at the start. Rate and increase estimate the values at the edges of that window.",
+        )
+      }
+    </p>
+    <p>
+      {
+        t(
+          "For histograms, stale markers, vector joins and MetricsQL queries, use a real server. Always test an alert against the server that will run it.",
         )
       }
     </p>

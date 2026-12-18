@@ -171,3 +171,156 @@ fn rebound_labels_follow_unfiltered_aliases_and_reuse_constant_bodies() {
     let text = format!("WITH (g(x)={{{labels}}},f(job,x)=x) f(({calls}),sum by(job)(u))");
     assert!(render(&source(&text)).contains("g(m127)"));
 }
+
+fn resolve(expr: &Expr) -> Expr {
+    expr.resolve_metricsql(BuildOptions::default(), ParseOptions::default().max_work)
+        .unwrap()
+}
+
+#[test]
+fn expansion_shares_inputs_and_keeps_occurrence_edits_independent() {
+    let root = source("WITH (x=up) x+x");
+    let resolved = resolve(&root);
+    let original = root.at_path(&[0]).unwrap();
+    assert!(resolved.at_path(&[0]).unwrap().shares_node(&original));
+    assert!(resolved.at_path(&[1]).unwrap().shares_node(&original));
+    assert!(resolve(&resolved).shares_node(&resolved));
+    let edited = resolved
+        .replace_at(
+            &[0],
+            &source("down"),
+            Mode::MetricsQl,
+            BuildOptions::default(),
+        )
+        .unwrap();
+    assert!(edited.at_path(&[1]).unwrap().shares_node(&original));
+    assert_eq!(render(&edited), "(down + up)");
+    assert_eq!(render(&resolved), "(up + up)");
+    assert!(render(&root).starts_with("WITH"));
+}
+
+#[test]
+fn arguments_expand_again_in_the_declaration_prefix() {
+    for (text, expected) in [
+        (
+            "WITH (f(job,x)=x) f(zone,sum by(job)(up))",
+            "sum by (zone) (up)",
+        ),
+        ("WITH (f(start,x)=x) f(2,up @ start())", "up @ (2)"),
+        (
+            "WITH (a=ABS(up), ABS(x)=down, f(y)=y) f(a) + ABS(up)",
+            "(down + down)",
+        ),
+        ("WITH(f(x)=x+y,y=up) f(down)", "(down + y)"),
+        ("WITH(x=up[5m]) x offset 1h", "(up[5m]) offset 1h"),
+        ("WITH (x=10m) rate(up[x])", "rate(up[10m])"),
+    ] {
+        let root = source(text);
+        let expanded = resolve(&root);
+        assert_eq!(expanded.build(Mode::MetricsQl).unwrap(), expected, "{text}");
+        assert_eq!(render(&source(expected)), expected);
+        assert!(render(&root).contains("WITH"));
+    }
+}
+
+#[test]
+fn modifier_names_must_agree_across_all_alternatives() {
+    for text in [
+        r#"WITH (f(job,x)=x) f({__name__="service" or __name__="service"},sum by(job)(up))"#,
+        r#"WITH (f(x)=sum by(x)(up)) f({__name__="service" or __name__="service"})"#,
+    ] {
+        assert_eq!(render(&resolve(&source(text))), "sum by (service) (up)");
+    }
+    for branch in [r#"__name__="another""#, r#"__name__="service",job="x""#] {
+        let query =
+            format!(r#"WITH(f(job,x)=x) f({{__name__="service" or {branch}}},sum by(job)(up))"#);
+        assert!(Expr::parse_metricsql_source(&query, ParseOptions::default()).is_err());
+    }
+}
+
+#[test]
+fn resolution_limits_expanded_occurrences_and_rechecks_execution() {
+    assert!(source("topk(3,up,down)")
+        .resolve_metricsql(BuildOptions::default(), 1000)
+        .is_err());
+    let root = source("WITH(f(x)=x+x) f(f(f(f(f(f(up))))))");
+    let opts = BuildOptions::default();
+    assert!(root.resolve_metricsql(opts, 1).is_err());
+    let mut small = opts;
+    small.limits.max_expanded_nodes = 32;
+    assert!(root
+        .resolve_metricsql(small, 10000)
+        .unwrap_err()
+        .contains("max_expanded_nodes"));
+    small = opts;
+    small.limits.max_output_bytes = 128;
+    assert!(root
+        .resolve_metricsql(small, 10000)
+        .unwrap_err()
+        .contains("max_output_bytes"));
+    assert!(render(&resolve(&root)).len() > 128);
+}
+
+#[test]
+fn rebinding_a_modifier_distinguishes_arguments_from_declarations() {
+    for binding in ["job=up", "job()=up", "job=(up,down)"] {
+        let text = format!("WITH(a=sum by(job)(up),{binding},f(x)=x) f(a)");
+        assert!(Expr::parse_metricsql_source(&text, ParseOptions::default()).is_err());
+    }
+    for (text, expected) in [
+        (
+            "WITH(a=sum by(job)(up),job=(),f(x)=x) f(a)",
+            "sum by () (up)",
+        ),
+        (
+            "WITH(a=sum by(job)(up),job(x)=up,f(x)=x) f(a)",
+            "sum by (job) (up)",
+        ),
+        (
+            "WITH(a=sum by(job)(up),job=up,f(job,x)=x) f(down,a)",
+            "sum by (down) (up)",
+        ),
+    ] {
+        assert_eq!(render(&resolve(&source(text))), expected);
+    }
+}
+
+#[test]
+fn rebinding_replaces_the_aggregate_including_its_limit() {
+    for (text, expected) in [
+        ("WITH (a=sum(up) limit 1,sum(x)=x,f(y)=y) f(a)", "up"),
+        (
+            "WITH (a=sum(up) limit 1,sum(x)=max(x) limit 2,f(y)=y) f(a)",
+            "max (up) limit 2",
+        ),
+        (
+            "WITH (a=sum(up) by(foo) limit 3,sum(x)=max(x),f(y)=y) f(a)",
+            "max (up)",
+        ),
+        ("WITH (a=sum(up) limit 1,f(y)=y) f(a)", "sum (up) limit 1"),
+    ] {
+        assert_eq!(render(&resolve(&source(text))), expected);
+    }
+}
+
+#[test]
+fn work_includes_validation_walks_and_discarded_duration_copies() {
+    let options = BuildOptions::default();
+    let plain = source("up+down");
+    assert!(plain
+        .resolve_metricsql(options, 1)
+        .unwrap_err()
+        .contains("max_work"));
+    let body = (0..32)
+        .map(|i| format!("ignore(f(m{i}))"))
+        .collect::<Vec<_>>()
+        .join(",");
+    for value in ["x[d]", "x[d:d]", "x offset d"] {
+        let long = "1s".repeat(512);
+        let text = format!("WITH(d={long}, f(x)={value}, ignore(x)=up) ({body})");
+        let expr = source(&text);
+        let err = expr.resolve_metricsql(options, 12_000).unwrap_err();
+        assert!(err.contains("max_work"), "{err}");
+        assert_eq!(resolve(&expr).children().len(), 32);
+    }
+}

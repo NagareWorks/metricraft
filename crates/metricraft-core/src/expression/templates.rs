@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 mod capture;
 mod matchers;
+mod resolve;
 pub(super) use matchers::names::Names;
 mod signatures;
 

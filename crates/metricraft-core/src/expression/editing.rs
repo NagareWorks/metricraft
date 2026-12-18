@@ -196,6 +196,15 @@ impl Expr {
             .get_mut(index)
             .ok_or("AST child index out of range")? = replacement;
         let syntax_mode = self.0.required_mode.unwrap_or(Mode::PromQl);
+        self.rebuild_children(children, validation, syntax_mode)
+    }
+
+    pub(super) fn rebuild_children(
+        &self,
+        mut children: Vec<Expr>,
+        validation: Validation,
+        syntax_mode: Mode,
+    ) -> Result<Self> {
         let apply = |op, a, b| Self::apply(op, a, b, &children);
         let unary = |op, a, b| Self::apply_with_mode(op, a, b, &children[..1], Some(syntax_mode));
         match &self.0.kind {

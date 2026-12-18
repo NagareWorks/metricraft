@@ -69,3 +69,69 @@ def test_source_uses_explicit_validation_and_preserves_native_errors():
     from metricraft import _native_source
     with pytest.raises(RuntimeError, match="matching"):
         _native_source._bind(SimpleNamespace())
+
+
+def test_resolve_keeps_declarations_and_returns_a_shared_immutable_graph():
+    root = source("WITH (x=up) x+x")
+    expanded = root.resolve()
+    left, right = expanded.children()
+    assert left.shares_node(right)
+    assert left.shares_node(root.at_path([0]))
+    assert expanded.resolve().shares_node(expanded)
+    edited = expanded.replace_at([0], Q.from_metric("down"))
+    assert edited.at_path([1]).shares_node(right)
+    assert edited.build() == "(down + up)"
+    assert expanded.build() == "(up + up)"
+    assert root.render_source().startswith("WITH")
+
+
+def test_expansion_is_explicit_even_when_a_binding_loses_filters():
+    root = source('WITH (m={}) m{job="api"}')
+    assert root.resolve().build() == "{}"
+    assert 'm{job="api"}' in root.render_source()
+    with pytest.raises(ValueError):
+        root.build()
+    query = source("WITH (f(job,x)=x) f(zone,sum by(job)(up))")
+    assert query.resolve().build() == "sum by (zone) (up)"
+    replaced = query.replace_at([1, 0], Q.from_metric("region"), validation="source")
+    assert replaced.resolve().build() == "sum by (region) (up)"
+    assert query.resolve().build() == "sum by (zone) (up)"
+
+
+def test_resolve_checks_output_work_and_execution():
+    with pytest.raises(ValueError, match="argument count"):
+        source("topk(3,up,down)").resolve()
+    rule = source("WITH(f(x)=x+x) f(f(f(f(f(f(up))))))")
+    with pytest.raises(ValueError, match="work"):
+        source("up + down").resolve(max_work=1)
+    with pytest.raises(ValueError, match="work"):
+        rule.resolve(max_work=1)
+    with pytest.raises(ValueError, match="max_output_bytes"):
+        rule.resolve(max_output_bytes=128)
+    with pytest.raises(ValueError, match="max_expanded_nodes"):
+        rule.resolve(max_expanded_nodes=32)
+    with pytest.raises(TypeError):
+        rule.resolve(max_work=True)
+    with pytest.raises(ValueError):
+        rule.resolve(max_work=0)
+
+
+def test_resolved_or_keeps_propagated_metric_under_an_extra_regex():
+    rule = source('WITH(s="up",m={__name__=s or job="api"}) m{__name__=~".+"}')
+    result = rule.resolve()
+    assert result.build().count('__name__="up"') == 2
+    assert result.build().count('__name__=~".+"') == 2
+    assert rule.render_source().startswith("WITH")
+    repeated = source('WITH(a={job="api"},b={a,a},c={b,b}) up{c}')
+    assert repeated.resolve().build() == 'up{job="api"}'
+
+
+def test_missing_optional_resolution_export_keeps_source_operations(monkeypatch):
+    from metricraft import _native_source
+
+    monkeypatch.setattr(_native_source, "_expand", None)
+    root = source("up")
+    assert root.render_source() == "up"
+    assert root.build() == "up"
+    with pytest.raises(RuntimeError, match="matching"):
+        root.resolve()

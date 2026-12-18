@@ -199,3 +199,28 @@ pub unsafe extern "C" fn mc_expr_replace_metricsql_source_at(
     })
     .unwrap_or(ptr::null_mut())
 }
+
+/// Expand explicit WITH expressions and return a new owner. Free with mc_expr_free.
+/// Zero work selects the native parser default.
+/// # Safety
+/// The expression and options must be null or point to live objects for this call.
+#[no_mangle]
+pub unsafe extern "C" fn mc_expr_resolve_metricsql(
+    expr: *const Expr,
+    options: *const McBuildOptions,
+    max_work: usize,
+) -> *mut Expr {
+    boundary(|| {
+        let expr = expr.as_ref().ok_or("null expression")?;
+        let options = build_options(options.as_ref().copied().unwrap_or_default())?;
+        let work = if max_work == 0 {
+            metricraft_core::expression::ParseOptions::default().max_work
+        } else {
+            max_work
+        };
+        Ok(Box::into_raw(Box::new(
+            expr.resolve_metricsql(options, work)?,
+        )))
+    })
+    .unwrap_or(ptr::null_mut())
+}

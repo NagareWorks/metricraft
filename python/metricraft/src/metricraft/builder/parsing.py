@@ -87,3 +87,21 @@ class ParsingMixin:
         from .. import _native_source
 
         return _native_source.render(self._editing_handle(), max_output_bytes, max_expanded_nodes)
+
+    @vm_only
+    def resolve(
+        self, *, max_work: Optional[int] = None, max_output_bytes: Optional[int] = None,
+        max_expanded_nodes: Optional[int] = None,
+    ) -> QueryBuilder:
+        """Expand explicit MetricsQL WITH bindings in a new, strictly checked tree.
+
+        VM substitutions may rebind names or drop filters on empty bindings.
+        Inspect the source with render_source() before deciding to use the result.
+        The original tree stays editable and unchanged subtrees share storage.
+        """
+        from .. import _native_source
+
+        handle = _native_source.resolve(
+            self._editing_handle(), max_work, max_output_bytes, max_expanded_nodes,
+        )
+        return self._from_handle(handle)

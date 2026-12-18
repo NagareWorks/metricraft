@@ -25,6 +25,10 @@ def _bind(library):
 
 
 parse, replace_at, _render = _bind(_native.lib)
+_expand = getattr(_native.lib, "mc_expr_resolve_metricsql", None)
+if _expand is not None:
+    _expand.argtypes = [_native.pointer, ctypes.POINTER(BuildOptions), ctypes.c_size_t]
+    _expand.restype = _native.pointer
 
 
 def render(handle, max_output_bytes, max_expanded_nodes):
@@ -34,3 +38,17 @@ def render(handle, max_output_bytes, max_expanded_nodes):
         0,
     )
     return _native._string(_render(handle, ctypes.byref(options)))
+
+
+def resolve(handle, max_work, max_output_bytes, max_expanded_nodes):
+    from ._native_editing import _result
+
+    if _expand is None:
+        raise RuntimeError("MetricsQL resolution requires a matching MetriCraft wheel.")
+    options = BuildOptions(
+        _native._budget(max_output_bytes, "max_output_bytes"),
+        _native._budget(max_expanded_nodes, "max_expanded_nodes"),
+        0,
+    )
+    result = _expand(handle, ctypes.byref(options), _native._budget(max_work, "max_work"))
+    return _result(result, not result)

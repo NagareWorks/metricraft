@@ -1908,6 +1908,71 @@ def check_generated(cases, env):
     print('Generated MetricsQL via Python: {} equivalent.'.format(len(accepted)))
 
 
+def check_resolution(env):
+    from metricraft import QueryBuilder as Q
+
+    queries = [q for q in POSITIVE if 'with' in q.lower()] + list(CAPTURES) + list(FILTER_LOSS)
+    queries.extend([
+        'WITH(a={}) {__name__="a" or __name__="a"}',
+        'WITH(a={},f(x)=x) f({__name__="a" or __name__="a"})',
+        'WITH(f(a)={__name__="a" or __name__="a"}) f({})',
+        'WITH(m={},a=m) {__name__="a" or __name__="a"}',
+        'WITH(s="up",m={__name__=s or job="api"}) m{__name__=~".+"}',
+        'WITH(a={job="api"},b={a,a},c={b,b}) up{c}',
+        'WITH(m=up{job="api"}) m{job="api",job=~"api",zone="east"}',
+        'WITH(s="up",m={__name__=s or job="api" or __name__=~"a"}) m{zone="us"}',
+        'WITH (a=sum(up) limit 1,sum(x)=x,f(y)=y) f(a)',
+        'WITH (a=sum(up) limit 1,sum(x)=max(x) limit 2,f(y)=y) f(a)',
+        'WITH (a=sum(up) limit 1,f(y)=y) f(a)',
+        'WITH (a=sum(up) by(foo) limit 3,sum(x)=max(x),f(y)=y) f(a)',
+        'WITH(a={__name__=""}) {a,j="a"}',
+        'WITH(a={__name__=""}) {a}',
+        'WITH(a={__name__=""},f(x)=x) f({a,j="a"})',
+        'WITH(a={__name__=""},f(x)=x) f({a})',
+        'WITH(a={},f(s)={__name__=s}) f("a")',
+        'WITH(f(a)={a,j="a"}) f({__name__=""})',
+        'WITH(f(a)={a}) f({__name__=""})',
+        'WITH(m={__name__=""},a=m) {a,j="a"}',
+        'WITH(m={__name__=""},a=m) {a}',
+        'WITH(a={__name__=""}) up{a}',
+        'WITH(a={__name__=""}) {a,__name__="up"}',
+        'WITH(a={__name__=""}) {__name__="up",a}',
+        'WITH(a={__name__=""}) {__name__="x" or a}',
+        'WITH(a={__name__=""}) {a or j="y"}',
+        'WITH(a={__name__=""},b=up) b{a}',
+        'WITH(a={},f(s)={__name__=s,j="a"}) f("a")',
+        'WITH(a={},s="a") {__name__=s}',
+        'WITH(a={},s="a") {__name__=s,j="a"}',
+        'WITH (m=service,a={__name__="m" or __name__="m"},f(job,x)=x) f(a,sum by(job)(up))',
+        'WITH (f(job,x)=x) f({__name__="up" or __name__="up"},sum by(job)(up))',
+        'WITH(f(x)=sum by(x)(up)) f({__name__="u" or __name__="u"})',
+        'WITH(a=sum by(job)(up),job=(),f(x)=x) f(a)',
+        'WITH(a=sum by(job)(up),f(job,x)=x) f(up,a)',
+        'WITH(a=sum by(job)(up),job=up,f(job,x)=x) f(down,a)',
+    ])
+    rendered = []
+    reparsed = []
+    for query in queries:
+        root = Q.parse(query, 'metricsql', validation='source')
+        expanded = root.resolve().build('metricsql')
+        rendered.append(expanded)
+        reparsed.append(Q.parse(expanded, 'metricsql').build('metricsql'))
+    rows = oracle(queries + rendered + reparsed, env)
+    for i, query in enumerate(queries):
+        original = rows[i]
+        for j, text in enumerate((rendered[i], reparsed[i]), start=1):
+            current = rows[j * len(queries) + i]
+            # The VM printer reorders empty name constraints. For root selectors
+            # compare exact bytes, operators and values within each OR branch.
+            key = 'expanded' if j == 1 else 'canonical'
+            if original['matcherSets']:
+                key = 'matcherSets'
+            matches = original[key] == current[key]
+            if not (original['ok'] and current['ok'] and matches):
+                raise AssertionError((query, text, original, current))
+    print('MetricsQL WITH resolution: {} equivalent.'.format(len(queries)))
+
+
 def check_source(env):
     from metricraft import ParseError, QueryBuilder as Q
 
@@ -1918,7 +1983,15 @@ def check_source(env):
     for query, text, original, roundtrip in zip(sources, rendered, rows, rows[len(sources):]):
         if not original['ok'] or original != roundtrip:
             raise AssertionError((query, text, original, roundtrip))
-    for query in NEGATIVE:
+    for query in NEGATIVE + [
+        'WITH(f(x)=sum by(x)(up)) f({__name__="u" or __name__="v"})',
+        'WITH(f(x)=sum by(x)(up)) f({__name__="u" or __name__="u",job="x"})',
+        'WITH (f(job,x)=x) f({__name__="up" or __name__="up",job="x"},sum by(job)(up))',
+        'WITH (f(job,x)=x) f({__name__="up" or __name__="down"},sum by(job)(up))',
+        'WITH(a=sum by(job)(up),job()=up,f(x)=x) f(a)',
+        'WITH(a=sum by(job)(up),job=up,f(x)=x) f(a)',
+        'WITH(a={},f(s)={__name__=s or __name__=s,j="a"}) f("a")',
+    ]:
         try:
             Q.parse(query, 'metricsql', validation='source')
         except ParseError:
@@ -1928,6 +2001,7 @@ def check_source(env):
 
 def check(env):
     check_source(env)
+    check_resolution(env)
     expansions = {**FILTER_LOSS, **CAPTURES, **UNUSED}
     sources = POSITIVE + NEGATIVE + list(expansions) + list(EXECUTION_ERRORS)
     upstream = oracle(sources, env)

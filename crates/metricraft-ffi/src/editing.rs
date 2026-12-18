@@ -128,24 +128,72 @@ pub unsafe extern "C" fn mc_expr_replace_at(
             1 => Mode::MetricsQl,
             _ => return Err("invalid query mode".into()),
         };
-        let input = options.as_ref().copied().unwrap_or_default();
-        if input.flags & !31 != 0 {
-            return Err("unknown build option flags".into());
-        }
-        let defaults = BuildLimits::default();
-        let budget = |value, default| if value == 0 { default } else { value };
-        let options = BuildOptions {
-            limits: BuildLimits {
-                max_output_bytes: budget(input.max_output_bytes, defaults.max_output_bytes),
-                max_expanded_nodes: budget(input.max_expanded_nodes, defaults.max_expanded_nodes),
-            },
-            experimental_functions: input.flags & 1 != 0,
-            syntax_features: input.flags & 30,
-        };
+        let options = build_options(options.as_ref().copied().unwrap_or_default())?;
         Ok(Box::into_raw(Box::new(expr.replace_at(
             path,
             replacement,
             mode,
+            options,
+        )?)))
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+fn build_options(input: McBuildOptions) -> Result<BuildOptions, String> {
+    if input.flags & !31 != 0 {
+        return Err("unknown build option flags".into());
+    }
+    let defaults = BuildLimits::default();
+    let budget = |value, default| if value == 0 { default } else { value };
+    let options = BuildOptions {
+        limits: BuildLimits {
+            max_output_bytes: budget(input.max_output_bytes, defaults.max_output_bytes),
+            max_expanded_nodes: budget(input.max_expanded_nodes, defaults.max_expanded_nodes),
+        },
+        experimental_functions: input.flags & 1 != 0,
+        syntax_features: input.flags & 30,
+    };
+
+    Ok(options)
+}
+
+/// Render editable MetricsQL source. The returned text requires mc_string_free.
+/// # Safety
+/// The expression and options must be null or point to live objects for this call.
+#[no_mangle]
+pub unsafe extern "C" fn mc_expr_render_metricsql_source(
+    expr: *const Expr,
+    options: *const McBuildOptions,
+) -> *mut c_char {
+    boundary(|| {
+        let expr = expr.as_ref().ok_or("null expression")?;
+        let options = build_options(options.as_ref().copied().unwrap_or_default())?;
+        CString::new(expr.render_metricsql_source(options)?)
+            .map(CString::into_raw)
+            .map_err(|_| "interior NUL in output".into())
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+/// Edit MetricsQL source with deferred execution checks. Free with mc_expr_free.
+/// # Safety
+/// The same pointer and path requirements as mc_expr_replace_at apply.
+#[no_mangle]
+pub unsafe extern "C" fn mc_expr_replace_metricsql_source_at(
+    expr: *const Expr,
+    indexes: *const usize,
+    len: usize,
+    replacement: *const Expr,
+    options: *const McBuildOptions,
+) -> *mut Expr {
+    boundary(|| {
+        let expr = expr.as_ref().ok_or("null expression")?;
+        let replacement = replacement.as_ref().ok_or("null replacement")?;
+        let path = path(indexes, len)?;
+        let options = build_options(options.as_ref().copied().unwrap_or_default())?;
+        Ok(Box::into_raw(Box::new(expr.replace_metricsql_source_at(
+            path,
+            replacement,
             options,
         )?)))
     })

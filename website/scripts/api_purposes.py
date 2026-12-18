@@ -2,6 +2,7 @@
 
 PURPOSES = {
     "integral": "Integrate gauge samples over time in seconds with a selectable quadrature rule. Prometheus 3.16+ requires experimental-functions; MetricsQL's integrate() is a separate function.",
+    "render_source": "Render editable MetricsQL with WITH declarations intact, including expressions that fail a strict build.",
     "node_kind": "Read the native AST node category, such as selector, function, aggregate or binary.",
     "value_type": "Read the query value category used to validate composition and non-root replacements.",
     "children": "Read ordered direct expression children as independent owners sharing their native nodes.",

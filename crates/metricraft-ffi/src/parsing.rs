@@ -50,13 +50,37 @@ pub unsafe extern "C" fn mc_expr_parse(
     options: *const McParseOptions,
     error_info: *mut McParseErrorInfo,
 ) -> *mut Expr {
+    parse(source, source_len, Some(mode), options, error_info)
+}
+
+/// Parse editable MetricsQL before strict validation. See mc_expr_parse for ownership.
+/// # Safety
+/// The same input and error buffer requirements as mc_expr_parse apply.
+#[no_mangle]
+pub unsafe extern "C" fn mc_expr_parse_metricsql_source(
+    source: *const u8,
+    source_len: usize,
+    options: *const McParseOptions,
+    error_info: *mut McParseErrorInfo,
+) -> *mut Expr {
+    parse(source, source_len, None, options, error_info)
+}
+
+unsafe fn parse(
+    source: *const u8,
+    source_len: usize,
+    mode: Option<u32>,
+    options: *const McParseOptions,
+    error_info: *mut McParseErrorInfo,
+) -> *mut Expr {
     if !error_info.is_null() {
         error_info.write(McParseErrorInfo::default());
     }
     boundary(|| {
         let mode = match mode {
-            0 => Mode::PromQl,
-            1 => Mode::MetricsQl,
+            Some(0) => Some(Mode::PromQl),
+            Some(1) => Some(Mode::MetricsQl),
+            None => None,
             _ => return Err("invalid query mode".into()),
         };
         let input = options.as_ref().copied().unwrap_or_default();
@@ -103,7 +127,10 @@ pub unsafe extern "C" fn mc_expr_parse(
                 std::slice::from_raw_parts(source, source_len)
             };
             let text = std::str::from_utf8(bytes).map_err(|_| "invalid UTF-8 source")?;
-            Expr::parse_with_options(text, mode, options)
+            match mode {
+                Some(mode) => Expr::parse_with_options(text, mode, options),
+                None => Expr::parse_metricsql_source(text, options),
+            }
         };
         let expr = parsed.map_err(|error| {
             if !error_info.is_null() {

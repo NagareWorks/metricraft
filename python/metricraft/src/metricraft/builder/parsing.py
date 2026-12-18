@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Iterable, Literal, Optional, Tuple, TYPE_CHECKING
 
 from ._types import BuildMode
-from .capabilities import QueryMode
+from .capabilities import QueryMode, vm_only
 
 if TYPE_CHECKING:
     from .query_builder import QueryBuilder
@@ -29,6 +29,17 @@ class ParseError(ValueError):
         return type(self), (str(self), self.kind, self.start, self.end), self.__dict__
 
 
+Validation = Literal["strict", "source"]
+
+
+def _source_mode(mode: QueryMode, validation: Validation) -> bool:
+    if validation not in ("strict", "source"):
+        raise ValueError("validation must be 'strict' or 'source'")
+    if validation == "source" and mode != QueryMode.METRICSQL:
+        raise ValueError("source validation requires MetricsQL")
+    return validation == "source"
+
+
 class ParsingMixin:
     __slots__ = ()
 
@@ -39,6 +50,7 @@ class ParsingMixin:
         max_depth: Optional[int] = None, max_work: Optional[int] = None,
         max_output_bytes: Optional[int] = None, max_expanded_nodes: Optional[int] = None,
         experimental_functions: bool = False, features: Iterable[str] = (),
+        validation: Validation = "strict",
     ) -> QueryBuilder:
         """Parse supported PromQL/MetricsQL into an immutable native expression.
 
@@ -47,7 +59,10 @@ class ParsingMixin:
         Positive budgets override native defaults: 1 MiB input/output, 100,000
         tokens/expanded nodes, depth 64 (maximum 128), and 1,000,000 work units.
         Features require explicit opt-in, just as with build(). The expression
-        stores no default dialect: use build("promql") for PromQL output.
+        stores no default dialect. Use build("promql") for PromQL output.
+        For MetricsQL editors validation="source" defers substitution capture,
+        empty binding filter loss and ranking arity. Use render_source() to
+        inspect the result. build() always performs strict validation.
         """
         from .. import _native_parsing
 
@@ -56,5 +71,19 @@ class ParsingMixin:
             source, 0 if selected == QueryMode.PROMQL else 1,
             max_input_bytes, max_tokens, max_depth, max_work,
             max_output_bytes, max_expanded_nodes, experimental_functions, features,
+            _source_mode(selected, validation),
         )
         return cls._from_handle(handle)
+
+    @vm_only
+    def render_source(
+        self, *, max_output_bytes: Optional[int] = None, max_expanded_nodes: Optional[int] = None,
+    ) -> str:
+        """Render editable MetricsQL with its WITH definitions and filters intact.
+
+        This normalizes formatting and can include execution errors. Use build()
+        to apply the strict checks before handing a query to a client.
+        """
+        from .. import _native_source
+
+        return _native_source.render(self._editing_handle(), max_output_bytes, max_expanded_nodes)

@@ -1908,7 +1908,26 @@ def check_generated(cases, env):
     print('Generated MetricsQL via Python: {} equivalent.'.format(len(accepted)))
 
 
+def check_source(env):
+    from metricraft import ParseError, QueryBuilder as Q
+
+    # The source tree keeps references and filters even when VM rewrites them.
+    sources = [*CAPTURES, *FILTER_LOSS, 'topk(3,up,down)']
+    rendered = [Q.parse(q, 'metricsql', validation='source').render_source() for q in sources]
+    rows = oracle(sources + rendered, env)
+    for query, text, original, roundtrip in zip(sources, rendered, rows, rows[len(sources):]):
+        if not original['ok'] or original != roundtrip:
+            raise AssertionError((query, text, original, roundtrip))
+    for query in NEGATIVE:
+        try:
+            Q.parse(query, 'metricsql', validation='source')
+        except ParseError:
+            continue
+        raise AssertionError(('invalid source accepted', query))
+
+
 def check(env):
+    check_source(env)
     expansions = {**FILTER_LOSS, **CAPTURES, **UNUSED}
     sources = POSITIVE + NEGATIVE + list(expansions) + list(EXECUTION_ERRORS)
     upstream = oracle(sources, env)

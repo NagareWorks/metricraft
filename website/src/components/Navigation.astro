@@ -1,5 +1,9 @@
 ---
-import { localizedGroups, href as localizedHref } from "../data/navigation.mjs";
+import {
+  isApiPage,
+  localizedGroups,
+  href as localizedHref,
+} from "../data/navigation.mjs";
 import { translator, type Locale } from "../data/translate";
 interface Props {
   current?: string;
@@ -22,13 +26,7 @@ const t = translator(locale);
             .map((page) => (
               <li>
                 {page.slug === "reference/api" ? (
-                  <details
-                    class="api-nav"
-                    open={
-                      current?.startsWith("reference/api") ||
-                      current === "reference/models"
-                    }
-                  >
+                  <details class="api-nav" open={isApiPage(current)}>
                     <summary>Python API</summary>
                     <ul>
                       <li>

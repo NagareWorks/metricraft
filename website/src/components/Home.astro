@@ -12,13 +12,14 @@ const t = translator(locale);
 const href = (slug = "") => localizedHref(slug, locale);
 const example = `from metricraft import QueryBuilder as Q
 
-requests = (
+query = (
     Q.from_metric("http_requests_total")
     .where_eq("job", "api")
+    .rate("5m").sum().by("job")
 )
-
-query = requests.rate("5m").sum().by("job")
 text = query.build("promql")`;
+const trace =
+  "M0 66 12 62 24 63 36 59 44 60 58 50 68 54 80 52 92 57 106 49 118 45 126 48 136 47 146 54 160 51 168 46 180 47 190 39 200 40 208 43 224 39 238 42 248 33 258 36 270 25 280 29 292 20 307 32 316 30 330 46 340 42 350 48 362 43 374 45 388 40 400 41 413 37 421 38 434 29 448 32 462 19 470 23 480 12 493 23 505 20 515 31 528 27 538 32 550 29 560 34";
 const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
 ---
 
@@ -26,7 +27,7 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
   home
   locale={locale}
   legacy={legacy}
-  title={t("Queries, thoughtfully composed.")}
+  title={t("Build PromQL and MetricsQL in Python")}
   description={t(
     "An immutable Python SDK for PromQL and MetricsQL. Build with a shared Rust core, save query strings anywhere, and execute them with one client.",
   )}
@@ -34,29 +35,40 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
   <main id="content" data-pagefind-body>
     <section class="hero">
       <div class="hero-copy">
-        <a class="release-note" href={href("internals/architecture")}
-          ><span class="status-dot"></span>
-          {t("A shared Rust core. A familiar Python API.")}
-          <span aria-hidden="true">↗</span></a
-        >
-        <p class="eyebrow hero-eyebrow">{t("The MetriCraft field guide")}</p>
+        <a class="engine-link" href={href("internals/architecture")}>
+          <svg
+            viewBox="0 0 32 16"
+            width="32"
+            height="16"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linejoin="round"
+            ><path d="M0 10h7l4-8 6 12 5-9 3 5h7"></path></svg
+          >
+          {t("Python SDK · Rust core")}
+        </a>
         <h1 data-pagefind-meta="title">
           {
             locale === "zh" ? (
               <>
-                让查询，
                 <>
-                  <br />
-                  <em>自然</em>
+                  <em>用 Python</em>
                   <br />
                 </>
-                成形。
+                构建 PromQL
+                <br />和 MetricsQL
               </>
             ) : (
               <>
-                Queries, <br />
-                <em>thoughtfully</em> <br />
-                composed.
+                Build PromQL
+                <br />
+                and MetricsQL
+                <>
+                  <br />
+                  <em>in Python.</em>
+                </>
               </>
             )
           }
@@ -64,63 +76,101 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
         <p class="hero-description">
           {
             t(
-              "Build PromQL and MetricsQL with immutable expressions. Save the string. Query your backend. Keep the choices yours.",
+              "Turn filters into reusable queries and run them against Prometheus or VictoriaMetrics. Change one expression without affecting the original.",
             )
           }
         </p>
         <div class="hero-ctas">
-          <a
-            class="button primary"
-            href={href("playground")}
-            aria-describedby="playground-intro"
-            >{t("Try the playground")} <span aria-hidden="true">↗</span></a
-          ><a class="text-link" href={href("getting-started")}
+          <a class="button primary" href={href("playground")}>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"
+              ><path
+                fill="currentColor"
+                d="M4 1.8a.8.8 0 0 0-1 .7v11a.8.8 0 0 0 1.2.7l9-5.5a.8.8 0 0 0 0-1.4Z"
+              ></path></svg
+            >
+            {t("Try the playground")}
+          </a>
+          <a class="button secondary" href={href("getting-started")}
             >{t("Getting started")} <span aria-hidden="true">→</span></a
           >
         </div>
-        <p class="hero-playground-intro" id="playground-intro">
-          {t("Choose filters. See the Python and PromQL. Try sample data.")}
-        </p>
-        <div class="hero-facts">
-          <span>Python 3.8+</span><span>{t("Rust core")}</span><span
-            >Apache 2.0</span
-          >
+        <div class="install-line">
+          <pre><code>uv add metricraft</code></pre>
         </div>
       </div>
       <div class="hero-example">
         <div class="code-window">
           <div class="code-title">
-            <span><i></i><i></i><i></i></span><span>request_rate.py</span><span
-              >PYTHON</span
+            <svg
+              viewBox="0 0 20 18"
+              width="19"
+              height="18"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+              ><path d="m6 4-5 5 5 5m8-10 5 5-5 5M12 1 8 17"></path></svg
             >
-          </div><Code code={example} lang="python" theme="github-dark" /><div
-            class="code-output"
-          >
+            request_rate.py
+          </div>
+          <Code code={example} lang="python" theme="github-dark" />
+          <div class="code-output">
             <span class="eyebrow">{t("Generated PromQL")}</span><code
               >{output}</code
             >
           </div>
-        </div>
-        <div class="example-caption">
-          <span class="branch-symbol" aria-hidden="true">⑂</span><p>
-            {t("Derive a new expression.")}<br /><strong
-              >{t("The original stays yours to reuse.")}</strong
+          <div class="sample-trace">
+            <span>{t("Sample data")} <code>· job="api"</code></span>
+            <span>124 req/s</span>
+            <svg
+              viewBox="0 0 560 90"
+              preserveAspectRatio="none"
+              aria-hidden="true"
             >
-          </p><a href={href("concepts")}>{t("Why immutable? ↗")}</a>
+              <defs>
+                <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
+                  <stop stop-color="#7394ff" stop-opacity=".56"></stop>
+                  <stop offset="1" stop-color="#645cff" stop-opacity=".04"
+                  ></stop>
+                </linearGradient>
+                <pattern
+                  id="grid"
+                  width="56"
+                  height="24"
+                  patternUnits="userSpaceOnUse"
+                >
+                  <path
+                    d="M0 24V0H56"
+                    stroke="#9da5d4"
+                    stroke-opacity=".22"
+                    fill="none"></path>
+                </pattern>
+              </defs>
+              <rect width="560" height="90" fill="url(#grid)"></rect>
+              <path d={`${trace}V90H0Z`} fill="url(#area)"></path>
+              <path
+                d={trace}
+                fill="none"
+                stroke="#92adff"
+                stroke-width="2.5"
+                stroke-linejoin="round"
+                vector-effect="non-scaling-stroke"></path>
+              <path d="M480 0V90" stroke="#ffb875" stroke-dasharray="3 4"
+              ></path>
+              <circle cx="480" cy="12" r="8" fill="#ffaf61" opacity=".22"
+              ></circle>
+              <circle cx="480" cy="12" r="4" fill="#ffbb79"></circle>
+            </svg>
+          </div>
         </div>
       </div>
     </section>
     <section class="workflow-section" aria-labelledby="workflow-title">
       <div class="section-heading">
-        <span class="eyebrow">{t("A small SDK. A clear boundary.")}</span><h2
-          id="workflow-title"
-        >
-          {t("From a user's choice")}<br />{t("to a useful answer.")}
-        </h2><p>
-          {t("Queries change with your application.")}<br />{
-            t("Your infrastructure doesn't need to.")
-          }
-        </p>
+        <span class="eyebrow">{t("How it works")}</span><h2 id="workflow-title">
+          {t("From filters to results")}
+        </h2>
       </div>
       <div class="workflow">
         <a class="workflow-step" href={href("examples/structured-selections")}
@@ -160,10 +210,10 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
     </section>
     <section class="reading-section" aria-labelledby="reading-title">
       <div>
-        <span class="eyebrow">{t("Go a little deeper")}</span><h2
+        <span class="eyebrow">{t("Guides and reference")}</span><h2
           id="reading-title"
         >
-          {t("Built to be")}<br />{t("understood.")}
+          {t("Explore the SDK")}
         </h2><p>
           {t("Start with a working example.")}<br />{
             t("Follow the details as far as you need.")
@@ -203,8 +253,8 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
     </section>
     <section class="open-source-note">
       <div class="open-source-mark" aria-hidden="true">{`{ }`}</div><div>
-        <span class="eyebrow">{t("Open source, in the open")}</span><h2>
-          {t("A query is a good place to start.")}
+        <span class="eyebrow">{t("Open source")}</span><h2>
+          {t("Install MetriCraft")}
         </h2><p>
           {
             t(

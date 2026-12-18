@@ -48,6 +48,7 @@ const previous = pages[index - 1] && localizedPage(pages[index - 1], locale),
       <h1 data-pagefind-meta="title">{page.title}</h1>
       <p class="doc-intro">{page.description}</p>
       <div class="prose">
+        {page.slug === "playground" && <Playground locale={locale} />}
         <Content />
         {page.slug === "reference/api" && <ApiDirectory locale={locale} />}
         {
@@ -55,7 +56,6 @@ const previous = pages[index - 1] && localizedPage(pages[index - 1], locale),
             <ApiIndex category={page.apiCategory as string} locale={locale} />
           )
         }
-        {page.slug === "playground" && <Playground locale={locale} />}
       </div>
       <div class="source-link" data-pagefind-ignore>
         <a href={`${repository}/blob/main/${page.source}`}

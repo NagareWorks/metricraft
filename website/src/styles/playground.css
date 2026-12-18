@@ -1,11 +1,28 @@
 .playground {
+  --series-1: #4845db;
+  --series-2: #cb5923;
+  --series-3: #1672bd;
+  --series-4: #a13593;
+  --series-5: #986817;
+  --series-6: #177e8a;
   margin: 28px 0;
+}
+:root[data-theme="dark"] .playground {
+  --series-1: #9fafff;
+  --series-2: #ffad75;
+  --series-3: #7dcaff;
+  --series-4: #ee97d5;
+  --series-5: #f9d269;
+  --series-6: #6ed4e6;
+}
+:root[data-theme="dark"] .lab-error {
+  color: #ffa79f;
 }
 .lab-banner {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 12px;
+  font-size: 14px;
   border-bottom: 1px solid var(--line);
   padding: 0 0 16px;
   margin-bottom: 20px;
@@ -21,10 +38,11 @@
   align-items: start;
 }
 .lab-panel {
+  box-shadow: 0 4px 14px #1a285007;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
-  padding: 24px;
+  padding: 21px;
   min-width: 0;
 }
 .lab-panel-heading {
@@ -36,12 +54,12 @@
 }
 .prose .lab-panel h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: 19px;
   border: 0;
 }
 .lab-number {
   font:
-    11px "IBM Plex Mono",
+    12px "IBM Plex Mono",
     monospace;
   color: var(--accent);
   background: var(--soft);
@@ -50,7 +68,7 @@
 }
 .playground label {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   margin: 14px 0 5px;
 }
@@ -65,7 +83,7 @@
   background: var(--paper);
   color: var(--ink);
   font: inherit;
-  font-size: 12px;
+  font-size: 14px;
 }
 .playground select:disabled,
 .playground input:disabled {
@@ -77,7 +95,7 @@
 }
 .lab-pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 .lab-section-heading,
@@ -89,12 +107,12 @@
   margin: 22px 0 10px;
 }
 .prose .playground h3 {
-  font-size: 11px;
+  font-size: 13px;
   margin: 0;
 }
 .lab-filter-row {
   display: grid;
-  grid-template-columns: 1fr 58px 1.1fr 26px;
+  grid-template-columns: minmax(0, 1fr) 65px minmax(0, 1.1fr) 26px;
   gap: 5px;
   margin: 8px 0;
 }
@@ -102,22 +120,32 @@
   background: none;
   border: 0;
   color: var(--accent);
-  font-size: 11px;
+  font-size: 13px;
   padding: 4px 0;
+}
+.lab-filter-row button:hover,
+.lab-presets button:hover {
+  color: var(--accent);
+  background: var(--soft);
+  border-color: var(--accent);
 }
 .lab-filter-row button {
   background: none;
   border: 0;
 }
 .lab-primary {
+  font-size: 15px;
   width: 100%;
   padding: 11px;
   margin-top: 15px;
   border: 0;
   border-radius: 6px;
-  background: #164c43;
+  background: var(--action);
   color: #fff;
   font-weight: 700;
+}
+.lab-primary:hover:not(:disabled) {
+  background: var(--action-hover);
 }
 .lab-primary:disabled {
   opacity: 0.6;
@@ -125,14 +153,14 @@
 .prose .lab-hint,
 .lab-dataset p,
 .lab-scope p {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
   line-height: 1.8;
   margin: 12px 0 0;
 }
 .prose pre.lab-code {
   font:
-    11px/1.8 "IBM Plex Mono",
+    13px/1.75 "IBM Plex Mono",
     monospace;
   padding: 18px;
   margin: 0;
@@ -140,7 +168,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   background: var(--code);
-  color: #d7eadf;
+  color: #e2e9ff;
   border: 0;
   border-radius: 7px;
 }
@@ -151,7 +179,7 @@
   margin-top: 0;
 }
 .lab-live {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--accent);
   margin-left: auto;
 }
@@ -160,7 +188,7 @@
   margin-top: 20px;
 }
 #result-status {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
   margin-left: auto;
 }
@@ -178,7 +206,7 @@
 }
 .lab-evaluation span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
 }
 #result-chart {
   min-height: 150px;
@@ -191,14 +219,14 @@
 #result-chart text {
   fill: var(--muted);
   font:
-    11px "IBM Plex Mono",
+    12px "IBM Plex Mono",
     monospace;
 }
 .chart-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 20px;
-  font-size: 10px;
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 .chart-legend span {
@@ -213,7 +241,7 @@
   width: 100%;
   display: table;
   margin: 0;
-  font-size: 11px;
+  font-size: 13px;
 }
 .lab-result-table caption {
   text-align: left;
@@ -234,7 +262,7 @@
   margin-left: auto;
 }
 .lab-presets button {
-  font-size: 11px;
+  font-size: 13px;
   padding: 6px 9px;
   background: var(--soft);
   border: 1px solid var(--line);
@@ -242,13 +270,13 @@
 }
 .playground textarea {
   font:
-    11px/1.7 "IBM Plex Mono",
+    13px/1.7 "IBM Plex Mono",
     monospace;
   resize: vertical;
 }
 .lab-error {
   color: #b13d2f;
-  font-size: 12px;
+  font-size: 14px;
   margin-top: 12px;
   overflow-wrap: anywhere;
 }
@@ -259,7 +287,7 @@
   border-radius: 8px;
 }
 .lab-scope summary {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -270,6 +298,11 @@
 .docs-layout:has(.playground) .table-of-contents {
   display: none;
 }
+.doc-main:has(.playground) .doc-intro {
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-bottom: 0;
+}
 .doc-main:has(.playground) {
   max-width: none;
 }
@@ -278,7 +311,7 @@
     grid-template-columns: 175px minmax(0, 1fr);
   }
   .lab-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 760px) {
@@ -318,6 +351,12 @@
   .lab-filter-row input:nth-of-type(2) {
     grid-column: 2 / -1;
     grid-row: 2;
+  }
+  .lab-filter-row button:hover,
+  .lab-presets button:hover {
+    color: var(--accent);
+    background: var(--soft);
+    border-color: var(--accent);
   }
   .lab-filter-row button {
     grid-column: 3;

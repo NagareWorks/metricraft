@@ -1,6 +1,7 @@
 """Build the browser demo from the same Rust core as the Python SDK."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,3 +22,6 @@ run("cargo", "build", "--manifest-path", str(manifest), "--locked", "--release",
     "--target", "wasm32-unknown-unknown", "--target-dir", str(target))
 run("wasm-bindgen", str(target / "wasm32-unknown-unknown/release/metricraft_playground.wasm"),
     "--target", "web", "--out-dir", str(output), "--out-name", "builder")
+(output / "builder.js").replace(output / "_bindings.js")
+for name in ("builder.js", "query.js"):
+    shutil.copyfile(ROOT / "wasm" / name, output / name)

@@ -63,6 +63,12 @@ impl<'a> TypeChecks<'a> {
         single: bool,
     ) -> Result<()> {
         let metric = syntax::metric_source(binding_body(value));
+        if !single
+            && self.validation == crate::expression::Validation::Source
+            && syntax::selector_counts(metric) == Some((1, 1))
+        {
+            return Ok(());
+        }
         check_metric(metric, single)?;
         let inherited = self
             .inherited_alternatives
@@ -290,7 +296,7 @@ impl<'a> TypeChecks<'a> {
             && !syntax::is_filter_list(target)
         {
             return Err(
-                "WITH filter requires an unnamed selector without alternatives or exact __name__"
+                "WITH filter requires an unnamed selector without alternatives or a nonempty exact __name__"
                     .into(),
             );
         }

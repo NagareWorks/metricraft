@@ -214,6 +214,12 @@ fn arguments_expand_again_in_the_declaration_prefix() {
         ("WITH(f(x)=x+y,y=up) f(down)", "(down + y)"),
         ("WITH(x=up[5m]) x offset 1h", "(up[5m]) offset 1h"),
         ("WITH (x=10m) rate(up[x])", "rate(up[10m])"),
+        (r#"WITH(f(x,s)={__name__=s}) f(1,"x")"#, "1"),
+        (
+            r#"WITH (m=up{env="prod"}) m{job="api"}"#,
+            r#"up{env="prod",job="api"}"#,
+        ),
+        (r#"WITH (m={}) m{job="api"}"#, "{}"),
     ] {
         let root = source(text);
         let expanded = resolve(&root);
@@ -226,6 +232,7 @@ fn arguments_expand_again_in_the_declaration_prefix() {
 #[test]
 fn modifier_names_must_agree_across_all_alternatives() {
     for text in [
+        r#"WITH (m=service,a={__name__="m" or __name__="m"},f(job,x)=x) f(a,sum by(job)(up))"#,
         r#"WITH (f(job,x)=x) f({__name__="service" or __name__="service"},sum by(job)(up))"#,
         r#"WITH (f(x)=sum by(x)(up)) f({__name__="service" or __name__="service"})"#,
     ] {
@@ -323,4 +330,153 @@ fn work_includes_validation_walks_and_discarded_duration_copies() {
         assert!(err.contains("max_work"), "{err}");
         assert_eq!(resolve(&expr).children().len(), 32);
     }
+}
+
+#[test]
+fn empty_exact_names_are_unnamed_filters_and_survive_both_orders() {
+    for q in [
+        r#"WITH(a={__name__=""}) up{a}"#,
+        r#"WITH(a={__name__=""}) {a,__name__="up"}"#,
+        r#"WITH(a={__name__=""}) {__name__="up",a}"#,
+        r#"WITH(a={__name__=""},b=up) b{a}"#,
+    ] {
+        let text = render(&resolve(&source(q)));
+        assert_eq!(text, r#"{__name__="",__name__="up"}"#);
+        assert_eq!(render(&source(&text)), text);
+    }
+    let q = source(r#"WITH(f(a)={a}) f({__name__=""})"#);
+    assert_eq!(render(&resolve(&q)), r#"{__name__=""}"#);
+    assert!(q
+        .replace_metricsql_source_at(&[1, 0], &source("up"), BuildOptions::default())
+        .is_err());
+}
+
+#[test]
+fn computed_empty_binding_still_requires_one_filter_group() {
+    for text in [
+        r#"WITH(a={},f(s)={__name__=s}) f("a")"#,
+        r#"WITH(a={},f(s)={__name__=s,j="a"}) f("a")"#,
+        r#"WITH(a={},s="a") {__name__=s,j="a"}"#,
+    ] {
+        let expr = source(text);
+        assert!(expr.build(Mode::MetricsQl).is_err());
+        assert_eq!(render(&resolve(&expr)), "{}");
+    }
+    let invalid = r#"WITH(a={},f(s)={__name__=s or __name__=s,j="a"}) f("a")"#;
+    assert!(Expr::parse_metricsql_source(invalid, ParseOptions::default()).is_err());
+}
+
+#[test]
+fn filters_distribute_below_rollups_and_pay_for_rebuilt_intervals() {
+    let q = source(r#"WITH(d=up[5m:1m]) d{job="a" or job="b"}"#);
+    assert_eq!(
+        render(&resolve(&q)),
+        r#"{__name__="up",job="a" or __name__="up",job="b"}[5m:1m]"#
+    );
+    let long = "1s".repeat(512);
+    let calls = (0..32)
+        .map(|i| format!(r#"ignore(f("m{i}"))"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let text = format!("WITH(d=up[{long}], f(x)=d{{job=x}}, ignore(x)=up) ({calls})");
+    let root = source(&text);
+    let error = root
+        .resolve_metricsql(BuildOptions::default(), 12_000)
+        .unwrap_err();
+    assert!(error.contains("max_work"), "{error}");
+    assert_eq!(resolve(&root).children().len(), 32);
+}
+
+#[test]
+fn propagate_computed_name_before_adding_a_regex() {
+    let rule = source(r#"WITH(s="up",m={__name__=s or job="api"}) m{__name__=~".+"}"#);
+    let expanded = render(&resolve(&rule));
+    assert_eq!(
+        expanded.matches(r#"__name__="up""#).count(),
+        2,
+        "{expanded}"
+    );
+    assert_eq!(expanded.matches(r#"__name__=~".+""#).count(), 2);
+    assert_eq!(render(&source(&expanded)), expanded);
+}
+
+#[test]
+fn duplicates_do_not_double_at_each_binding() {
+    let mut bindings = vec![r#"m0={job="api",job!="web"}"#.to_owned()];
+    for n in 0..25 {
+        bindings.push(format!("m{}={{m{n},m{n}}}", n + 1));
+    }
+    let text = format!("WITH({}) up{{m25}}", bindings.join(","));
+    let original = source(&text);
+    let expr = resolve(&original);
+    assert_eq!(render(&expr), r#"up{job="api",job!="web"}"#);
+    assert!(render(&original).contains("m25"));
+    let bound = source(r#"WITH(m=up{job="api"}) m{job="api",job=~"api",zone="east"}"#);
+    assert_eq!(
+        render(&resolve(&bound)),
+        r#"up{job="api",job=~"api",zone="east"}"#
+    );
+}
+
+#[test]
+fn builder_distributes_matchers_over_nested_alternatives() {
+    let two = Expr::apply("selector_or", "", "", &[source("up"), source("down")]).unwrap();
+    let three = Expr::apply("selector_or", "", "", &[two, source("unknown")]).unwrap();
+    let value = Expr::apply("reference", "s", "string", &[]).unwrap();
+    let filtered = Expr::apply("match_expr", "job", "=", &[three, value]).unwrap();
+    let root = Expr::apply(
+        "with",
+        "",
+        "",
+        &[filtered, source(r#""s""#), source(r#""api""#)],
+    )
+    .unwrap();
+    let result = resolve(&root);
+    assert_eq!(result.children().len(), 3);
+    assert_eq!(render(&result).matches(r#"job="api""#).count(), 3);
+    assert!(render(&root).contains("WITH"));
+}
+
+#[test]
+fn metric_name_scans_are_bounded_on_discarded_selectors() {
+    let name = "a".repeat(2048);
+    let calls = (0..32)
+        .map(|i| format!(r#"ignore(f("m{i}"))"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let text = format!("WITH(m={name}, f(x)=m{{job=x}}, ignore(x)=up) ({calls})");
+    let root = source(&text);
+    let err = root
+        .resolve_metricsql(BuildOptions::default(), 16_000)
+        .unwrap_err();
+    assert!(err.contains("max_work"), "{err}");
+    assert_eq!(resolve(&root).children().len(), 32);
+}
+
+#[test]
+fn nested_union_rebuilds_charge_each_name_scan() {
+    let mut groups = source(&"a".repeat(2048));
+    for i in 0..24 {
+        groups = Expr::apply("selector_or", "", "", &[groups, source(&format!("m{i}"))]).unwrap();
+    }
+    let root = Expr::apply("with", "", "", &[groups, source(r#""s""#), source("1")]).unwrap();
+    let limited = root.resolve_metricsql(BuildOptions::default(), 16_000);
+    assert!(matches!(limited,Err(error) if error.contains("max_work")));
+    assert_eq!(resolve(&root).children().len(), 25);
+}
+
+#[test]
+fn repeated_names_on_a_zero_branch_binding_do_not_add_filters() {
+    for text in [
+        r#"WITH(a={}) {__name__="a" or __name__="a"}"#,
+        r#"WITH(a={},f(x)=x) f({__name__="a" or __name__="a"})"#,
+        r#"WITH(f(a)={__name__="a" or __name__="a"}) f({})"#,
+        r#"WITH(m={},a=m) {__name__="a" or __name__="a"}"#,
+    ] {
+        let root = source(text);
+        assert_eq!(render(&resolve(&root)), "{}");
+        assert!(render(&root).contains(" or "));
+    }
+    let filtered = r#"WITH(a={}) {__name__="a" or __name__="a",job="api"}"#;
+    assert!(Expr::parse_metricsql_source(filtered, ParseOptions::default()).is_err());
 }

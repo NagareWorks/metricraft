@@ -4,6 +4,7 @@
 //! Evaluate arguments in the caller first. At each use, expand that result
 //! under the declaration prefix and only the preceding argument slots.
 mod labels;
+mod selectors;
 mod time;
 use super::Template;
 use crate::expression::parser::regex::Budget;
@@ -12,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 type Scope = usize;
-type Key = (*const Node, Scope);
+type Key = (*const Node, Scope, bool);
 
 struct Slot {
     name: String,
@@ -21,8 +22,9 @@ struct Slot {
 }
 
 enum Step {
-    Visit(Expr, Scope),
-    Finish(Expr, Scope, usize),
+    Visit(Expr, Scope, bool),
+    Select(Expr),
+    Finish(Expr, Scope, usize, bool),
     Store(Key),
     Timestamp(Expr),
 }
@@ -35,7 +37,7 @@ struct Resolver {
 }
 
 impl Expr {
-    /// Expand MetricsQL WITH bindings outside selector fragments. Keep the source
+    /// Expand the supported MetricsQL WITH substitutions. Keep the source
     /// immutable and validate the returned expression with normal build rules.
     pub fn resolve_metricsql(&self, options: BuildOptions, max_work: usize) -> Result<Expr> {
         if max_work == 0 {
@@ -119,9 +121,9 @@ impl Resolver {
             for (name, arg) in sig.names.iter().zip(args) {
                 scope = self.bind(scope, name, arg)?;
             }
-            Ok(Step::Visit(body.clone(), scope))
+            Ok(Step::Visit(body.clone(), scope, false))
         } else if args.is_empty() {
-            Ok(Step::Visit(target, scope))
+            Ok(Step::Visit(target, scope, false))
         } else {
             Err("unexpected arguments for a WITH value".into())
         }
@@ -131,12 +133,13 @@ impl Resolver {
         &mut self,
         expr: Expr,
         mut scope: Scope,
+        fragment: bool,
         steps: &mut Vec<Step>,
         values: &mut Vec<Expr>,
     ) -> Result<()> {
         // Every input node stays alive through the root or a slot
         // holding an expanded argument. No address outlives this walk.
-        let key = (Arc::as_ptr(&expr.0), scope);
+        let key = (Arc::as_ptr(&expr.0), scope, fragment);
         if let Some(prior) = self.cache.get(&key) {
             values.push(prior.clone());
             return Ok(());
@@ -146,7 +149,7 @@ impl Resolver {
             for (name, value) in decls {
                 scope = self.bind(scope, name, value.clone())?;
             }
-            steps.push(Step::Visit(body.clone(), scope));
+            steps.push(Step::Visit(body.clone(), scope, false));
             return Ok(());
         }
         // Charge variable-width argument lists before allocating handles.
@@ -167,16 +170,26 @@ impl Resolver {
                 | Kind::Selector(_)
                 | Kind::Extra(Extra::Duration(_) | Extra::TemplateNumber(..))
         ) {
-            values.push(expr);
+            if !fragment && matches!(expr.0.kind, Kind::Selector(_)) {
+                values.push(self.unique(&expr)?);
+            } else {
+                values.push(expr);
+            }
             return Ok(());
         }
         let children = expr.children();
-        steps.push(Step::Finish(expr, scope, children.len()));
+        let branches = matches!(expr.0.kind, Kind::Extra(Extra::Selectors(..)));
+        let matcher = matches!(
+            expr.0.kind,
+            Kind::Extra(Extra::Matcher(..) | Extra::FilterRef(..))
+        );
+        steps.push(Step::Finish(expr, scope, children.len(), fragment));
         steps.extend(
             children
                 .into_iter()
+                .enumerate()
                 .rev()
-                .map(|child| Step::Visit(child, scope)),
+                .map(|(i, child)| Step::Visit(child, scope, branches || matcher && i == 0)),
         );
         Ok(())
     }
@@ -186,6 +199,7 @@ impl Resolver {
         expr: Expr,
         scope: Scope,
         count: usize,
+        fragment: bool,
         steps: &mut Vec<Step>,
         values: &mut Vec<Expr>,
     ) -> Result<()> {
@@ -234,8 +248,31 @@ impl Resolver {
             return Ok(());
         }
         match &expr.0.kind {
-            Kind::Extra(Extra::BoundSelector(..) | Extra::Matcher(..) | Extra::FilterRef(..)) => {
-                return Err("MetricsQL selector substitution requires an expanded selector".into());
+            Kind::Extra(Extra::BoundSelector(..)) => {
+                values.push(self.selection(&args[0], &args[1])?);
+                return Ok(());
+            }
+            Kind::Extra(Extra::Matcher(..) | Extra::FilterRef(..) | Extra::Selectors(..)) => {
+                // A materialized metric in a caller is already resolved.
+                let resolved = matches!(&expr.0.kind, Kind::Extra(Extra::Selectors(items,..))
+                                if items.iter().all(|i| matches!(i.0.kind, Kind::Selector(_))));
+                let mut filters = if resolved {
+                    expr
+                } else {
+                    self.materialize(&expr, &args)?
+                };
+                if !fragment {
+                    filters = self.normalize(&filters)?;
+                }
+                if !fragment && !resolved {
+                    if let Some((step, rest)) = self.substitute(&filters, scope)? {
+                        steps.push(Step::Select(rest));
+                        steps.push(step);
+                        return Ok(());
+                    }
+                }
+                values.push(filters);
+                return Ok(());
             }
             Kind::KeepNames(_) if literal(&args[0]).is_some() => {
                 values.push(args.remove(0));
@@ -274,13 +311,13 @@ impl Resolver {
     }
 
     fn expand(&mut self, root: &Expr) -> Result<Expr> {
-        let mut steps = vec![Step::Visit(root.clone(), 0)];
+        let mut steps = vec![Step::Visit(root.clone(), 0, false)];
         let mut values = Vec::<Expr>::new();
         while let Some(step) = steps.pop() {
             self.charge(1)?;
             match step {
-                Step::Visit(expr, scope) => {
-                    self.visit(expr, scope, &mut steps, &mut values)?;
+                Step::Visit(expr, scope, fragment) => {
+                    self.visit(expr, scope, fragment, &mut steps, &mut values)?;
                 }
                 Step::Store(key) => {
                     let value = values.last().expect("expanded expression");
@@ -297,9 +334,12 @@ impl Resolver {
                         Some(Mode::MetricsQl),
                     )?);
                 }
-
-                Step::Finish(expr, scope, count) => {
-                    self.finish(expr, scope, count, &mut steps, &mut values)?;
+                Step::Select(filters) => {
+                    let base = values.pop().expect("metric binding");
+                    values.push(self.selection(&base, &filters)?);
+                }
+                Step::Finish(expr, scope, count, fragment) => {
+                    self.finish(expr, scope, count, fragment, &mut steps, &mut values)?;
                 }
             }
         }

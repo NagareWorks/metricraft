@@ -177,6 +177,12 @@ impl<'a> Context<'a> {
             {
                 return Ok(());
             }
+            if !single
+                && checks.validation == crate::expression::Validation::Source
+                && syntax::selector_counts(metric) == Some((1, 1))
+            {
+                return Ok(());
+            }
             check_metric(metric, single)
                 .map_err(|e| format!("computed metric name would capture a binding: {e}"))?;
             let slot = target as *const Expr;

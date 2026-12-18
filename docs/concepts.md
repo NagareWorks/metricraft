@@ -1,70 +1,93 @@
-# A few useful ideas
+# Reuse a query for a chart and an alert
 
-## Expressions are values
+<a id="expressions-are-values"></a>
 
-An expression describes a query. Creating or combining one does not contact a
-server. Each operation returns a new value; an existing expression cannot be
-renamed, edited or consumed by a later operation.
+## Start with the chart
+
+A dashboard should show every service. An alert should list only the ones
+above a threshold. Build the request rate once and use it in both places.
 
 ```python
 from metricraft import QueryBuilder as Q
 
-requests = Q.from_metric("http_requests_total")
-api = requests.where_eq("job", "api")
-worker = requests.where_eq("job", "worker")
+requests = Q.from_metric("http_requests_total").where_eq("environment", "production")
+rate = requests.rate("5m").sum().by("service")
+
+chart = rate.build("promql")
+alert = (rate > 2).build("promql")
+
+assert rate.build("promql") == chart
+assert alert != chart
 ```
+
+The comparison gives you a new expression. You can change the alert threshold
+without changing the chart. Keep the return value of each call. A line like
+`requests.where_eq("service", "api")` on its own leaves `requests` unchanged.
 
 ```mermaid
-flowchart TB
-  accTitle: Derive independent branches from one expression
-  accDescr: API and worker branches share a base selector while retaining their own filters and derived operations.
-base["requests: base selector"] --> api["api: add job=api"]
-  base --> worker["worker: add job=worker"]
-  api --> rate["rate: API request rate"]
-  base -. "Still reusable" .-> next["Other branches"]
+flowchart LR
+  accTitle: One request rate feeds two queries
+  accDescr: Both queries share the same five-minute rate. Only the alert adds a threshold.
+  req["Production requests"] --> rate["5-minute rate by service"]
+  rate --> chart["Chart · all services"]
+  rate --> threshold["More than 2 requests/s"]
+  threshold --> alert["Alert · matching services"]
 ```
 
-Rust nodes share immutable subexpressions through reference counting. A branch
-does not deep-copy the whole tree. Retaining many distinct roots still consumes
-memory: sharing reduces duplication, but is not a limit on application-owned
-queries. See [sharing and memory](memory.md).
+The Rust core shares unchanged parts of the expression tree. Creating the alert
+only adds the comparison and the threshold. Keeping every revision still
+uses memory. See [how to measure it](memory.md).
 
-## Build chooses the dialect
+<a id="build-chooses-the-dialect"></a>
 
-There is one `QueryBuilder`. `.build("promql")` and `.build("metricsql")`
-validate the entire expression for the chosen language and render a string.
-MetricsQL-only forms fail when built as PromQL; PromQL-only forms fail when built
-as MetricsQL. The API reference labels both `vm_only` and `prom_only` methods.
-Experimental Prometheus forms
-need explicit build flags and matching server configuration.
+## Choose the language when you build
 
-The default build mode is MetricsQL. Building the same supported expression for
-both languages does not imply identical numerical results from their servers.
-See the [language contract](language-support.md) for exact baselines and limits.
+Use `rate.build("promql")` for Prometheus and `rate.build("metricsql")` for
+VictoriaMetrics. The default is MetricsQL. Either call checks the entire
+expression, including nested functions, before it returns text.
 
-## Strings are data during construction
+Look for **MetricsQL only** and **PromQL only** in the [Python API](api-reference.md).
+Experimental syntax may need a flag in both the builder and the server.
+Check [language support](language-support.md) for the tested versions.
 
-Pass label values to methods such as `.where_eq()`. The builder escapes them as
-literals. Pass actual expressions to expression arguments. A string passed to
-`Q.function()` is a string literal, never an embedded query fragment.
+<a id="strings-are-data-during-construction"></a>
 
-The application still chooses which metrics, labels, operations and regexes a
-user is permitted to request. A syntactically safe query can be expensive or
-access data a particular user should not see.
+## Pass filter values separately
 
-## Persistence belongs to your application
+If a user enters `api"east`, pass that exact value to `where_eq`. The builder
+quotes it for you. The backslash in the result keeps the quote inside the
+label value.
 
-The output of `.build()` is an ordinary string. Save it in a database, YAML, XML
-or any other format you own, using that format's normal serializer. Load it later
-and give it to `DatabaseClient`.
+```python
+service = Q.from_metric("up").where_eq("service", 'api"east')
+print(service.build("promql"))
+```
 
-MetriCraft does not store queries, validate arbitrary stored query text, or
-provide access control. Its builder protects structured construction. Its client
-executes the supplied text. The [saved-query example](examples/02_saved_query/README.md)
-shows this boundary with SQLite and an offline transport.
+```promql
+up{service="api\"east"}
+```
 
-## Evaluation belongs to the backend
+A string passed to `Q.function()` is also a literal. To nest a calculation,
+pass a query expression. Your application still decides which metrics, labels
+and operations a user may request. A valid query can be expensive.
 
-MetriCraft constructs syntax and handles HTTP requests. It does not evaluate a
-query or implement a time-series database. Backend retention, staleness, query
-cost and numerical behavior remain server concerns.
+<a id="persistence-belongs-to-your-application"></a>
+
+## Save the finished query
+
+Save `chart` and `alert` as strings alongside the name of the target backend.
+Use your database driver or your usual YAML or XML serializer. When the chart
+opens, read the string and pass it to `client.query_range()` with a time range.
+
+The client sends the text it receives. Check permissions in your application
+before executing a saved query. See the [SQLite example](examples/02_saved_query/README.md)
+or [open a saved query in the playground](playground.md).
+
+<a id="evaluation-belongs-to-the-backend"></a>
+
+## Check the result on your server
+
+The server decides which samples are available and how to evaluate them.
+A query that builds in both languages can return different numbers on
+Prometheus and VictoriaMetrics. Test alert thresholds on the server that
+will run the rule.

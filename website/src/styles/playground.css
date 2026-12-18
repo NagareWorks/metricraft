@@ -41,7 +41,7 @@
   flex-wrap: wrap;
   margin-top: 8px;
 }
-.source-actions select,
+.playground .source-actions select,
 .source-actions .lab-primary {
   width: auto;
   margin: 0;
@@ -59,9 +59,10 @@
   .source-actions {
     gap: 8px;
   }
-  .source-actions select,
+  .playground .source-actions select,
   .source-actions .lab-primary {
     flex: 1 0 auto;
+    font-size: 16px;
     padding: 9px 7px;
   }
 }

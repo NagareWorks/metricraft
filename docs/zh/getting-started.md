@@ -1,95 +1,69 @@
-# 构建第一条查询
+# 第一条查询
 
-MetriCraft 是用于构建 PromQL、MetricsQL 并查询 Prometheus 或 VictoriaMetrics 的 Python SDK。Rust 管理不可变表达式树，Python 提供链式 API 和独立的 HTTP 客户端。
+生产环境里，每个服务平均每秒处理多少个请求？先用 Python 生成查询，再去[查询体验区](playground.md)试跑。两步都不需要搭建 Prometheus。
 
 <a id="install-from-pypi"></a>
 
 ## 从 PyPI 安装
 
-需要 Python 3.8 或更新版本。推荐使用 [uv](https://docs.astral.sh/uv/) 管理项目依赖和环境。在已有 uv 项目中执行以下命令；如果是新项目，先运行 `uv init`：
+需要 Python 3.8 或更高版本。推荐用 [uv](https://docs.astral.sh/uv/) 管理依赖。如果目录是空的，先运行 `uv init`，然后安装 MetriCraft。
 
 ```sh
 uv add metricraft
 ```
 
-也可以使用 pip。先在应用目录中创建虚拟环境：
-
-```sh
-python -m venv .venv
-```
-
-Windows PowerShell 中运行 `.venv\Scripts\Activate.ps1` 激活环境；Linux/macOS 中运行 `source .venv/bin/activate`，然后安装：
-
-```sh
-python -m pip install metricraft
-```
-
-回归测试覆盖启用 GIL 的 CPython 3.8–3.15。Python 3.14 和 3.15 还会在所有提供预编译包的平台上执行独立的 wheel 安装验证。
-
-匹配平台的 wheel 已包含 Rust 核心，使用时不需要安装 Rust、Cargo、编译器，也不需要克隆本仓库。使用 uv 时，将下文的 `python` 命令换成 `uv run python`。
-
-<a id="precompiled-platforms"></a>
-
-### 预编译平台
-
-| 系统 | Python 架构 | 最低运行要求 |
-| --- | --- | --- |
-| Windows | x86_64（64 位） | 运行 64 位 Python 的 Windows |
-| Linux | x86_64 | glibc 2.28 或更新版本 |
-| macOS | x86_64（Intel） | macOS 11 或更新版本 |
-| macOS | arm64（Apple Silicon） | macOS 11 或更新版本 |
-
-wheel 必须与当前 Python 解释器的平台和架构匹配。目前没有 Linux ARM64、Alpine/musl 和 32 位 Windows 的预编译 wheel。源码安装需要 Rust 和平台 C 链接器，具体见[源码环境配置](contributing.md#set-up)。
-
-如果只接受预编译 wheel、不希望触发源码构建：
-
-```sh
-python -m pip install --only-binary=:all: metricraft
-```
-
-如果 pip 提示找不到匹配的发行包，请检查 Python 版本、架构和软件包索引。镜像站可能尚未同步发布内容，必要时加上 `--index-url https://pypi.org/simple` 重试。
-
-<a id="free-threaded-cpython"></a>
-
-### 自由线程 CPython
-
-CPython 3.14t 和 3.15t 会在关闭 GIL 时执行测试，包括 wheel 安装验证。它们使用相同的平台 wheel：打包的 Rust 库采用 C ABI，不链接 CPython 扩展 ABI。自由线程从 [Python 3.14](https://peps.python.org/pep-0779/) 起成为官方正式支持的可选构建。
-
-自由线程解释器也可以启用 GIL，因此需要检查实际运行模式：
-
-```sh
-python -c "import sys, sysconfig; print(sysconfig.get_config_var('Py_GIL_DISABLED'), sys._is_gil_enabled())"
-```
-
-自由线程执行时应输出 `1 False`。不可变查询表达式可以在线程间共享。客户端应在使用前完成配置，等待未完成请求结束后再关闭；共享客户端时，自定义传输也需要支持线程安全。并发关闭客户端会确保每个自有传输只释放一次，但不会让用户回调或可变配置自动变得线程安全。
+如果你已经在虚拟环境里使用 pip，运行 `python -m pip install metricraft` 即可。
 
 <a id="compose-a-query"></a>
 
-## 组合查询
+## 生成 PromQL
+
+把下面的代码保存为 `first_query.py`。
 
 ```python
 from metricraft import QueryBuilder as Q
 
-requests = Q.from_metric("http_requests_total").where_eq("job", "api")
-rate = requests.rate("5m").sum().by("job")
-text = rate.build("promql")
-
-assert text == 'sum by (job) (rate(http_requests_total{job="api"}[5m]))'
-assert requests.build("promql") == 'http_requests_total{job="api"}'
+requests = Q.from_metric("http_requests_total").where_eq("environment", "production")
+per_service = requests.rate("5m").sum().by("service")
+text = per_service.build("promql")
 print(text)
 ```
 
-将代码保存为 `first_query.py`，运行 `python first_query.py`。这个示例完全离线，输出 `sum by (job) (rate(http_requests_total{job="api"}[5m]))`。
+运行 `uv run python first_query.py`。用 pip 安装的用户可以直接运行 `python first_query.py`。你会看到下面这条查询。
 
-第二个断言说明：派生出 `rate` 后，`requests` 仍然不变。任何表达式都可以作为新分支的起点反复使用。
+```promql
+sum by (service) (rate(http_requests_total{environment="production"}[5m]))
+```
 
-在构建时选择 `"promql"` 或 `"metricsql"`。默认是 `"metricsql"`；显式指定方言，便于将保存的查询与目标后端对应起来。不受所选方言支持的形式会报错，嵌套表达式也会检查。
+`rate("5m")` 先算出每个实例在过去五分钟内的平均每秒请求数。`sum().by("service")` 再把同一服务下各个实例的速率相加。不同实例的计数器可能在不同时间归零，所以要先算速率，再求和。
+
+`build("promql")` 按 Prometheus 的语法检查表达式，返回字符串。如果用的是 VictoriaMetrics，可以写 `build("metricsql")`。省略参数时，`build()` 默认选择 MetricsQL。
+
+<a id="try-the-query"></a>
+
+## 只看超过阈值的服务
+
+在[查询体验区](playground.md)展开**打开已有查询**，粘贴刚才打印的语句，点击**载入表单**，再点击**运行查询**。使用默认数据，在第 600 秒，`api` 每秒约处理 4.78 个请求，`worker` 每秒处理 1 个。
+
+如果只想看每秒请求数大于 2 的服务，在脚本末尾加一行。
+
+```python
+print((per_service > 2).build("promql"))
+```
+
+把第二行输出载入表单，再运行一次。这次结果里只剩 `api`。
+
+```promql
+(sum by (service) (rate(http_requests_total{environment="production"}[5m])) > 2)
+```
+
+原来的 `per_service` 仍然包含两个服务。你可以用它画图，再用带阈值的表达式设置告警。
 
 <a id="execute-with-the-client"></a>
 
-## 通过客户端执行
+## 查询自己的 Prometheus
 
-下面的示例需要一个可访问的 Prometheus 服务。它与离线构建示例不同，返回结果取决于服务中的数据。
+如果 Prometheus 运行在 `http://localhost:9090`，把下面的代码接在 `first_query.py` 后面。它会把第一条不带阈值的查询发给你的服务器。
 
 ```python
 from metricraft import DatabaseClient, PrometheusConfig
@@ -99,32 +73,46 @@ with DatabaseClient(PrometheusConfig("http://localhost:9090")) as client:
     print(result.is_success)
 ```
 
-客户端也接受从应用存储中读取的查询字符串。只使用字符串查询时，不需要加载原生构建库。使用上下文管理器关闭传输资源；异步调用使用 `async with`。
+请求成功但结果为空？检查服务器上是否有 `http_requests_total`，标签是否满足 `environment="production"`，以及过去五分钟内是否采到了足够的样本。
 
-<a id="check-which-package-is-loaded"></a>
-
-## 检查实际加载的安装包
-
-如果以前的开发安装仍在加载本地源码，可以先检查：
-
-```sh
-python -m pip show metricraft
-python -c "import metricraft; print(metricraft.__file__)"
-```
-
-输出中的 `Editable project location` 表示当前安装指向源码。要在同一个环境中将它替换成已发布的 wheel：
-
-```sh
-python -m pip install --force-reinstall --only-binary=:all: --index-url https://pypi.org/simple metricraft
-```
-
-替换安装包后，重启已经运行的 Python 进程或 notebook 内核。发布的 wheel 会加载自身携带的原生库。如果开发时设置的 `METRICRAFT_NATIVE_LIB` 指向旧库或不存在的文件，请移除该覆盖设置。源码开发安装应放在单独的虚拟环境中。
+`client.query()` 也可以直接发送你从数据库读出的查询字符串。想知道怎样存取查询，可以看 [SQLite 示例](examples/02_saved_query/README.md)。异步调用见[客户端指南](client-guide.md)。
 
 <a id="where-to-go-next"></a>
 
-## 接下来阅读
+## 接下来可以试试
 
-- [构建查询](building-queries.md)：过滤、分组和向量匹配。
-- [查询后端](client-guide.md)：连接配置与异步调用。
-- [从界面选项构建查询](examples/01_configurable_query/README.md)：离线应用示例。
-- [语言支持](language-support.md)：版本基线与功能开关。
+- [复用一条查询](concepts.md)，分别用于图表和告警。
+- [构建查询](building-queries.md)，添加筛选条件、分组和向量匹配。
+- [把表单选项传给 Python](examples/01_configurable_query/README.md)。
+- 使用实验语法前，先查看[语言支持](language-support.md)。
+
+<a id="check-which-package-is-loaded"></a>
+
+## 安装细节
+
+<a id="precompiled-platforms"></a>
+
+### 预编译平台
+
+预编译 wheel 已包含 Rust 库。选包时请看实际运行的 **Python 解释器架构**，它可能和机器架构不同。
+
+| 系统 | Python 架构 | 最低运行要求 |
+| --- | --- | --- |
+| Windows | x86_64（64 位） | 运行 64 位 Python 的 Windows |
+| Linux | x86_64 | glibc 2.28 或更新版本 |
+| macOS | x86_64（Intel） | macOS 11 或更新版本 |
+| macOS | arm64（Apple Silicon） | macOS 11 或更新版本 |
+
+只安装预编译包可以用 `python -m pip install --only-binary=:all: metricraft`。如果找不到匹配的包，请检查 Python 版本、架构和软件源。目前 Linux ARM64、Alpine/musl 和 32 位 Windows 没有预编译包。[从源码构建](contributing.md#set-up)需要 Rust 和 C 链接器。
+
+<a id="free-threaded-cpython"></a>
+
+### 自由线程 CPython
+
+CI 覆盖 CPython 3.8–3.15，还会在 3.14 和 3.15 上安装并验证 wheel。同一平台的 wheel 也适用于 3.14t 和 3.15t。在这两种解释器中运行下面的命令，可以检查 GIL 是否已关闭。
+
+```sh
+python -c "import sys, sysconfig; print(sysconfig.get_config_var('Py_GIL_DISABLED'), sys._is_gil_enabled())"
+```
+
+输出 `1 False` 表示自由线程已启用。不可变表达式可以跨线程共享。共享客户端时，先完成配置，确认自定义传输和回调支持多线程访问，再开始发请求。等所有请求结束后再关闭客户端。

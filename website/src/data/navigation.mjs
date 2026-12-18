@@ -11,14 +11,14 @@ export const groups = [
         source: "docs/getting-started.md",
         title: "Your first query",
         description:
-          "Install the SDK, compose a query, and choose how to execute it.",
+          "Calculate requests per second for each service and try the query on sample data.",
       },
       {
         slug: "concepts",
         source: "docs/concepts.md",
-        title: "A few useful ideas",
+        title: "Reuse a query",
         description:
-          "Immutable expressions, two dialects, and a clear boundary between building and execution.",
+          "Use one request rate for a chart and an alert. Learn when to build a string and when to send it.",
       },
     ],
   },
@@ -30,28 +30,28 @@ export const groups = [
         source: "docs/building-queries.md",
         title: "Build queries",
         description:
-          "Compose selectors, rollups, aggregates and matching rules from structured inputs.",
+          "Filter metrics by label, calculate rates and group the results by service.",
       },
       {
         slug: "guides/client",
         source: "docs/client-guide.md",
-        title: "Query your backend",
+        title: "Run a query",
         description:
-          "Use the synchronous or asynchronous client with Prometheus and VictoriaMetrics.",
+          "Send a query to Prometheus or VictoriaMetrics and read the result in Python.",
       },
       {
         slug: "guides/configurable-queries",
         source: "docs/configurable-query-contract.md",
-        title: "Accept application inputs",
+        title: "Handle form inputs",
         description:
-          "Map application choices to allowed operations and keep query values as data.",
+          "Decide which fields people can change and pass their selections to the builder.",
       },
       {
         slug: "guides/language-support",
         source: "docs/language-support.md",
         title: "Language support",
         description:
-          "Supported PromQL and MetricsQL forms, version baselines and explicit feature flags.",
+          "Check which queries your server can run and which features you need to enable.",
       },
     ],
   },
@@ -63,28 +63,28 @@ export const groups = [
         source: "docs/playground.md",
         title: "Query playground",
         description:
-          "Choose monitoring filters, see live Python and PromQL, and query editable sample data.",
+          "Paste a saved query or start with the form. See the Python and PromQL side by side, then run the query on sample data.",
       },
       {
         slug: "examples/structured-selections",
         source: "docs/examples/01_configurable_query/README.md",
-        title: "From UI selections",
+        title: "From form to Python",
         description:
-          "Turn a validated set of application selections into a reusable query string.",
+          "Build a query from the filters someone picked on a dashboard.",
       },
       {
         slug: "examples/saved-queries",
         source: "docs/examples/02_saved_query/README.md",
-        title: "Save now, query later",
+        title: "Save and reload a query",
         description:
-          "Store query text with your application, then execute it through the client.",
+          "Store a query in SQLite and read it back when you need it.",
       },
       {
         slug: "examples/language-extensions",
         source: "docs/examples/03_language_extensions/README.md",
         title: "Use language extensions",
         description:
-          "Explore explicit feature flags, label operations and scoped MetricsQL templates.",
+          "Enable an experimental feature, change a label or reuse an expression with WITH.",
       },
     ],
   },
@@ -96,7 +96,7 @@ export const groups = [
         source: "docs/api-reference.md",
         title: "Python API",
         description:
-          "Find public builder, client and configuration methods with signatures from the source.",
+          "Find a method by task. Each entry lists its parameters, return value and a working example.",
       },
       ...apiCategories.map((category) => ({
         slug: `reference/api/${category.id}`,
@@ -112,7 +112,7 @@ export const groups = [
         title: "Models & shared types",
         parent: "reference/api",
         description:
-          "Result fields, ingestion data, time values, registry helpers and errors.",
+          "Look up the fields in a response, format samples for writes and handle errors.",
       },
     ],
   },
@@ -124,42 +124,42 @@ export const groups = [
         source: "docs/architecture.md",
         title: "Architecture",
         description:
-          "A shared Rust expression tree, a small C ABI and an independent Python HTTP client.",
+          "Follow a Python call into the Rust query builder and see how the client sends the result.",
       },
       {
         slug: "internals/memory",
         source: "docs/memory.md",
         title: "Sharing and memory",
         description:
-          "Understand shared ownership, build budgets, retained roots and measured memory behavior.",
+          "See which parts of a query are shared and measure the cost of keeping earlier versions.",
       },
       {
         slug: "internals/benchmarks",
         source: "benchmarks/README.md",
         title: "Performance measurements",
         description:
-          "Reproduce construction, rendering, FFI and memory measurements with the unified suite.",
+          "Measure the time and memory it takes to build a query and turn it into text.",
       },
       {
         slug: "internals/backend-validation",
         source: "docs/backend-validation.md",
         title: "Backend verification",
         description:
-          "Verify generated queries against real backends and explicit expected results.",
+          "Run generated queries on Prometheus and VictoriaMetrics and compare the results with expected values.",
       },
       {
         slug: "internals/comparison",
         source: "docs/api-comparison.md",
         title: "Compared with Grafana",
         description:
-          "Compare construction styles, client capabilities and responsibility boundaries.",
+          "See how the same query looks in MetriCraft and Grafana’s PromQL builder.",
       },
       {
         slug: "contributing",
         source: "CONTRIBUTING.md",
         title: "Contribute",
         description:
-          "Set up a checkout, validate a change and understand the contribution workflow.",
+          "Set up the project, test a change and open a pull request.",
       },
     ],
   },

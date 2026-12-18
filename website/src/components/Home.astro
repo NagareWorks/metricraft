@@ -1,4 +1,6 @@
 ---
+import { fixture, initialPlan } from "../playground/model.ts";
+import { evaluate } from "../playground/evaluate.ts";
 import { Code } from "astro:components";
 import Shell from "../layouts/Shell.astro";
 import { href as localizedHref, repository } from "../data/navigation.mjs";
@@ -14,13 +16,29 @@ const example = `from metricraft import QueryBuilder as Q
 
 query = (
     Q.from_metric("http_requests_total")
-    .where_eq("job", "api")
-    .rate("5m").sum().by("job")
+    .where_eq("environment", "production")
+    .rate("5m").sum().by("service")
 )
 text = query.build("promql")`;
-const trace =
-  "M0 66 12 62 24 63 36 59 44 60 58 50 68 54 80 52 92 57 106 49 118 45 126 48 136 47 146 54 160 51 168 46 180 47 190 39 200 40 208 43 224 39 238 42 248 33 258 36 270 25 280 29 292 20 307 32 316 30 330 46 340 42 350 48 362 43 374 45 388 40 400 41 413 37 421 38 434 29 448 32 462 19 470 23 480 12 493 23 505 20 515 31 528 27 538 32 550 29 560 34";
-const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
+// Render the same production API series as the playground at build time.
+const samples = fixture();
+const rates = Array.from(
+  { length: 20 },
+  (_, i) =>
+    evaluate(initialPlan, samples, (i + 1) * 30).find(
+      (row) => row.labels.service === "api",
+    )!.value,
+);
+const heights = rates.map((value) => 82 - value * 14);
+const trace = heights
+  .map(
+    (y, i) =>
+      (i === 0 ? "M" : "L") + ((i * 544) / 19).toFixed(2) + " " + y.toFixed(2),
+  )
+  .join(" ");
+const last = rates.length - 1;
+const output =
+  'sum by (service) (rate(http_requests_total{environment="production"}[5m]))';
 ---
 
 <Shell
@@ -29,7 +47,7 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
   legacy={legacy}
   title={t("Build PromQL and MetricsQL in Python")}
   description={t(
-    "An immutable Python SDK for PromQL and MetricsQL. Build with a shared Rust core, save query strings anywhere, and execute them with one client.",
+    "Build PromQL and MetricsQL in Python, save the query text, and run it against Prometheus or VictoriaMetrics.",
   )}
 >
   <main id="content" data-pagefind-body>
@@ -76,7 +94,7 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
         <p class="hero-description">
           {
             t(
-              "Turn filters into reusable queries and run them against Prometheus or VictoriaMetrics. Change one expression without affecting the original.",
+              "Write a query once. Use it for a chart, add a threshold for an alert, and run either one against Prometheus or VictoriaMetrics.",
             )
           }
         </p>
@@ -121,8 +139,8 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
             >
           </div>
           <div class="sample-trace">
-            <span>{t("Sample data")} <code>· job="api"</code></span>
-            <span>124 req/s</span>
+            <span>{t("Sample data")} <code>· service="api"</code></span>
+            <span>{rates[last].toFixed(2)} req/s</span>
             <svg
               viewBox="0 0 560 90"
               preserveAspectRatio="none"
@@ -148,19 +166,23 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
                 </pattern>
               </defs>
               <rect width="560" height="90" fill="url(#grid)"></rect>
-              <path d={`${trace}V90H0Z`} fill="url(#area)"></path>
+              <path d={`${trace}H560V90H0Z`} fill="url(#area)"></path>
               <path
-                d={trace}
+                d={trace + "H560"}
                 fill="none"
                 stroke="#92adff"
                 stroke-width="2.5"
                 stroke-linejoin="round"
                 vector-effect="non-scaling-stroke"></path>
-              <path d="M480 0V90" stroke="#ffb875" stroke-dasharray="3 4"
+              <path d="M544 0V90" stroke="#ffb875" stroke-dasharray="3 4"
               ></path>
-              <circle cx="480" cy="12" r="8" fill="#ffaf61" opacity=".22"
-              ></circle>
-              <circle cx="480" cy="12" r="4" fill="#ffbb79"></circle>
+              <circle
+                cx="544"
+                cy={heights[last]}
+                r="8"
+                fill="#ffaf61"
+                opacity=".22"></circle>
+              <circle cx="544" cy={heights[last]} r="4" fill="#ffbb79"></circle>
             </svg>
           </div>
         </div>
@@ -175,36 +197,36 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
       <div class="workflow">
         <a class="workflow-step" href={href("examples/structured-selections")}
           ><span class="step-number">01 <span>↗</span></span><h3>
-            {t("Build with structure.")}
+            {t("Build from filters")}
           </h3><p>
             {
               t(
-                "Turn filters, functions and grouping into expressions. Values are escaped; the chosen dialect is checked.",
+                "Pass the selected environment as a label value. MetriCraft quotes it and checks the query for the language you choose.",
               )
             }
-          </p><code>query.build("promql")</code></a
+          </p><code>.where_eq("environment", "production")</code></a
         >
         <a class="workflow-step" href={href("examples/saved-queries")}
           ><span class="step-number">02 <span>↗</span></span><h3>
-            {t("Store it your way.")}
+            {t("Save the query text")}
           </h3><p>
             {
               t(
-                "Keep ordinary query text in YAML, XML or your database. Persistence stays with your application.",
+                "Store the string with your chart settings in YAML, XML or a database. Save the target backend alongside it.",
               )
             }
-          </p><code>str → your storage → str</code></a
+          </p><code>text = query.build("promql")</code></a
         >
         <a class="workflow-step" href={href("guides/client")}
           ><span class="step-number">03 <span>↗</span></span><h3>
-            {t("Ask your backend.")}
+            {t("Run the saved query")}
           </h3><p>
             {
               t(
-                "Send saved text to Prometheus or VictoriaMetrics with the same synchronous or asynchronous client.",
+                "Read the string when the dashboard opens. Ask for the latest value or a time range using the same client.",
               )
             }
-          </p><code>client.query(saved_text)</code></a
+          </p><code>client.query(text)</code></a
         >
       </div>
     </section>
@@ -215,17 +237,17 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
         >
           {t("Explore the SDK")}
         </h2><p>
-          {t("Start with a working example.")}<br />{
-            t("Follow the details as far as you need.")
+          {t("Building a dashboard?")}<br />{
+            t("Check what your server supports first.")
           }
         </p>
       </div><div class="reading-list">
         <a href={href("guides/language-support")}
           ><span>01</span><div>
-            <h3>{t("One builder. Two dialects.")}</h3><p>
+            <h3>{t("Which functions can I use?")}</h3><p>
               {
                 t(
-                  "Version baselines, supported forms and explicit feature flags.",
+                  "Check the Prometheus and VictoriaMetrics versions we test and which features need a flag.",
                 )
               }
             </p>
@@ -233,10 +255,10 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
         >
         <a href={href("internals/memory")}
           ><span>02</span><div>
-            <h3>{t("Shared trees, deliberate limits.")}</h3><p>
+            <h3>{t("What does each edit cost?")}</h3><p>
               {
                 t(
-                  "What immutability costs, what gets shared, and how to measure it.",
+                  "See which parts of a query stay shared and how to measure memory use.",
                 )
               }
             </p>
@@ -244,8 +266,12 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
         >
         <a href={href("internals/backend-validation")}
           ><span>03</span><div>
-            <h3>{t("Evidence behind the API.")}</h3><p>
-              {t("Parser checks and expected results from real backends.")}
+            <h3>{t("How do we test the output?")}</h3><p>
+              {
+                t(
+                  "Follow a generated query from the parser to a real server and compare results.",
+                )
+              }
             </p>
           </div><span>↗</span></a
         >
@@ -254,16 +280,16 @@ const output = 'sum by (job) (rate(http_requests_total{job="api"}[5m]))';
     <section class="open-source-note">
       <div class="open-source-mark" aria-hidden="true">{`{ }`}</div><div>
         <span class="eyebrow">{t("Open source")}</span><h2>
-          {t("Install MetriCraft")}
+          {t("Contribute an example")}
         </h2><p>
           {
             t(
-              "Native wheels are available on PyPI. Install MetriCraft, try an example, and help shape what comes next.",
+              "Have a query you wish the guide covered? Share a small example and the result you expected.",
             )
           }
         </p>
       </div><a class="button secondary" href={repository}
-        >{t("Find us on GitHub ↗")}</a
+        >{t("Open GitHub ↗")}</a
       >
     </section>
   </main>

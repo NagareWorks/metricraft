@@ -348,6 +348,7 @@
   line-height: 1.9;
 }
 .workflow-step > code {
+  overflow-wrap: anywhere;
   display: block;
   margin-top: 23px;
   font-size: 12px;

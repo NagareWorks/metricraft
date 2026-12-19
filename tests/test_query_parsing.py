@@ -1726,6 +1726,30 @@ def test_aggregate_string_series_edits_preserve_other_arguments(source, path, si
     assert Q.parse(edited.build(), "metricsql").build() == edited.build()
 
 
+@pytest.mark.parametrize(("source", "grouping"), [
+    ("AVG by(job)(a, b, c,)", "by"),
+    ("avg(a, b, c) without(job)", "without"),
+])
+def test_edit_middle_aggregate_input_preserves_grouping_and_siblings(source, grouping):
+    original = Q.parse(source, "metricsql")
+    left, middle, right = original.children()
+    replacement = Q.from_metric("replacement")
+    edited = original.replace_at([1], replacement, "metricsql")
+
+    expected = left.avg(replacement, right)
+    expected = expected.by("job") if grouping == "by" else expected.without("job")
+    assert original.node_kind() == "aggregate"
+    assert original.build() == f"avg {grouping} (job) (a, b, c)"
+    assert original.at_path([1]).shares_node(middle)
+    assert edited.at_path([0]).shares_node(left)
+    assert edited.at_path([2]).shares_node(right)
+    assert edited.build() == expected.build() == f"avg {grouping} (job) (a, replacement, c)"
+    with pytest.raises(ParseError):
+        Q.parse(original.build(), "promql")
+    with pytest.raises(ValueError):
+        edited.build("promql")
+
+
 def test_vm_string_series_keep_aggregate_roles_and_arity():
     for source in ('count_values(1,"s")', 'topk(2,"s",up)', 'topk_avg(2,"s",3)',
                    'quantiles(1,0.5,"s")', 'outliers_iqr("s",up)'):

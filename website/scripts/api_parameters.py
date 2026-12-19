@@ -67,7 +67,7 @@ PARAMETERS = {
     "experimental_functions": ("bool", "Opt into Prometheus experimental functions. The backend must also enable the corresponding feature; this flag does not configure the server."),
     "validation": ("'strict' | 'source'", "Strict by default. In MetricsQL only, source preserves rebinding, filter loss and invalid topk or bottomk arity for editing. Call render_source() to inspect the original form."),
     "max_work": ("int | None", "Positive resolution work budget. The default is 1,000,000 units. bool and values outside size_t are rejected."),
-    "features": ("Iterable[str]", "Feature names: 'promql-experimental-functions', 'promql-duration-expr', 'promql-binop-fill-modifiers', 'promql-unquoted-utf8-names' (parse input only). Experimental query syntax requires matching server support. 'promql-extended-range-selectors' remains accepted but is no longer required for the 3.16 baseline. Pass a collection, not one string."),
+    "features": ("Iterable[str]", "Use 'promql-experimental-functions', 'promql-duration-expr' or 'promql-binop-fill-modifiers' with matching server support. The SDK still accepts 'promql-extended-range-selectors' and 'promql-unquoted-utf8-names'. Neither is required on the 3.17 baseline. Pass a collection, not one string."),
     "build_options": ("keyword arguments", "Keyword options accepted by build(), excluding mode (use standard here). Limits and feature checks still apply."),
     "options": ("keyword arguments", "Keyword options accepted by debug_positions(), including mode, budgets and feature flags."),
     "source_code": ("str", "Exact output of this expression's build() with matching options; a different string raises ValueError."),

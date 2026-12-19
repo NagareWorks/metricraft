@@ -52,11 +52,9 @@ def test_extended_selectors_are_stable_and_old_opt_in_remains_accepted(source):
     '温度 + on(service.name) group_left(区域) 限额',
     'foo..bar', 'foo.', 'Inf.total', 'NaN.total', 'K',
 ])
-def test_unquoted_utf8_names_are_opt_in_and_render_portably(source):
-    with pytest.raises(ValueError):
-        Q.parse(source)
-    query = Q.parse(source, features=UTF8_NAMES)
-    # The flag affects input spelling only; output can be parsed without it.
+def test_unquoted_utf8_names_render_portably_with_or_without_the_old_flag(source):
+    query = Q.parse(source)
+    assert Q.parse(source, features=UTF8_NAMES).build("promql") == query.build("promql")
     text = query.build("promql")
     assert Q.parse(text).build("promql") == text
     assert query.build("promql", features=UTF8_NAMES) == text
@@ -86,7 +84,5 @@ def test_unicode_17_letters_match_the_pinned_prometheus_tables(letter):
 
 
 @pytest.mark.parametrize("source", ["sum by(foo:bar)(up)", "a + on(foo:bar) group_left(:zone) b"])
-def test_colon_labels_remain_legacy_only(source):
-    assert Q.parse(source).build("promql")
-    with pytest.raises(ValueError, match="label name"):
-        Q.parse(source, features=UTF8_NAMES)
+def test_colon_labels_in_grouping_are_independent_of_the_print_flag(source):
+    assert Q.parse(source, features=UTF8_NAMES).build("promql") == Q.parse(source).build("promql")

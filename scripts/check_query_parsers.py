@@ -38,8 +38,10 @@ def main():
     ]
     metricsql = [(name, text) for name, text, mode in generated if mode == "metricsql"]
     env = os.environ.copy()
-    env.setdefault("GOCACHE", str(target.parent / "go-cache"))
-    env.setdefault("GOMODCACHE", str(target.parent / "go-mod"))
+    # Keep setup-go caches outside the checkout used for backend provenance.
+    if not env.get("GITHUB_ACTIONS"):
+        env.setdefault("GOCACHE", str(target.parent / "go-cache"))
+        env.setdefault("GOMODCACHE", str(target.parent / "go-mod"))
     env.setdefault("GOTOOLCHAIN", "local")
     with tempfile.TemporaryDirectory(dir=artifacts) as directory:
         rules = Path(directory) / "rules.yaml"

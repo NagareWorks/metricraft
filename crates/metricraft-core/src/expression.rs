@@ -587,6 +587,17 @@ impl Expr {
         }
     }
     fn call(name: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Self> {
+        // The 0.3 builder accepted info(v, {}). Its equivalent spelling on
+        // Prometheus 3.17 is info(v). Keep parsing strict for saved queries.
+        let args = if parsed.is_none()
+            && name == "info"
+            && args.len() == 2
+            && matches!(&args[1].0.kind, Kind::Selector(s) if s.name.is_empty() && s.matchers.is_none())
+        {
+            &args[..1]
+        } else {
+            args
+        };
         let (ty, required_mode) = if (parsed == Some(Mode::MetricsQl) || clock_name(name))
             && name.bytes().any(|b| b.is_ascii_uppercase())
         {

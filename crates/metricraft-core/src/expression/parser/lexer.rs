@@ -30,12 +30,7 @@ impl Token<'_> {
     }
 }
 
-pub(super) fn lex(
-    source: &str,
-    limit: usize,
-    extended_names: bool,
-    mode: Mode,
-) -> Result<Vec<Token<'_>>, ParseError> {
+pub(super) fn lex(source: &str, limit: usize, mode: Mode) -> Result<Vec<Token<'_>>, ParseError> {
     let mut tokens = Vec::new();
     let mut pos = 0;
     let mut brackets = 0usize;
@@ -138,10 +133,10 @@ pub(super) fn lex(
                 Some(s) => Value::Escaped(s),
                 None => Value::Word(&source[start..pos]),
             }
-        } else if super::names::start(c, extended_names) || c == ':' && brackets == 0 {
+        } else if super::names::start(c, true) || c == ':' && brackets == 0 {
             pos += c.len_utf8();
             while let Some(c) = source[pos..].chars().next() {
-                if super::names::continuation(c, extended_names) || c == ':' && brackets == 0 {
+                if super::names::continuation(c, true) || c == ':' && brackets == 0 {
                     pos += c.len_utf8();
                 } else {
                     break;

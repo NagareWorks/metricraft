@@ -50,9 +50,9 @@ python scripts/dev.py conformance
 
 `query` 运行不可变表达式、字面量、方言、修饰符及仅客户端导入的工作区约定测试。`client` 运行模拟 HTTP 测试，`tests` 运行当前完整 Python SDK 测试集。API 约定使用 Rust 构建器可执行样例，并覆盖直接构造客户端和命名配置。`check` 组合 Rust、完整 Python 套件和离线示例，测试命令默认不生成覆盖率或字节码文件。
 
-`conformance` 还需要 PATH 中存在 Go 1.24.2+ 与 `promtool`。CI 固定 Go 1.25.3、Prometheus 3.16.0 和 MetricsQL v0.87.6；MetricsQL 模块只用于测试。这是上游解析器语法检查，不验证查询执行或完整语言覆盖。Go 缓存与临时规则文件默认位于 `CARGO_TARGET_DIR` 的父目录，可用 `GOCACHE`/`GOMODCACHE` 覆盖。
+`conformance` 还需要 PATH 中存在 Go 1.24.2+ 与 `promtool`。CI 固定 Go 1.25.3、Prometheus 3.17.0 和 MetricsQL v0.87.6；MetricsQL 模块只用于测试。这是上游解析器语法检查，不验证查询执行或完整语言覆盖。Go 缓存与临时规则文件默认位于 `CARGO_TARGET_DIR` 的父目录，可用 `GOCACHE`/`GOMODCACHE` 覆盖。
 
-CI 还会通过 SDK 客户端，对隔离的 Prometheus 3.16.0 与 VictoriaMetrics 1.156.0 运行合成测试集，检查值、标签、时间戳，包括保存后读出的文本、同步/异步调用和范围求值。本地复现见[后端结果验证](backend-validation.md)。失败会阻止 conformance 和发布检查；生成报告保存在 Actions 产物，不进入库或单元测试集。
+CI 还会通过 SDK 客户端，对隔离的 Prometheus 3.17.0 与 VictoriaMetrics 1.158.0 运行合成测试集，检查值、标签、时间戳，包括保存后读出的文本、同步/异步调用和范围求值。本地复现见[后端结果验证](backend-validation.md)。失败会阻止 conformance 和发布检查；生成报告保存在 Actions 产物，不进入库或单元测试集。
 
 独立[兼容性工作流](../../.github/workflows/compatibility.yml) 发现官方 PromQL/MetricsQL 能力，发布 Job Summary 和 `metricraft-upstream-compatibility` 产物，其中包含 `matrix.md`、`matrix.json`、已验证上游源码快照和运行日志。报告、清单和比较快照都是生成输出，不提交。该工作流独立于单元测试和固定版本发布解析器测试集。
 
@@ -60,7 +60,7 @@ CI 还会通过 SDK 客户端，对隔离的 Prometheus 3.16.0 与 VictoriaMetri
 
 命令会锁定当时的 PR 提交（含 fork），使用只读令牌运行，不共享构建缓存。在 **Actions → Optional CI** 的运行摘要中可查看仓库和提交 SHA。推送新提交后需要重新发命令。这两项检查独立于 `required-checks`。用 **Run workflow** 可手动选择分支或标签运行上游兼容性矩阵。固定版本的兼容性检查仍在每个 PR 上自动运行。
 
-本地先构建原生 SDK，再运行 `python scripts/compatibility/check.py --output /path/outside/checkout/compatibility`。需要 curl、Go 和 promtool 3.16.0。`--offline` 复用输出目录中已验证的源码快照。检测漂移时，下载先前产物并传入 `--compare /download/matrix.json --check`；仓库不维护基线快照。签名缺失、主题未覆盖和解析器拒绝会失败；后端语义、规范化格式和未发布新增功能明确分类。`sampled` 只表示所列样例通过解析，不代表完整语言或语义支持。网络或提取失败不会静默使用过期数据。
+本地先构建原生 SDK，再运行 `python scripts/compatibility/check.py --output /path/outside/checkout/compatibility`。需要 curl、Go 和 promtool 3.17.0。`--offline` 复用输出目录中已验证的源码快照。检测漂移时，下载先前产物并传入 `--compare /download/matrix.json --check`；仓库不维护基线快照。签名缺失、主题未覆盖和解析器拒绝会失败；后端语义、规范化格式和未发布新增功能明确分类。`sampled` 只表示所列样例通过解析，不代表完整语言或语义支持。网络或提取失败不会静默使用过期数据。
 
 行为变更应增加有针对性的回归测试。性能改动应将构建、渲染与 HTTP I/O 分开测量，记录修订号、构建模式和负载，不能仅因使用 Rust 就推断加速。
 

@@ -170,6 +170,18 @@ class OperatorMixin:
     def atan2(self, other: ScalarInput) -> QueryBuilder:
         return self._binary("atan2", other)
 
+    @prom_only
+    def bitand(self, other: ScalarInput) -> QueryBuilder:
+        return self._binary("bitand", other)
+
+    @prom_only
+    def bitor(self, other: ScalarInput) -> QueryBuilder:
+        return self._binary("bitor", other)
+
+    @prom_only
+    def bitxor(self, other: ScalarInput) -> QueryBuilder:
+        return self._binary("bitxor", other)
+
     def bool(self) -> QueryBuilder:
         return self._unary("bool")
 

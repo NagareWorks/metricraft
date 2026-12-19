@@ -141,6 +141,8 @@ def cases():
         yield name, query, "promql"
         if name not in ("histogram_count", "histogram_sum"):
             yield name, query, "metricsql"
+    for op in ("bitand", "bitor", "bitxor"):
+        yield op, getattr(a, op)(b), "promql"
     vm = {
         "default": a.default(0),
         "if": a.if_(b),

@@ -11,6 +11,11 @@ ROOT = Path(__file__).resolve().parents[2]
 PROMQL_FEATURES = ("promql-experimental-functions",) + FEATURES
 FLAGS = "--enable-feature=" + ",".join(PROMQL_FEATURES)
 POSITIVE = [
+    r'up{job=~`\p{greek}`}', r'up{job=~`\p{ASCII}`}', r'up{job=~`\p{Assigned}`}',
+    r'up{job=~`\p{Uppercase Letter}|\p{old-italic}`}',
+    'up offset (1s1ms)', 'inf ^ 2', '(-inf) ^ 2', 'a bitand on(job) fill(1) b',
+    'bitand', 'sum by(bitxor)(bitor)', '温度{service.name="api"}',
+    'a BITAND on(job) group_left(zone) b', '1 bitor 2', 'a bitxor 7',
     r'up{job=~`\Q`}',
     r'up{job!~`\Qapi`}',
     r'up{job=~`\\\Qapi`}',
@@ -122,6 +127,7 @@ POSITIVE = [
     r'up{job=~`\p{L}+`}', r'up{job=~`\Qapi.+\E`}', r'up{job=~`\141`}',
 ]
 NEGATIVE = [
+    'info(up,{})', 'a bitand bool b', 'a bitor b[5m]', '1 bitxor on(job) a',
     'abs("s")', 'scalar("1.25")', 'sgn("s")',
     r'up{"\xff"}', r'{"\xff"=~".*"}', r'up{"\xff"=~"["}', 'sum by ("")(up)', 'up + on("") other',
     r'{job!="\xff"}', r'{job=~"\xff|"}', r'up{job=~".*\xff"}',
@@ -131,8 +137,8 @@ NEGATIVE = [
     r'up{job=~`(?--i:a)`}', r'up{job=~`(?i-)`}', r'up{job=~`(?i-m-s:abc)`}',
     r'up{job=~`(?P<>a)`}', r'up{job=~`(?P<a-b>b)`}', r'up{job=~`(?<=a)b`}',
     r'up{job=~`a{999}(?i){2}`}', r'up{job=~`(?ii)?`}', r'{job=~`a+(?i)?`}',
-    r'up{job=~`\p{Grek}`}', r'up{job=~`\p{greek}`}', r'up{job=~`\p{sc=Greek}`}',
-    r'up{job=~`\p{ASCII}`}', r'up{job=~`\p{Unknown}`}', r'up{job=~`\p{^^Greek}`}',
+    r'up{job=~`\p{Grek}`}', r'up{job=~`\p{sc=Greek}`}',
+    r'up{job=~`\p{Unknown}`}', r'up{job=~`\p{^^Greek}`}',
     r'{job=~`\p{Greek}*`}', r'up{job=~`[a-\p{Greek}]`}', r'up{job=~`[a--b]`}',
     r'up{job=~`[a-\d]`}', r'up{job=~`[[:bad:]]`}', r'up{job=~`[z-a]`}',
     r'up{job=~`a{1000}\Q\E{0,}\Q\E{2}`}', r'up{job=~`a{1001}\Q\E{0}`}',
@@ -287,9 +293,7 @@ def check_names(directory):
     # Newly assigned Unicode 17 letters must match the pinned Go tables.
     for letter in ('\U00011db0', '\U0001e6c0', '\U000323b0'):
         positive.extend([letter, 'up{' + letter + '="x"}', 'sum by(' + letter + ')(up)'])
-    negative = ['o\u0308', 'a\u0345', 'a١', 'ⅰ', '😀', '.name', '1name',
-                'sum by(foo:bar)(up)', 'sum without(:zone)(up)',
-                'a + on(foo:bar) group_left(:zone) b']
+    negative = ['o\u0308', 'a\u0345', 'a١', 'ⅰ', '😀', '.name', '1name']
     rendered = []
     for source, (status, _, text) in zip(positive, native(positive, utf8_names=True)):
         assert status == 'ok', (source, text)
@@ -299,12 +303,18 @@ def check_names(directory):
     for i, (source, (status, _, text)) in enumerate(zip(negative, native(negative, utf8_names=True))):
         assert status == 'err', (source, text)
         check_rules([source], directory / ('invalid-name-' + str(i) + '.json'), False, utf8_names=True)
-    print("Opt-in Unicode names: {} valid and {} invalid witnesses.".format(len(positive), len(negative)))
+    print("Unicode names with the legacy flag: {} valid and {} invalid witnesses.".format(len(positive), len(negative)))
 
 
 def check_results(directory):
     samples = lambda labels, value: [{"labels": labels, "value": value}]
     cases = [
+        ('vector(1 + 6 bitand 3 * 2)', samples("{}", 5)),
+        ('vector(7 bitxor 1 bitor 1)', samples("{}", 7)),
+        ('vector(1 bitor 2 ^ 3)', samples("{}", 9)),
+        ('vector(min_of(NaN, 5))', samples("{}", 5)),
+        ('vector(max_of(4, NaN))', samples("{}", 4)),
+        ('sum(requests_total offset min_of(1m, NaN))', samples("{}", 1620)),
         (r'sum(requests_total{instance=~`\Qa`})', samples("{}", 600)),
         (r'sum(requests_total{"\xff"!="api"})', samples("{}", 1800)),
         (r'sum by ("\x00")(requests_total)', samples("{}", 1800)),

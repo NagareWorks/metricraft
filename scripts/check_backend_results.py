@@ -199,7 +199,7 @@ def main():
     try:
         for key, executable in paths.items():
             version = subprocess.check_output([executable, "--version" if key != "victoria_metrics" else "-version"], stderr=subprocess.STDOUT, text=True, timeout=30)
-            pinned = "v1.156.0" if key == "victoria_metrics" else "version 3.16.0"
+            pinned = "v1.158.0" if key == "victoria_metrics" else "version 3.17.0"
             if not re.search(re.escape(pinned) + r"(?:[-\s,(]|$)", version):
                 raise RuntimeError(key + " must match pinned " + pinned)
             report["versions"][key] = version.strip()
@@ -238,7 +238,7 @@ def main():
         with backend([paths["victoria_metrics"], "-storageDataPath=" + str(output / "victoria-metrics-data"), "-httpListenAddr=" + url[len("http://"):], "-memory.allowedBytes=128MiB", "-search.disableCache"], url + "/health", output / "victoria-metrics.log"):
             payload = "\n".join(json.dumps(dict(row, timestamps=[(start + i * 60) * 1000 for i in range(11)])) for row in fixture).encode()
             request(url + "/api/v1/import", payload)
-            request(url + "/internal/force_flush")
+            request(url + "/internal/force_flush", b"")
             evaluate(VMSingleConfig(url), "metricsql", start, output, report, args.matrix)
         if report.get("catalog_failures"):
             raise AssertionError("catalog acceptance failed:\n" + "\n".join(report["catalog_failures"]))
@@ -249,7 +249,7 @@ def main():
     finally:
         (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         lines = ["# Backend result conformance", "", "Status: " + report["status"], "",
-                 "Pinned Prometheus 3.16.0 / VictoriaMetrics 1.156.0; synthetic fixtures and independent expected values.", "",
+                 "Pinned Prometheus 3.17.0 / VictoriaMetrics 1.158.0; synthetic fixtures and independent expected values.", "",
                  "| Mode | Case | Status |", "| --- | --- | --- |"]
         lines += [f"| {row['mode']} | {row['name']} | {row['status']} |" for row in report["cases"]]
         if "catalog" in report:

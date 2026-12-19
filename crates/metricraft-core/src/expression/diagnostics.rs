@@ -259,7 +259,10 @@ pub(super) fn inspect(
             Kind::Binary(b) => {
                 or_count += usize::from(b.op == "or");
                 comparisons |= comparison(&b.op);
-                arithmetic |= matches!(b.op.as_str(), "+" | "-" | "*" | "/" | "%" | "^" | "atan2");
+                arithmetic |= matches!(
+                    b.op.as_str(),
+                    "+" | "-" | "*" | "/" | "%" | "^" | "atan2" | "bitand" | "bitor" | "bitxor"
+                );
             }
             _ => {}
         }

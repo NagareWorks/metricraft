@@ -15,14 +15,10 @@ struct SelectorGroup<'a> {
 
 impl Parser<'_> {
     fn label(&mut self, grouping: bool) -> Result<String> {
-        let extended = self.mode == Mode::PromQl
-            && self.options.build.syntax_features & super::names::FEATURE != 0;
         let value = match &self.current().value {
             Value::Escaped(value) => value.clone(),
             Value::Word(value) if self.mode == Mode::MetricsQl => (*value).to_owned(),
-            Value::Word(value) if super::names::valid(value, grouping && !extended, extended) => {
-                (*value).to_owned()
-            }
+            Value::Word(value) if super::names::valid(value, grouping, true) => (*value).to_owned(),
             Value::String(_) | Value::Bytes(_) | Value::QuotedIdent(_)
                 if self.mode == Mode::MetricsQl =>
             {
@@ -253,9 +249,8 @@ impl Parser<'_> {
             let Kind::Selector(base) = &selector.0.kind else {
                 unreachable!()
             };
-            let extended = self.options.build.syntax_features & super::names::FEATURE != 0;
             let (name, quoted): (&[u8], _) = match &tokens[self.index].value {
-                Value::Word(s) if super::names::valid(s, false, extended) => (s.as_bytes(), false),
+                Value::Word(s) if super::names::valid(s, false, true) => (s.as_bytes(), false),
                 Value::String(s) => (s.as_bytes(), true),
                 Value::Bytes(s) => (s, true),
                 _ => return Err(self.error(Error::Syntax, "expected a label name")),

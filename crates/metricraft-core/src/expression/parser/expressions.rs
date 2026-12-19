@@ -151,6 +151,7 @@ impl Parser<'_> {
                 "</" | ">/" => 3,
                 "+" | "-" => 4,
                 "*" | "/" | "%" | "atan2" => 5,
+                "bitand" | "bitor" | "bitxor" if self.mode == Mode::PromQl => 5,
                 "^" => 6,
                 _ => break,
             };
@@ -511,12 +512,7 @@ impl Parser<'_> {
                 if let Some(reference) = self.vm_reference(start, &name)? {
                     return Ok(reference);
                 }
-                if !super::names::valid(
-                    &name,
-                    true,
-                    self.mode == Mode::MetricsQl
-                        || self.options.build.syntax_features & super::names::FEATURE != 0,
-                ) {
+                if !super::names::valid(&name, true, true) {
                     return Err(super::ParseError::kind(
                         Error::Syntax,
                         start,

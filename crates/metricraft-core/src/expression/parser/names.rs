@@ -1,7 +1,5 @@
-//! PromQL's opt-in unquoted names use Unicode category L, not Alphabetic.
+//! PromQL's unquoted names use Unicode category L, not Alphabetic.
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
-
-pub(super) const FEATURE: u32 = 16;
 
 pub(in crate::expression) fn start(c: char, extended: bool) -> bool {
     if c.is_ascii() {

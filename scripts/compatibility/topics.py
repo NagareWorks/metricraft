@@ -6,6 +6,7 @@ TOPICS = {
     "aggregate-functions": ["sum", "variadic_aggregate", "aggregate_limit"],
     "implicit-query-conversions": ["scalar_rollup", "range_transform", "scalar_aggregate"],
     "label-manipulation-functions": ["label_copy", "label_replace"],
+    "with-templates": ["with_template", "with_string_filter", "with_ordered"],
     "metricsql-features": ["with_template", "selector_or", "group_prefix"],
     "metricsql-functions": ["rate", "abs", "sum"],
     "rollup-functions": ["rate", "implicit_range"],
@@ -71,7 +72,7 @@ def witnesses(row):
 
 def responsibility(row):
     if row.get("in_prometheus_baseline_catalog") is False:
-        return "upstream_ahead", "Present in upstream main, absent from the pinned Prometheus 3.16.0 release; tracked for the next baseline."
+        return "upstream_ahead", "Present in upstream main, absent from the pinned Prometheus 3.17.0 release; tracked for the next baseline."
     if row["kind"] == "semantic_difference" or row["name"] in {
         "prom-basics/reconciliation-of-histogram-bucket-layouts", "prom-basics/samples",
         "prom-basics/staleness", "prom-basics/gotchas", "prom-basics/avoiding-slow-queries-and-overloads",

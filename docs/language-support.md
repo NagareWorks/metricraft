@@ -1,6 +1,6 @@
 # Language support
 
-The development branch targets Prometheus **3.17.0** and VictoriaMetrics
+MetriCraft **0.4.0rc1** targets Prometheus **3.17.0** and VictoriaMetrics
 **1.158.0**, whose MetricsQL parser dependency is **v0.87.6**. The catalog covers
 all 91 PromQL functions and 14 aggregates, and all 195 documented MetricsQL
 functions and 37 aggregates in this baseline. Use fluent methods or
@@ -18,14 +18,22 @@ the subset of calls available in their own version. In particular:
 | Unquoted Unicode and dotted names | Prometheus 3.17 accepts these by default. MetriCraft still emits portable quoted names. |
 | `bitand`, `bitor`, `bitxor` | Prometheus 3.17. These have the same precedence as multiplication. Python `&` and `\|` keep their set semantics. |
 
-Use `Q.from_metric("flags").bitand(4)` to mask a value. For the experimental
+Use `Q.from_metric("flags").bitand(4).build("promql")` to mask a value. For the experimental
 `info()` function, omit the second argument to include every data label.
 Prometheus 3.17 rejects `info(up, {})`. Existing builder calls with an empty
 `Q.from_labels()` emit `info(up)`. A matcher such as `{job=""}` remains valid.
 
+Prometheus 3.17 can expose native histograms with custom buckets as classic
+series when the server enables `promql-native-histograms-as-classic`. Use
+the usual `_count`, `_sum` and `_bucket` selectors in either input path.
+
 VictoriaMetrics 1.156.0 and 1.158.0 both use MetricsQL 0.87.6.
-The server controls histogram conversion, numeric evaluation and HTTP filter
-parameters. MetriCraft passes query text to the selected backend.
+When upgrading VictoriaMetrics, check calls with multiple `extra_filters`.
+[VictoriaMetrics 1.158.0](https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.158.0)
+combines those HTTP parameters with AND. Version 1.156.0 used OR.
+For example, separate filters for `job="api"` and `zone="east"` now select
+only API series in the east zone. The SDK sends the same parameters in both
+versions. To match either condition, use a single filter with `or`.
 
 Support is checked in both directions. The API reference marks MetricsQL-only
 methods as `vm_only` and PromQL-only methods as `prom_only`. For example,

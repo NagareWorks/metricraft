@@ -1,6 +1,6 @@
 # 语言支持
 
-开发分支的测试基线为 Prometheus **3.17.0**、VictoriaMetrics **1.158.0**，后者的 MetricsQL 解析器依赖为 **v0.87.6**。目录覆盖该基线全部 91 个 PromQL 函数和 14 个聚合，以及文档列出的全部 195 个 MetricsQL 函数和 37 个聚合。链式方法与 `Q.function(name, *args)` 共用原生签名校验。
+Python 0.4.0rc1 的测试基线为 Prometheus **3.17.0**、VictoriaMetrics **1.158.0**，后者的 MetricsQL 解析器依赖为 **v0.87.6**。目录覆盖该基线全部 91 个 PromQL 函数和 14 个聚合，以及文档列出的全部 195 个 MetricsQL 函数和 37 个聚合。链式方法与 `Q.function(name, *args)` 共用原生签名校验。
 
 方言支持会双向检查。API 参考用 `vm_only` 标注 MetricsQL 专有方法，用 `prom_only` 标注 PromQL 专有方法。例如，该基线中的 `histogram_count()`、`histogram_sum()` 要求 PromQL，在 MetricsQL 中会被拒绝，通过 `Q.function()` 调用或嵌套使用也一样。部分共享方法还存在方言专有的参数形式，因此没有专有标记并不保证所有调用形式都支持两种语言。
 

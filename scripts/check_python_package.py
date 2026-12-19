@@ -71,7 +71,7 @@ print("Installed SDK: sync/async HTTP works for all three configurations without
 
 BUILDER_SMOKE = '''
 from metricraft import QueryBuilder as Q
-from metricraft import ParseError
+from metricraft import ParseError, ast
 assert Q.parse('sum(up)').build('promql') == 'sum (up)'
 original = Q.parse('up > 10')
 edited = original.replace_at([1], Q.from_scalar(20), 'promql')
@@ -90,6 +90,22 @@ revised = alert.replace_at([0], Q.from_scalar(20), 'metricsql')
 assert revised.at_path([1]).shares_node(alert.at_path([1]))
 assert alert.build('metricsql') == 'WITH (threshold = 10) ((up > threshold))'
 assert revised.build('metricsql') == 'WITH (threshold = 20) ((up > threshold))'
+
+masked = Q.parse('flags.total bitand 4')
+assert masked.build('promql') == Q.from_metric('flags.total').bitand(4).build('promql')
+rule = Q.parse('up > 10 or errors > 10')
+
+def threshold(item):
+    return item.node.fields() == ast.Number(10)
+
+assert [m.path for m in rule.find(threshold)] == [(0, 1), (1, 1)]
+changed = rule.rewrite(lambda item: Q.from_scalar(20) if threshold(item) else None,
+                       'promql', all_matches=True)
+assert changed.build('promql').count('> 20') == 2
+assert rule.build('promql').count('> 10') == 2
+assert changed.at_path([0, 0]).shares_node(rule.at_path([0, 0]))
+assert '20' in revised.resolve().build()
+
 base = Q.from_metric('up').where_eq('job', 'api')
 assert Q.__module__ == 'metricraft.builder.query_builder'
 assert not hasattr(base, '__dict__')

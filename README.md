@@ -77,7 +77,7 @@ python -m pip install metricraft
 ```
 
 To try [parsing and editing saved alerts](docs/query-parsing.md), opt in to the
-release candidate with `uv add "metricraft==0.4.0rc0"`.
+release candidate with `uv add "metricraft==0.4.0rc1"`.
 
 Matching wheels include the Rust core, so no Rust
 toolchain or source checkout is needed on supported platforms.
@@ -90,7 +90,7 @@ Select the dialect at build time. The builder checks nested expressions and
 dialect-specific features such as MetricsQL `WITH` templates. Both dialects
 use the same API for vector matching, grouping and subqueries.
 
-**0.4.0rc0** targets Prometheus 3.16.0 and VictoriaMetrics 1.156.0.
+**0.4.0rc1** targets Prometheus 3.17.0 and VictoriaMetrics 1.158.0.
 Stable **0.3.0** targets Prometheus 3.15.0 and VictoriaMetrics 1.153.0.
 [Language support](docs/language-support.md) explains feature flags and limits.
 Actions generates upstream compatibility reports and validates real backend

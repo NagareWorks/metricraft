@@ -13,6 +13,7 @@ def register(source, translations):
 
 
 register(en.PARAMETERS, {
+    "features": "传入功能名集合。实验函数和 PromQL 二元补值需启用对应的服务器开关。3.17 默认支持时长表达式、扩展范围选择器和不加引号的 UTF-8 名称，旧选项仍可传入。",
     "labels": "分别传入标签名。分组与匹配列表不能重复；允许空分组列表，具体函数的参数个数由 Rust 检查。",
     "sources": "按给定顺序连接的源标签名。",
     "name": "非空指标、函数或绑定名称，由对应构造函数验证，不作为原始查询语法插入。",
@@ -149,3 +150,5 @@ for method, name, translation in [
     ("offset", "duration", "带符号的时长，如 '1h' 或 '-5m'，也允许零。有类型的时长表达式需要对应方言或功能支持。"),
 ]:
     TEXT[en.parameter("QueryBuilder", method, name)[1]] = translation
+
+TEXT[en.parameter("QueryBuilder", "fill", "mode")[1]] = "选择默认的 'promql' 或 'metricsql'。所有补值修饰符和 build() 应使用同一方言。"

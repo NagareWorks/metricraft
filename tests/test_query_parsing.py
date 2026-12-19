@@ -50,8 +50,7 @@ def test_promql_literal_nan_offset_stays_literal_after_an_edit():
 
 def test_promql_nan_in_arithmetic_is_scoped_to_parsed_offsets():
     features = ("promql-duration-expr",)
-    with pytest.raises(ParseError):
-        Q.parse("up offset (NaN)")
+    assert Q.parse("up offset (NaN)").node_kind() == "offset_expression"
     original = Q.parse("up offset ((NaN)^0)", features=features)
     assert original.node_kind() == "offset_expression"
     changed = original.replace_at([0], Q.from_metric("down"), "promql", features=features)

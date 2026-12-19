@@ -139,7 +139,7 @@ pub unsafe extern "C" fn mc_expr_build_with_limits(
     mc_expr_build_with_options(expr, mode, max_output_bytes, max_expanded_nodes, 0)
 }
 
-/// Flag bits: 0 experimental functions, 1 duration expressions, 2 legacy ranges,
+/// Flag bits: 0 experimental functions, 1 legacy duration opt-in (no-op), 2 legacy ranges,
 /// 3 binary fill, 4 unquoted UTF-8 names (parser only).
 ///
 /// # Safety

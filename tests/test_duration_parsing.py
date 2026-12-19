@@ -10,14 +10,10 @@ FEATURES = ("promql-duration-expr",)
     "rate(up[5m * 2])", "up[range():step()]", "up[range():]",
     "up[5m:step()]", "up offset -(1h * 2)", "up[(0)]",
 ])
-def test_duration_feature_is_explicit_on_parse_and_build(source):
-    with pytest.raises(ParseError):
-        Q.parse(source)
-    parsed = Q.parse(source, features=FEATURES)
-    with pytest.raises(ValueError):
-        parsed.build("promql")
-    text = parsed.build("promql", features=FEATURES)
-    assert Q.parse(text, features=FEATURES).build("promql", features=FEATURES) == text
+def test_stable_durations_accept_defaults_and_legacy_features(source):
+    text = Q.parse(source).build("promql")
+    assert Q.parse(source, features=FEATURES).build("promql", features=FEATURES) == text
+    assert Q.parse(text).build("promql") == text
 
 
 def test_duration_edit_shares_selector_and_unchanged_operand():

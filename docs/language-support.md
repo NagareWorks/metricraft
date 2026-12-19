@@ -90,8 +90,10 @@ metric setter, mutable AST, global symbol registry or Python AST copy.
 
 ## Prometheus feature flags
 
-Experimental functions require `experimental_functions=True`. Experimental syntax
-requires its feature name in `features`, and the server must enable the same flags:
+Enable experimental functions with `experimental_functions=True` and binary fill
+with `promql-binop-fill-modifiers` on both the client and server. Prometheus 3.17
+accepts duration expressions by default. The example keeps the legacy duration
+option so it also works with Python 0.4.0rc1.
 
 ```python
 from metricraft import QueryBuilder as Q
@@ -105,6 +107,11 @@ text = a.range(Q.step().max_of(60) * 2).rate().build(
 
 text = a.range("5m").anchored().rate().build("promql")
 ```
+
+On the development branch, `(a + b).fill(0, mode="metricsql").build("metricsql")`
+fills missing matches on VictoriaMetrics without a server flag. The same
+keyword applies to `fill_left` and `fill_right`. Omit it to retain the PromQL
+behavior of Python 0.4.0rc1.
 
 Duration expressions allow numbers, arithmetic, `step()`, `range()` (the
 `Q.query_range()` factory), `min_of()` and `max_of()`. Instant queries have zero

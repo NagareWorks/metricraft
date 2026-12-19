@@ -10,4 +10,4 @@ query = (Q.from_metric("requests_total").rate("5m")
 print(query.build(mode="promql"))
 ```
 
-使用 `5m`、`1h30m` 等正时长字符串。Prometheus 的时长表达式与扩展范围选择器需要显式启用相应功能，服务器也必须启用同一功能。
+请使用 `5m` 或 `1h30m` 这样的正时长。Prometheus 3.17 默认支持时长表达式和扩展范围选择器。Python 0.4.0rc1 使用时长表达式时仍需传入 `features=("promql-duration-expr",)`。

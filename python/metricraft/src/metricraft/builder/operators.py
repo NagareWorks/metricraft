@@ -1,11 +1,11 @@
 """Arithmetic, comparison, set operations and vector matching."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Union
 
 from ._expression import Expression
 from ._types import Number, QueryInput, ScalarInput
-from .capabilities import vm_only, prom_only
+from .capabilities import QueryMode, vm_only, prom_only
 
 if TYPE_CHECKING:
     from .query_builder import QueryBuilder
@@ -49,17 +49,14 @@ class OperatorMixin:
     def trim_lower(self, threshold: ScalarInput) -> QueryBuilder:
         return self._binary(">/", threshold)
 
-    @prom_only
-    def fill(self, value: Number) -> QueryBuilder:
-        return self._apply("fill", children=(self, self.from_scalar(value)))
+    def fill(self, value: Number, *, mode: Union[QueryMode, str] = "promql") -> QueryBuilder:
+        return self._apply("fill", QueryMode(mode).value, children=(self, self.from_scalar(value)))
 
-    @prom_only
-    def fill_left(self, value: Number) -> QueryBuilder:
-        return self._apply("fill_left", children=(self, self.from_scalar(value)))
+    def fill_left(self, value: Number, *, mode: Union[QueryMode, str] = "promql") -> QueryBuilder:
+        return self._apply("fill_left", QueryMode(mode).value, children=(self, self.from_scalar(value)))
 
-    @prom_only
-    def fill_right(self, value: Number) -> QueryBuilder:
-        return self._apply("fill_right", children=(self, self.from_scalar(value)))
+    def fill_right(self, value: Number, *, mode: Union[QueryMode, str] = "promql") -> QueryBuilder:
+        return self._apply("fill_right", QueryMode(mode).value, children=(self, self.from_scalar(value)))
 
     def __add__(self, other: QueryInput) -> QueryBuilder:
         return self._binary("+", other)

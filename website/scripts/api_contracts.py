@@ -64,7 +64,7 @@ NOTES = {
     "by": "Apply exactly one of by()/without(), once, to an ungrouped aggregation. To create both variants, derive them independently from the same aggregate. Omitting grouping is legal in both dialects.",
     "without": "Apply exactly one of by()/without(), once, to an ungrouped aggregation. Omitting grouping is legal in both dialects.",
     "range": "With no arguments this defaults to '5m'. For a computed PromQL expression use subquery() instead.",
-    "subquery": "PromQL requires an explicit positive window; MetricsQL can omit it. Duration-expression forms need the relevant feature opt-in.",
+    "subquery": "PromQL requires an explicit positive window; MetricsQL can omit it. Prometheus 3.17 supports duration expressions by default.",
     "rollup": "Prefer rollup(window='5m', result='avg'). The compatibility form rollup('avg', '5m') is accepted. window/duration and result/func are mutually exclusive aliases.",
     "function": "Strings are literals. Use Q.from_metric('up') for an expression; function('rate', 'up[5m]') does not parse the argument as a query.",
     "from_scalar": "Native scalars use f64: Python integers outside exact IEEE-754 integer precision may round.",
@@ -73,7 +73,7 @@ NOTES = {
     "smoothed": "Stable in Prometheus 3.16; earlier servers need their extended-range feature flag. Eligible rollups include rate, increase and delta; instant selectors also accept it. Alert rules need a query offset so future boundary samples are available.",
 }
 for name in ("fill", "fill_left", "fill_right"):
-    NOTES[name] = "Requires features=('promql-binop-fill-modifiers',) and matching server support."
+    NOTES[name] = "PromQL requires features=('promql-binop-fill-modifiers',) and the server flag. Pass mode='metricsql' for VictoriaMetrics without a flag."
 EXAMPLES = {
     "integral": 'Q.from_metric("hourly_cost").integral("7d", strategy=2).build("promql", experimental_functions=True)',
     "find": 'list(Q.parse("up > 10").find(lambda m: m.node.node_kind() == "selector"))',

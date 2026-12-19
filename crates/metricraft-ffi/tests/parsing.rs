@@ -19,8 +19,11 @@ fn computed_durations_reuse_the_existing_abi_and_feature_bit() {
     unsafe {
         let source = b"up[range():step()] offset (1h*2)";
         let mut info = McParseErrorInfo::default();
-        assert!(mc_expr_parse(source.as_ptr(), source.len(), 0, ptr::null(), &mut info).is_null());
-        assert_eq!(info.kind, 2);
+        let default_expr = mc_expr_parse(source.as_ptr(), source.len(), 0, ptr::null(), &mut info);
+        assert!(!default_expr.is_null(), "{}", message());
+        assert_eq!(info.kind, 0);
+        let default_output = mc_expr_build(default_expr, 0);
+        assert!(!default_output.is_null(), "{}", message());
         let options = McParseOptions {
             flags: 2,
             ..McParseOptions::default()
@@ -30,6 +33,9 @@ fn computed_durations_reuse_the_existing_abi_and_feature_bit() {
         assert_eq!(info.kind, 0);
         let output = mc_expr_build_with_options(expr, 0, 0, 0, 2);
         assert!(!output.is_null(), "{}", message());
+        assert_eq!(CStr::from_ptr(default_output), CStr::from_ptr(output));
+        mc_string_free(default_output);
+        mc_expr_free(default_expr);
         assert_eq!(
             CStr::from_ptr(output).to_str().unwrap(),
             "(up)[range():step()] offset ((3600 * 2))"

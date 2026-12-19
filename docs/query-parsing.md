@@ -275,9 +275,9 @@ Numeric `Inf`/`NaN` remain literals, while
 
 Computed durations in range windows, subquery windows/steps and `offset` accept
 `+`, `-`, `*`, `/`, `%`, `^`, parentheses, `step()`, `range()`, `min_of(a, b)` and
-`max_of(a, b)`, following the pinned Prometheus 3.17 grammar. Pass
-`features=("promql-duration-expr",)` to both parsing and building; the server
-must enable the same feature. `@` still accepts a literal or `start()`/`end()`.
+`max_of(a, b)`, following the pinned Prometheus 3.17 grammar. Duration calculations work by
+default. For Python 0.4.0rc1, keep passing `features=("promql-duration-expr",)`
+to the SDK. The server needs no flag. `@` still accepts a literal or `start()`/`end()`.
 For offsets, enclose the complete duration calculation in parentheses: `up offset 1h + 2` adds two to the
 selected samples, while `up offset (1h + 2)` changes the offset. Prometheus also
 consumes following duration arithmetic after a leading parenthesized operand:
@@ -318,7 +318,7 @@ unset, so `up offset 0s[5m]` renders as `up[5m]`. Nonzero offsets,
 computed offsets and `@` still have to follow the range.
 
 In PromQL, `up offset NaN` retains a literal offset.
-With `promql-duration-expr` enabled, `up offset (NaN)` keeps a computed
+`up offset (NaN)` keeps a computed
 offset instead. Prometheus rejects a non-finite result at evaluation time,
 but `up offset ((NaN)^0)` evaluates with a one-second offset. Windows,
 steps, timestamps and new builder offsets still require finite values.

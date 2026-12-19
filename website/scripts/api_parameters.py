@@ -67,7 +67,7 @@ PARAMETERS = {
     "experimental_functions": ("bool", "Opt into Prometheus experimental functions. The backend must also enable the corresponding feature; this flag does not configure the server."),
     "validation": ("'strict' | 'source'", "Strict by default. In MetricsQL only, source preserves rebinding, filter loss and invalid topk or bottomk arity for editing. Call render_source() to inspect the original form."),
     "max_work": ("int | None", "Positive resolution work budget. The default is 1,000,000 units. bool and values outside size_t are rejected."),
-    "features": ("Iterable[str]", "Use 'promql-experimental-functions', 'promql-duration-expr' or 'promql-binop-fill-modifiers' with matching server support. The SDK still accepts 'promql-extended-range-selectors' and 'promql-unquoted-utf8-names'. Neither is required on the 3.17 baseline. Pass a collection, not one string."),
+    "features": ("Iterable[str]", "Use 'promql-experimental-functions' or 'promql-binop-fill-modifiers' with matching server support. The SDK still accepts 'promql-duration-expr', 'promql-extended-range-selectors' and 'promql-unquoted-utf8-names' for compatibility. None is required on the 3.17 baseline. Pass a collection, not one string."),
     "build_options": ("keyword arguments", "Keyword options accepted by build(), excluding mode (use standard here). Limits and feature checks still apply."),
     "options": ("keyword arguments", "Keyword options accepted by debug_positions(), including mode, budgets and feature flags."),
     "source_code": ("str", "Exact output of this expression's build() with matching options; a different string raises ValueError."),
@@ -141,6 +141,8 @@ CONFIG_PARAMS = {
 
 
 def parameter(cls, method, name):
+    if cls == "QueryBuilder" and method in ("fill", "fill_left", "fill_right") and name == "mode":
+        return ("QueryMode | str", "Select 'promql' (default) or 'metricsql'. Use the same dialect for all fill modifiers and build().")
     if cls == "QueryBuilder" and method in ("find", "rewrite"):
         traversal = {
             "predicate": ("Callable[[Occurrence], bool]", "Return True to include this occurrence in the preorder search. A shared node may match at several paths."),

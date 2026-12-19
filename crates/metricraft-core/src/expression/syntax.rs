@@ -161,15 +161,6 @@ impl Extra {
             }
         }
     }
-    pub fn feature(&self) -> u32 {
-        match self {
-            Self::Range(..) | Self::Subquery(..) | Self::Offset(..) => 2,
-            // Anchored/smoothed selectors are stable in Prometheus 3.16.
-            // The old opt-in bit remains accepted by the bindings.
-            _ => 0,
-        }
-    }
-
     pub fn matcher_parts<'a>(&'a self, emit: &mut impl FnMut(super::render::Part<'a>)) {
         use super::render::Part::*;
         match self {

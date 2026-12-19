@@ -63,12 +63,12 @@ for name, translation in {
     "by": "对未分组聚合只调用一次 by() 或 without()。需要两种形式时，从同一聚合分别派生。两种方言都允许不分组。",
     "without": "对未分组聚合只调用一次 by() 或 without()。两种方言都允许不分组。",
     "range": "不传参数时默认为 '5m'。对于已经计算的 PromQL 表达式，请使用 subquery()。",
-    "subquery": "PromQL 要求显式的正窗口，MetricsQL 可以省略。时长表达式形式需要启用对应功能。",
+    "subquery": "PromQL 要求显式的正窗口，MetricsQL 可以省略。Prometheus 3.17 默认支持时长表达式。",
     "rollup": "建议使用 rollup(window='5m', result='avg')，也接受兼容形式 rollup('avg', '5m')。window/duration 与 result/func 分别是互斥别名。",
     "function": "字符串是字面量。表达式请用 Q.from_metric('up')；function('rate', 'up[5m]') 不会把参数解析为查询。",
     "from_scalar": "原生标量使用 f64，超出 IEEE-754 精确整数范围的 Python 整数可能被舍入。",
     "histogram_quantile": "传统 Prometheus 桶在聚合时需要保留 le 标签。原生直方图支持与插值由后端决定。",
-    "fill": "需要 features=('promql-binop-fill-modifiers',) 及对应服务器支持。",
+    "fill": "PromQL 需要 features=('promql-binop-fill-modifiers',) 及相同的服务器开关。VictoriaMetrics 请传 mode='metricsql'，无需开关。",
 }.items():
     TEXT[en.NOTES[name]] = translation
 

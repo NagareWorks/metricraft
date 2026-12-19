@@ -38,7 +38,7 @@ expression["不可变表达式"] --> mode{"build 选择方言"}
 
 ## Prometheus 功能开关
 
-实验函数需要 `experimental_functions=True`。实验语法需要在 `features` 中列出功能名称，服务器也必须启用相同功能：
+实验函数需要 `experimental_functions=True`，二元补值需要 `promql-binop-fill-modifiers`，两者都要开启对应的服务器开关。Prometheus 3.17 默认支持时长表达式。示例保留 SDK 的旧时长选项，方便 Python 0.4.0rc1 用户直接运行。
 
 ```python
 from metricraft import QueryBuilder as Q
@@ -52,6 +52,8 @@ text = a.range(Q.step().max_of(60) * 2).rate().build(
 
 text = a.range("5m").anchored().rate().build("promql")
 ```
+
+开发分支中，`(a + b).fill(0, mode="metricsql").build("metricsql")` 在 VictoriaMetrics 上补齐缺失的匹配，无需服务器开关。`fill_left` 和 `fill_right` 也接受相同的参数。省略它会保留 Python 0.4.0rc1 的 PromQL 行为。
 
 时长表达式允许数字、算术、`step()`、`range()`（对应 `Q.query_range()` 工厂）、`min_of()` 和 `max_of()`。即时查询中的 step/range 为零，因此应指定正的下界，或者执行范围查询。
 

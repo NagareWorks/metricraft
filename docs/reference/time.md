@@ -10,4 +10,4 @@ query = (Q.from_metric("requests_total").rate("5m")
 print(query.build(mode="promql"))
 ```
 
-Use positive duration strings such as `5m` or `1h30m`. Explicit feature opt-ins are required for supported Prometheus duration expressions and extended range selectors. A server must enable the matching feature too.
+Use a positive lookback such as `5m` or `1h30m`. Prometheus 3.17 accepts duration expressions and extended range selectors by default. Python 0.4.0rc1 still needs `features=("promql-duration-expr",)` for computed durations.

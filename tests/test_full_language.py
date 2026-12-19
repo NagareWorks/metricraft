@@ -111,13 +111,11 @@ def test_prom_selector_excludes_empty_using_re2_quoting(op, value, valid):
             q.build("promql")
 
 
-def test_duration_features_are_opted_in_per_build():
+def test_stable_duration_functions_are_scoped_to_windows():
     q = Q.from_metric("a").range(Q.step() * 2).rate()
-    with pytest.raises(ValueError, match="experimental feature"):
-        q.build("promql")
-    assert q.build("promql", features=DURATION) == "rate(a[(step() * 2)])"
-    with pytest.raises(ValueError, match="experimental feature"):
-        q.build("promql")
+    assert q.build("promql") == q.build("promql", features=DURATION) == "rate(a[(step() * 2)])"
+    with pytest.raises(ValueError):
+        Q.step().build("promql")
     assert Q.from_duration("1h30m").build() == "5400"
     assert Q.from_numeric_literal("1_000Ki").build() == "1024000"
 
@@ -132,13 +130,50 @@ def test_duration_expression_rejects_unsupported_nodes(duration):
 @pytest.mark.parametrize("make,features", [
     (lambda a,b: (a+b).fill(0), FILL),
 ])
-def test_experimental_syntax_is_prom_only_and_needs_its_own_flag(make, features):
+def test_default_fill_is_prom_only_and_needs_its_own_flag(make, features):
     q = make(Q.from_metric("a"), Q.from_metric("b"))
     with pytest.raises(ValueError):
         q.build("promql", experimental_functions=True)
     assert q.build("promql", features=features)
     with pytest.raises(ValueError, match="PromQL-only"):
         q.build("metricsql")
+
+
+def test_metricsql_fill_preserves_grouping_and_boundaries():
+    from metricraft import QueryMode
+
+    a, b = Q.from_metric("a"), Q.from_metric("b")
+    base = (a + b).on("job")
+    filled = base.fill(0, mode=QueryMode.METRICSQL)
+    assert filled.build() == "(a + on (job) fill(0) b)"
+    assert Q.parse(filled.build(), "metricsql").build() == filled.build()
+    assert base.build() == "(a + on (job) b)"
+    split = base.fill_left(0, mode="metricsql").fill_right(-1, mode="metricsql")
+    assert split.build() == "(a + on (job) fill_left(0) fill_right(-1) b)"
+    assert split.replace_at([1], Q.from_metric("c")).build() == split.build().replace(" b)", " c)")
+    with pytest.raises(ValueError):
+        filled.build("promql", features=FILL)
+    with pytest.raises(ValueError):
+        filled.fill_right(1, mode="metricsql")
+    with pytest.raises(ValueError):
+        base.fill_left(0, mode="metricsql").fill_right(1)
+    with pytest.raises(ValueError):
+        base.fill(1, mode="unknown")
+    with pytest.raises(ValueError):
+        (a | b).fill(0, mode="metricsql")
+
+
+@pytest.mark.parametrize("method,op", [("eq_any", "=="), ("ne_all", "!=")])
+def test_metricsql_fill_accepts_scalar_tuple_comparisons(method, op):
+    base = getattr(Q.from_metric("a"), method)(1, 2)
+    q = base.fill(1, mode="metricsql")
+    expected = Q.parse(f"a {op} fill(1) (1,2)", "metricsql")
+    assert q.build() == expected.build()
+    assert q.at_path([1]).shares_node(base.at_path([1]))
+    with pytest.raises(ValueError):
+        base.fill(1)
+    with pytest.raises(ValueError):
+        Q.from_metric("a").eq_any("a", "b").fill(1, mode="metricsql")
 
 
 def test_time_modifiers_cannot_be_duplicated_across_structured_variants():

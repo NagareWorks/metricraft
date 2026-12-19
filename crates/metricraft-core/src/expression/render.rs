@@ -44,7 +44,7 @@ pub struct BuildOptions {
     pub limits: BuildLimits,
     /// The caller's Prometheus server must enable promql-experimental-functions.
     pub experimental_functions: bool,
-    /// Feature bits 1: duration expressions, 2: legacy extended-range opt-in,
+    /// Legacy bits 1 (duration expressions) and 2 (extended ranges) are no-ops.
     /// 3: binary fill, 4: unquoted UTF-8 names (parsing; rendering quotes names).
     pub syntax_features: u32,
 }
@@ -1368,16 +1368,6 @@ fn emit_checked<'a>(
                         }
                     }
                     _ => {}
-                }
-                if mode == Mode::PromQl {
-                    if let Kind::Extra(extra) = &expr.0.kind {
-                        if extra.feature() & options.syntax_features != extra.feature() {
-                            return Err(format!(
-                                "{} requires its matching Prometheus experimental feature",
-                                extra.name()
-                            ));
-                        }
-                    }
                 }
                 if mode == Mode::PromQl && duration.is_none() && !options.experimental_functions {
                     if let Kind::Call(name, _) | Kind::Aggregate(name, _, _, _) = &expr.0.kind {

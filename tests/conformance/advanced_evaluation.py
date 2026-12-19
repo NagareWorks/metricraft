@@ -20,7 +20,11 @@ def cases(index):
              experimental_functions=True),
         Case("first_over_time", limits.first_over_time("5m").sum().by("job"), jobs(100, 10)),
     ]
+    api = a.where_eq("job", "api").sum().by("job")
+    worker = a.where_eq("job", "worker").sum().by("job")
     vm = [
+        ("fill_missing", (api + worker).fill_left(0, mode="metricsql").fill_right(-1, mode="metricsql"),
+         jobs(3 * index - 1, 10)),
         ("with_value", (x + 1).with_(x=totals), jobs(3 * index + 1, 11)),
         ("with_function", Q.template_call("f", a).with_(f=f), jobs(3 * index, 10)),
         ("with_string_filter", a.where_eq("job", prefix + "pi").sum().by("job").with_(prefix="a"), [({"job": "api"}, 3 * index)]),
@@ -28,6 +32,7 @@ def cases(index):
         ("selector_common_filter", a.where_eq("job", "api").or_selector(a.where_eq("job", "worker")).where_eq("job", "api").sum().by("job"), [({"job": "api"}, 3 * index)]),
         ("scalar_aggregate", Q.from_scalar(2).sum(), [({}, 2)]),
         ("tuple_filter", totals.eq_any(24, 27, 30, 10), jobs(3 * index, 10)),
+        ("tuple_fill", totals.eq_any(24, 27, 30, 10).fill(1, mode="metricsql"), jobs(3 * index, 10)),
         ("aggregate_limit", totals.limit(1).count(), [({}, 1)]),
         ("variadic_aggregate", a.avg(a * 2).by("job"), jobs(2.25 * index, 15)),
         ("sum2", a.sum2().by("job"), jobs(5 * index ** 2, 100)),
@@ -44,7 +49,7 @@ def cases(index):
         Case("smoothed_rate", Q.from_metric("mc_requests_total").range("5m").smoothed().offset("1m").rate().sum().by("job"),
              jobs(15, 3), ("promql",)),
         Case("duration_range", limits.subquery(Q.query_range().max_of(300), Q.step().max_of(60)).avg_over_time().sum().by("job"),
-             jobs(100, 10), ("promql",), range_check=True, features=("promql-duration-expr",)),
+             jobs(100, 10), ("promql",), range_check=True),
     ]
     # Five one-minute samples form four intervals. Integrate the linear api
     # gauges and constant worker gauge independently for each quadrature rule.

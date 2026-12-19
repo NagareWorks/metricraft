@@ -120,18 +120,18 @@ fn computed_duration_edit_only_rebuilds_the_changed_path() {
 }
 
 #[test]
-fn feature_gate_and_duration_grammar_are_explicit() {
+fn stable_durations_match_the_legacy_opt_in() {
     for source in [
         "up[1+1]",
         "up[(1)]",
         "up[range():step()]",
         "up offset step()",
     ] {
-        assert_eq!(
-            Expr::parse(source, Mode::PromQl).unwrap_err().kind,
-            ParseErrorKind::Validation
-        );
-        assert!(parse(source).build(Mode::PromQl).is_err());
+        let default = Expr::parse(source, Mode::PromQl)
+            .unwrap()
+            .build(Mode::PromQl)
+            .unwrap();
+        assert_eq!(default, parse(source).build(Mode::PromQl).unwrap());
     }
     for source in ["up[+1]", "up[+5m:+1m]", "up offset -1h"] {
         assert!(Expr::parse(source, Mode::PromQl)

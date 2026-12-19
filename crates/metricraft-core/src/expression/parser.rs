@@ -87,7 +87,7 @@ impl Default for ParseOptions {
 
 impl Expr {
     /// Parse supported PromQL/MetricsQL into the graph used by `replace_at`.
-    /// Computed durations require the `promql-duration-expr` build feature.
+    /// PromQL duration expressions are enabled by default, as in Prometheus 3.17.
     /// Formatting/comments are discarded; no raw-expression fallback is used.
     /// See `docs/query-parsing.md` for the supported subset and other limitations.
     pub fn parse(source: &str, mode: Mode) -> Result<Self> {

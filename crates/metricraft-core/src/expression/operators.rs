@@ -63,7 +63,6 @@ impl Binary {
 }
 
 pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Expr> {
-    let fill_mode = parsed.unwrap_or(Mode::PromQl);
     let arity = |n| {
         if args.len() == n {
             Ok(())
@@ -219,6 +218,15 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
             }
             let all = matches!(op, "group_left_all" | "group_right_all");
             let fill = matches!(op, "fill" | "fill_left" | "fill_right");
+            // The builder has historically made fill PromQL-only. Preserve
+            // that default while letting bindings select MetricsQL explicitly.
+            let fill_mode = match (parsed, a) {
+                (Some(mode), _) => mode,
+                (None, "metricsql") => Mode::MetricsQl,
+                (None, "" | "promql") => Mode::PromQl,
+                _ if fill => return Err("unknown fill dialect".into()),
+                _ => Mode::PromQl,
+            };
             let mut required = args[0].0.required_mode;
             if all || fill {
                 let mode = if all { Mode::MetricsQl } else { fill_mode };
@@ -237,7 +245,10 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
                 if binary.lhs.0.ty != Type::Instant || binary.rhs.0.ty != Type::Instant {
                     if required == Some(Mode::PromQl)
                         || !binary.lhs.0.ty.series_input(parsed)
-                        || !binary.rhs.0.ty.series_input(parsed)
+                        || !(binary.rhs.0.ty.series_input(parsed)
+                            || fill
+                                && fill_mode == Mode::MetricsQl
+                                && scalar_tuple_match(&binary.op, &binary.rhs))
                     {
                         return Err("vector matching requires two instant vectors".into());
                     }

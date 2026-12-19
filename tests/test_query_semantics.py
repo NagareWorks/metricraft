@@ -12,6 +12,27 @@ def test_binary_modifier_order_and_shared_base():
     assert original.build("promql") == "(a > b)"
 
 
+@pytest.mark.parametrize("mode", ["promql", "metricsql"])
+def test_binary_grouping_requires_matching_only_at_build(mode):
+    ratio = Q.from_metric("a") / Q.from_metric("b")
+    pending = ratio.group_left("team")
+    for incomplete in (pending, ratio.group_right().sum()):
+        with pytest.raises(ValueError, match="require on or ignoring"):
+            incomplete.build(mode)
+    expected = ratio.on("job").group_left("team").build(mode)
+    assert pending.on("job").build(mode) == expected
+    assert Q.parse(expected, mode).build(mode) == expected
+    assert ratio.build(mode) == "(a / b)"
+
+
+def test_wildcard_join_requires_explicit_matching():
+    pending = Q.from_metric("a").div(Q.from_metric("b")).group_right_all()
+    with pytest.raises(ValueError, match="require on or ignoring"):
+        pending.build("metricsql")
+    text = pending.ignoring("zone").build("metricsql")
+    assert Q.parse(text, "metricsql").build("metricsql") == text
+
+
 def test_range_omission_is_a_vm_only_call_form():
     base = Q.from_metric("up")
     implicit = base.rate()

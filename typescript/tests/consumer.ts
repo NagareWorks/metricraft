@@ -152,6 +152,102 @@ async function responseChecks(query: Query) {
   }
 }
 
+async function operatorChecks(
+  session: Session,
+  dialect: Dialect,
+  endpoint?: string,
+  time?: number,
+) {
+  const sample = Q.fromMetric("mc_temperature");
+  const api = sample.whereEq("job", "api").sum({ by: ["job"] });
+  const worker = sample.whereEq("job", "worker").sum({ by: ["job"] });
+  const left = api.sub(5).mul(2).ne(0).bool();
+  const branch = session.compile(left);
+  check(
+    session.parse(branch.build()).build() === branch.build(),
+    "binary roundtrip",
+  );
+  const ratio = api.div(worker);
+  const pending = ratio.groupLeft("team");
+  rejects(() => session.compile(pending));
+  rejects(() => session.compile(ratio.groupRight().sum()));
+  const before = session.compile(pending.on("job")).build();
+  const after = session.compile(ratio.on("job").groupLeft("team")).build();
+  check(
+    before === after && session.parse(before).build() === before,
+    "join order",
+  );
+  if (dialect === "metricsql") {
+    const all = ratio.groupRightAll();
+    rejects(() => session.compile(all));
+    rejects(() => session.compile(ratio.groupLeftAll("src_")));
+    const complete = session.compile(all.ignoring("zone")).build();
+    check(session.parse(complete).build() === complete, "wildcard join");
+  }
+  const joined = api.add(worker).on("job");
+  const filled = joined.fillLeft(0).fillRight(-1);
+  rejects(() => session.compile(api.add(2).bool()));
+  rejects(() => session.compile(api.add(worker).on("job").ignoring("env")));
+  rejects(() => session.compile(api.between(1, 0)));
+  const comparison = session.compile(
+    api.gt(worker).bool().on("job").groupLeft("team"),
+  );
+  check(
+    comparison.build().includes("> bool on (job) group_left (team)"),
+    comparison.build(),
+  );
+  if (dialect === "promql") {
+    rejects(() => session.compile(filled));
+    rejects(() => session.compile(api.default(10)));
+    check(session.compile(api.bitAnd(1)).build().includes("bitand"), "bitand");
+  } else {
+    rejects(() => session.compile(api.bitOr(1)));
+    check(
+      session
+        .compile(api.eq(Q.fromTuple(30, 10)).fill(1))
+        .build()
+        .includes("=="),
+      "tuple filter",
+    );
+  }
+  const enabled =
+    dialect === "promql"
+      ? await open("promql", { features: ["promql-binop-fill-modifiers"] })
+      : session;
+  try {
+    const q = measure("fill", "nativesession_compile", () =>
+      enabled.compile(filled),
+    );
+    check(enabled.parse(q.build()).build() === q.build(), "fill roundtrip");
+    check(!session.compile(joined).build().includes("fill"), "source changed");
+    check(
+      enabled.compile(Q.fromNumericLiteral("0x10")).build() === "16",
+      "hexadecimal scalar",
+    );
+    check(
+      enabled.compile(Q.fromNumericLiteral("2MiB")).build() === "2097152",
+      "binary size",
+    );
+    rejects(() => enabled.compile(Q.fromNumericLiteral("0x10 + 2")));
+    rejects(() => enabled.compile(api.or(worker).fill(0)));
+    rejects(() => enabled.compile(filled.fill(0)));
+    if (endpoint) {
+      const rows = await instantQuery(endpoint, q, time);
+      check(
+        rows.length === 2 &&
+          rows.some(
+            (r) => r.metric.job === "api" && Number(r.value[1]) === 29,
+          ) &&
+          rows.some(
+            (r) => r.metric.job === "worker" && Number(r.value[1]) === 10,
+          ),
+        "fill results",
+      );
+    }
+  } finally {
+    if (enabled !== session) enabled.close();
+  }
+}
 async function catalogChecks(
   session: Session,
   dialect: Dialect,
@@ -953,6 +1049,7 @@ export async function run(prom?: string, vm?: string, time?: number) {
     }
     if (!isVM) await responseChecks(root);
     await catalogChecks(session, dialect, endpoint, time);
+    await operatorChecks(session, dialect, endpoint, time);
     const compiled = await rangeChecks(session, dialect, endpoint, time);
     other.close();
     session.close();

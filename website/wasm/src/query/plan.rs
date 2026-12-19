@@ -54,8 +54,51 @@ fn validate(steps: &[Step]) -> Result<(), &'static str> {
                     .checked_sub(name_bytes)
                     .ok_or("Metric scan limit exceeded")?;
             }
+            ("compare_ne" | "==", [_, rhs]) if a.is_empty() && b.is_empty() => {
+                // Scalar tuple comparisons inspect each tuple element. A fill
+                // modifier may repeat that check on a shared comparison.
+                scan_bytes = scan[*rhs];
+                remaining = remaining
+                    .checked_sub(scan_bytes)
+                    .ok_or("Tuple scan limit exceeded")?;
+            }
+            ("fill" | "fill_left" | "fill_right", [source, _]) | ("bool", [source])
+                if a.is_empty() && b.is_empty() =>
+            {
+                scan_bytes = scan[*source];
+                remaining = remaining
+                    .checked_sub(scan_bytes)
+                    .ok_or("Modifier work limit exceeded")?;
+            }
+            ("parenthesize", [source]) if a.is_empty() && b.is_empty() => {
+                scan_bytes = scan[*source].saturating_add(1);
+            }
             ("rate" | "sum", [_]) | ("/" | "+" | ">", [_, _]) if a.is_empty() && b.is_empty() => {}
-            ("by" | "without", [source, labels @ ..]) if a.is_empty() && b.is_empty() => {
+            (
+                "-" | "*" | "%" | "^" | "atan2" | ">=" | "<" | "<=" | "and" | "or" | "unless"
+                | "bitand" | "bitor" | "bitxor" | "default" | "if" | "ifnot" | "</" | ">/",
+                [_, _],
+            )
+            | ("between", [_, _, _])
+            | ("negate" | "positive" | "keep_metric_names", [_])
+                if a.is_empty() && b.is_empty() => {}
+            ("group_left_all" | "group_right_all", [source]) if b.is_empty() => {
+                scan_bytes = scan[*source].saturating_add(a.len());
+                remaining = remaining
+                    .checked_sub(scan_bytes)
+                    .ok_or("Matching work limit exceeded")?;
+            }
+            (
+                "by" | "without" | "on" | "ignoring" | "group_left" | "group_right",
+                [source, labels @ ..],
+            ) if a.is_empty() && b.is_empty() => {
+                // A join can compare matching labels against an earlier group
+                // and vice versa. Charge for both directions before dispatch.
+                scan_bytes = scan[*source];
+                remaining = remaining
+                    // Even an empty group recomputes the inherited label sizes.
+                    .checked_sub(scan_bytes.saturating_mul(labels.len().max(1)))
+                    .ok_or("Matching work limit exceeded")?;
                 // Regrouping copies the vector of shared handles even with no labels.
                 let bytes = steps[*source]
                     .3
@@ -69,6 +112,7 @@ fn validate(steps: &[Step]) -> Result<(), &'static str> {
                     if kind != "string" {
                         return Err("Expected grouping label");
                     }
+                    scan_bytes = scan_bytes.saturating_add(value.len() + 1);
                     let comparisons = (value.len() + 1).saturating_mul(labels.len());
                     remaining = remaining
                         .checked_sub(comparisons)
@@ -96,7 +140,12 @@ impl NativeQuery {
         let mut nodes: Vec<Expr> = Vec::with_capacity(steps.len());
         for (op, a, b, children) in steps {
             let mut args: Vec<_> = children.into_iter().map(|i| nodes[i].clone()).collect();
-            nodes.push(if op == "aggregate" {
+            nodes.push(if op == "compare_ne" {
+                // Keep the label matcher instruction strictly unary.
+                Expr::apply("!=", "", "", &args)?
+            } else if vm && matches!(op.as_str(), "fill" | "fill_left" | "fill_right") {
+                Expr::apply(&op, "metricsql", "", &args)?
+            } else if op == "aggregate" {
                 Expr::aggregate(&a, &args)?
             } else if !vm && op == "call" && a == "histogram_quantiles" && args.len() >= 2 {
                 // PromQL's public order is vector first. The parser and editor
@@ -148,6 +197,46 @@ mod tests {
         ];
         steps.resize(1026, ("by".into(), String::new(), String::new(), vec![1]));
         assert_eq!(validate(&steps), Err("Grouping work limit exceeded"));
+    }
+
+    #[test]
+    fn shared_matching_labels_are_budgeted_for_empty_and_wildcard_groups() {
+        for op in [
+            "group_left",
+            "group_right",
+            "group_left_all",
+            "group_right_all",
+        ] {
+            let mut steps = vec![
+                ("metric".into(), "a".into(), String::new(), vec![]),
+                ("metric".into(), "b".into(), String::new(), vec![]),
+                ("/".into(), String::new(), String::new(), vec![0, 1]),
+                ("string".into(), "x".repeat(1 << 18), String::new(), vec![]),
+                ("on".into(), String::new(), String::new(), vec![2, 3]),
+            ];
+            steps.resize(69, (op.into(), String::new(), String::new(), vec![4]));
+            assert_eq!(validate(&steps[..6]), Ok(()));
+            assert_eq!(validate(&steps), Err("Matching work limit exceeded"));
+        }
+    }
+
+    #[test]
+    fn shared_tuple_comparisons_are_budgeted() {
+        let mut steps = vec![
+            ("number".into(), "1".into(), String::new(), vec![]),
+            ("metric".into(), "a".into(), String::new(), vec![]),
+            ("tuple".into(), String::new(), String::new(), vec![0; 8192]),
+        ];
+        steps.resize(
+            2051,
+            (
+                "compare_ne".into(),
+                String::new(),
+                String::new(),
+                vec![1, 2],
+            ),
+        );
+        assert_eq!(validate(&steps), Err("Tuple scan limit exceeded"));
     }
 
     #[test]

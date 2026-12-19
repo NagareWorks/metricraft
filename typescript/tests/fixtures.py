@@ -41,7 +41,8 @@ with TemporaryDirectory() as tmp:
     config = work / "prometheus.yml"
     config.write_text("scrape_configs: []\n")
     prom = f"127.0.0.1:{port()}"
-    with backend(["prometheus", f"--config.file={config}", f"--storage.tsdb.path={storage}",
+    with backend(["prometheus", "--enable-feature=promql-binop-fill-modifiers",
+                  f"--config.file={config}", f"--storage.tsdb.path={storage}",
                   f"--web.listen-address={prom}"], f"http://{prom}/-/ready", work / "prom.log"):
         vm = f"127.0.0.1:{port()}"
         with backend([os.getenv("VICTORIA_METRICS", "victoria-metrics-prod"),

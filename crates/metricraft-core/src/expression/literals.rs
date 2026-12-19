@@ -8,6 +8,8 @@ use super::{Expr, Kind, Mode, Result, Type};
 pub(super) enum DurationRule {
     Finite,
     ParsedOffset,
+    Window,
+    Term,
 }
 
 // Called during the existing iterative render walk, not a second tree traversal.
@@ -30,7 +32,54 @@ pub(super) fn validate_duration_node(expr: &Expr, rule: DurationRule) -> Result<
     }
 }
 
+// Fold builder-only window constants in postorder as the renderer visits
+// each node. A runtime-dependent value (step or range) stays unknown.
+// Saved query syntax, including e.g. [(0)], follows the PromQL parser.
+pub(super) fn finish_duration(
+    expr: &Expr,
+    root: bool,
+    values: &mut Vec<Option<f64>>,
+) -> Result<()> {
+    let mut pop = || values.pop().ok_or("missing duration operand");
+    let value = match &expr.0.kind {
+        Kind::Number(n) => Some(*n),
+        Kind::Parenthesized(_) => pop()?,
+        Kind::Unary(sign, _) => pop()?.map(|n| if sign == "-" { -n } else { n }),
+        Kind::Call(name, _) if matches!(name.as_str(), "step" | "range") => None,
+        Kind::Call(op, _) | Kind::Binary(super::Binary { op, .. }) => {
+            let op = op.as_str();
+            let rhs = pop()?;
+            let lhs = pop()?;
+            if matches!(op, "/" | "%") && rhs == Some(0.0) {
+                return Err("duration expressions cannot divide by zero".into());
+            }
+            lhs.zip(rhs).map(|(x, y)| match op {
+                "+" => x + y,
+                "-" => x - y,
+                "*" => x * y,
+                "/" => x / y,
+                "%" => x % y,
+                "^" => x.powf(y),
+                "min_of" => x.min(y),
+                "max_of" => x.max(y),
+                _ => unreachable!("validated duration operator"),
+            })
+        }
+        _ => return Err("invalid duration expression".into()),
+    };
+    if value.is_some_and(|n| !n.is_finite() || root && n <= 0.0) {
+        return Err("range windows and steps must be finite and positive".into());
+    }
+    if !root {
+        values.push(value);
+    }
+    Ok(())
+}
+
 pub(super) fn duration(text: &str, zero: bool) -> Result<(f64, f64)> {
+    if text.is_empty() {
+        return Err("invalid duration".into());
+    }
     if let Ok(n) = text.parse::<f64>() {
         if n.is_finite() && (n > 0.0 || zero && n == 0.0) {
             return Ok((n, 0.0));

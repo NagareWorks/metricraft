@@ -310,3 +310,57 @@ def test_selector_or_exponential_text_is_rejected_before_expansion():
 def test_structured_range_rejects_invalid_literal_windows(value):
     with pytest.raises(ValueError, match="positive"):
         Q.from_metric("a").range(Q.from_scalar(value))
+
+
+@pytest.mark.parametrize("value", ["", "-"])
+def test_offset_requires_a_duration_after_the_sign(value):
+    with pytest.raises(ValueError, match="duration"):
+        Q.from_metric("a").offset(value)
+    assert Q.from_metric("a").offset("-5m").build() == "a offset -5m"
+
+
+@pytest.mark.parametrize("signed", ["+1", "-+1", "--0"])
+def test_offset_signs_follow_the_selected_dialect(signed):
+    q = Q.from_metric("a").offset(signed)
+    with pytest.raises(ValueError, match="offset duration"):
+        q.build("metricsql")
+    text = q.build("promql")
+    assert Q.parse(text).build("promql") == Q.parse("a offset " + signed).build("promql")
+
+
+def test_string_parameters_and_matcher_values_in_builder_templates():
+    f = Q.template("x", body=Q.reference("x", kind="string") + "pi")
+
+    def make(value):
+        return Q.template_call("f", value, kind="string")
+
+    a = Q.from_metric("a")
+    for invalid in (1, a):
+        with pytest.raises(ValueError, match="argument type"):
+            make(invalid).with_(f=f).build()
+    call = make("a")
+    for value in (call, call + "1"):
+        with pytest.raises(ValueError, match="matcher value"):
+            a.where_eq("job", value).with_(f=f).build()
+    ref = Q.reference("label", kind="string")
+    for grouped in (ref.parenthesize(), ref + ref.parenthesize()):
+        with pytest.raises(ValueError, match="matcher value"):
+            a.where_ne("job", grouped).with_(label="a").build()
+    text = a.where_eq("job", ref).with_(f=f, label=call).build()
+    assert Q.parse(text, "metricsql").build() == text
+
+
+def test_constant_duration_checks_preserve_runtime_values_and_saved_queries():
+    a = Q.from_metric("a")
+    zero = Q.from_scalar(0).parenthesize()
+    negative = Q.from_scalar(1) - 2
+    for invalid in (zero, negative, -Q.from_scalar(1), Q.min_of(negative, 1)):
+        for query in (a.range(invalid), a.subquery(invalid), a.subquery("5m", invalid)):
+            with pytest.raises(ValueError, match="positive"):
+                query.build("promql")
+    for valid in (negative + 2, Q.max_of(negative, 1), Q.step() * 2):
+        text = a.range(valid).build("promql")
+        assert Q.parse(text).build("promql") == text
+    assert a.offset(negative).build("promql") == "a offset ((1 - 2))"
+    saved = Q.parse("a[(0)]")
+    assert saved.replace_at([0], Q.from_metric("b"), "promql").build("promql") == "b[(0)]"

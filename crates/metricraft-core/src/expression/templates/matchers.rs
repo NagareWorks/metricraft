@@ -116,11 +116,18 @@ impl<'a> TypeChecks<'a> {
         budget: &mut regex::Budget,
     ) -> Result<()> {
         for (index, arg) in args.iter().enumerate() {
-            if let Some(mut required) = self
-                .argument_requirements
-                .get(&(decl as *const Expr, index))
-                .copied()
+            let slot = (decl as *const Expr, index);
+            if self
+                .string_parameters
+                .get(&slot)
+                .is_some_and(|&string| string != (arg.0.ty == super::Type::String))
             {
+                return Err(format!(
+                    "invalid template call: argument type mismatch at position {}",
+                    index + 1
+                ));
+            }
+            if let Some(mut required) = self.argument_requirements.get(&slot).copied() {
                 if required.string {
                     self.string_fragment(scopes, arg, budget)?;
                     continue;

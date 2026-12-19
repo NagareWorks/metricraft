@@ -104,6 +104,9 @@ pub(super) struct TypeChecks<'a> {
     // Key by declaration slot, not signature: two edited definitions can
     // share their signature but impose different constraints on arguments.
     argument_requirements: HashMap<(*const Expr, usize), matchers::Requirements>,
+    // Builder parameters permit numeric scalar/vector substitution. Strings
+    // must remain strings or a concatenation may turn into vector arithmetic.
+    string_parameters: HashMap<(*const Expr, usize), bool>,
 }
 
 impl<'a> TypeChecks<'a> {
@@ -539,7 +542,7 @@ impl Template {
                 let called = kind.requires_call();
                 for scope in scopes.iter().rev() {
                     match scope {
-                        Scope::Parameters(params, _) if !called || params.types.is_some() => {
+                        Scope::Parameters(params, decl) if !called || params.types.is_some() => {
                             if let Some(i) = params.names.iter().position(|n| n == name) {
                                 if called {
                                     return Err(format!("cannot call WITH parameter {name:?}"));
@@ -548,6 +551,18 @@ impl Template {
                                     return Err(
                                         "a series union requires a typed WITH parameter".into()
                                     );
+                                }
+                                if params.types.is_none() {
+                                    let string = ty == Type::String;
+                                    let expected = checks
+                                        .string_parameters
+                                        .entry((*decl as *const Expr, i))
+                                        .or_insert(string);
+                                    if *expected != string {
+                                        return Err(format!(
+                                            "conflicting string use of parameter {name:?}"
+                                        ));
+                                    }
                                 }
                                 if params.types.as_ref().is_some_and(|types| types[i] != ty) {
                                     return Err(format!("wrong parameter type for {name:?}"));

@@ -19,6 +19,37 @@ fn validate(steps: &[Step]) -> Result<(), &'static str> {
         let mut name_bytes = 0;
         let mut scan_bytes = 0usize;
         match (op.as_str(), children.as_slice()) {
+            ("offset" | "at", [_]) if b.is_empty() => {}
+            ("subquery", [_]) | ("reference", []) | ("template_call", _) => {}
+            ("subquery_expr", [_, _] | [_, _, _])
+            | ("range_expr" | "offset_expr" | "at_expr" | "aggregate_limit", [_, _])
+            | ("anchored" | "smoothed", [_])
+            | ("selector_or", [_, _, ..])
+                if a.is_empty() && b.is_empty() => {}
+            ("match_expr", [base, value]) if matches!(b.as_str(), "=" | "!=" | "=~" | "!~") => {
+                name_bytes = names[*base];
+                remaining = remaining
+                    .checked_sub(name_bytes)
+                    .and_then(|r| r.checked_sub(scan[*value]))
+                    .ok_or("Matcher work limit exceeded")?;
+            }
+            ("template", [_, ..]) | ("with", [_, _, _, ..]) if a.is_empty() && b.is_empty() => {
+                // Duplicate names are checked pairwise by the core.
+                let names = if op == "template" {
+                    &children[..children.len() - 1]
+                } else {
+                    &children[1..]
+                };
+                let step = if op == "template" { 1 } else { 2 };
+                for &id in names.iter().step_by(step) {
+                    if steps[id].0 != "string" {
+                        return Err("Expected a binding name");
+                    }
+                    remaining = remaining
+                        .checked_sub(scan[id].saturating_mul(names.len() / step))
+                        .ok_or("Binding work limit exceeded")?;
+                }
+            }
             ("metric", []) if b.is_empty() => name_bytes = a.len(),
             ("string", []) if b.is_empty() => scan_bytes = a.len() + 1,
             ("number" | "numeric_literal" | "duration_literal", []) | ("range", [_])

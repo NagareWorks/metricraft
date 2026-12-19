@@ -260,8 +260,8 @@
         "标签名，例如 job。"
       ],
       "value": [
-        "Raw label value. null means the empty string.",
-        "原始标签值。null 表示空字符串。"
+        "A literal, null for the empty string, or a MetricsQL string built from literals and bare WITH names joined by +. Bind a template result first. Omit parentheses.",
+        "字符串字面量或表示空字符串的 null。MetricsQL 允许用 + 拼接字面量与 WITH 名称。不要加括号，模板调用结果需要先绑定到名称。"
       ]
     },
     "notes": [
@@ -280,8 +280,8 @@
         "标签名，例如 job。"
       ],
       "value": [
-        "Raw label value. null means the empty string.",
-        "原始标签值。null 表示空字符串。"
+        "A literal, null for the empty string, or a MetricsQL string built from literals and bare WITH names joined by +. Bind a template result first. Omit parentheses.",
+        "字符串字面量或表示空字符串的 null。MetricsQL 允许用 + 拼接字面量与 WITH 名称。不要加括号，模板调用结果需要先绑定到名称。"
       ]
     },
     "notes": [
@@ -300,8 +300,8 @@
         "标签名，例如 job。"
       ],
       "value": [
-        "An unquoted pattern such as api|web. null means the empty pattern.",
-        "不带引号的正则，例如 api|web。null 表示空模式。"
+        "A literal, null for the empty string, or a MetricsQL string built from literals and bare WITH names joined by +. Bind a template result first. Omit parentheses.",
+        "字符串字面量或表示空字符串的 null。MetricsQL 允许用 + 拼接字面量与 WITH 名称。不要加括号，模板调用结果需要先绑定到名称。"
       ]
     },
     "notes": [
@@ -320,8 +320,8 @@
         "标签名，例如 job。"
       ],
       "value": [
-        "An unquoted pattern such as api|web. null means the empty pattern.",
-        "不带引号的正则，例如 api|web。null 表示空模式。"
+        "A literal, null for the empty string, or a MetricsQL string built from literals and bare WITH names joined by +. Bind a template result first. Omit parentheses.",
+        "字符串字面量或表示空字符串的 null。MetricsQL 允许用 + 拼接字面量与 WITH 名称。不要加括号，模板调用结果需要先绑定到名称。"
       ]
     },
     "notes": [
@@ -336,8 +336,8 @@
     ],
     "params": {
       "window": [
-        "Lookback duration such as 5m. Required for a PromQL selector.",
-        "回看窗口，例如 5m。PromQL 的指标选择器需要指定窗口。"
+        "Duration or PromQL duration expression. Omit on an existing range or for an implicit MetricsQL window.",
+        "时长或 PromQL 时长表达式。已有区间或使用 MetricsQL 隐式窗口时可以省略。"
       ]
     },
     "notes": [
@@ -661,18 +661,24 @@
   },
   "QueryBuilder.range": {
     "purpose": [
-      "Select a lookback window for a range function.",
+      "Choose a lookback before applying a range function.",
       "为区间函数选择回看窗口。"
     ],
     "params": {
       "window": [
-        "Duration string such as 5m, without brackets.",
-        "时长字符串，例如 5m，无需方括号。"
+        "A positive duration such as 5m or a PromQL duration expression. Compilation checks constant windows. The server evaluates step() and range().",
+        "正时长（如 5m）或 PromQL 时长表达式。编译时检查常量窗口，step() 和 range() 由服务端求值。"
+      ]
+    },
+    "defaults": {
+      "window": [
+        "5m",
+        "5m"
       ]
     },
     "notes": [
-      "PromQL requires a metric selector. MetricsQL can infer a subquery.",
-      "PromQL 要求输入为选择器，MetricsQL 可以推断子查询。"
+      "A PromQL range selects a metric. Use a subquery for computed vectors.",
+      "PromQL 回看窗口用于指标。计算后的向量请使用子查询。"
     ]
   },
   "QueryBuilder.by": {
@@ -1241,6 +1247,232 @@
         "不小于下界的有限上界。"
       ]
     }
+  },
+  "QueryBuilder.subquery": {
+    "purpose": [
+      "Evaluate a vector repeatedly within a window.",
+      "在一个时间窗口内按步长重复求值。"
+    ],
+    "params": {
+      "window": [
+        "Lookback length. Required in PromQL.",
+        "回看时长。PromQL 中必填。"
+      ],
+      "step": [
+        "Resolution between evaluations.",
+        "相邻求值之间的时间间隔。"
+      ]
+    },
+    "defaults": {
+      "window": [
+        "Implicit in MetricsQL",
+        "MetricsQL 隐式推断"
+      ],
+      "step": [
+        "Server default",
+        "服务器默认值"
+      ]
+    },
+    "notes": [
+      "A computed window or step uses PromQL duration expressions. Both must be positive.",
+      "计算型窗口或步长使用 PromQL 时长表达式。两者都必须为正。"
+    ]
+  },
+  "QueryBuilder.offset": {
+    "purpose": [
+      "Read samples shifted in time.",
+      "按时间偏移读取样本。"
+    ],
+    "params": {
+      "duration": [
+        "A signed duration such as 1h or -5m, or a PromQL duration expression.",
+        "带符号的时长，如 1h、-5m，或 PromQL 时长表达式。"
+      ]
+    },
+    "notes": [
+      "A second offset on the same selector fails at compile time. MetricsQL accepts one optional leading minus. PromQL also accepts unary plus.",
+      "编译时拒绝给同一个选择器重复设置 offset。MetricsQL 只允许一个可选的前导负号，PromQL 也允许一元加号。"
+    ]
+  },
+  "QueryBuilder.at": {
+    "purpose": [
+      "Evaluate a selector at a fixed time.",
+      "固定选择器的求值时间。"
+    ],
+    "params": {
+      "timestamp": [
+        "Finite Unix seconds, Date, start/end, or a MetricsQL timestamp expression.",
+        "有限 Unix 秒数、Date、start/end 或 MetricsQL 时间戳表达式。"
+      ]
+    },
+    "notes": [
+      "Date is read immediately. Invalid dates and non-finite numbers raise TypeError.",
+      "调用时即读取 Date。无效日期和非有限数会抛出 TypeError。"
+    ]
+  },
+  "QueryBuilder.anchored": {
+    "purpose": [
+      "Include boundary observations for an eligible PromQL range function.",
+      "让适用的 PromQL 区间函数采纳边界样本。"
+    ],
+    "notes": [
+      "Check support for your function, for example rate or increase.",
+      "适用于 rate、increase 等支持该修饰符的函数。"
+    ]
+  },
+  "QueryBuilder.smoothed": {
+    "purpose": [
+      "Interpolate at the edges of a supported PromQL window.",
+      "为支持的 PromQL 窗口边界插值。"
+    ],
+    "notes": [
+      "The server may need samples beyond the evaluation time.",
+      "服务器可能需要求值时间之后的样本。"
+    ]
+  },
+  "QueryBuilder.limit": {
+    "purpose": [
+      "Limit the output groups of a MetricsQL aggregation.",
+      "限制 MetricsQL 聚合返回的分组数量。"
+    ],
+    "params": {
+      "count": [
+        "Maximum number of groups, as an integer.",
+        "分组数上限，取整数。"
+      ]
+    }
+  },
+  "QueryBuilder.orSelector": {
+    "purpose": [
+      "Join selector alternatives inside one MetricsQL selector.",
+      "在同一个 MetricsQL 选择器中合并多个备选条件。"
+    ],
+    "params": {
+      "others": [
+        "At least one additional selector.",
+        "至少一个其他选择器。"
+      ]
+    }
+  },
+  "QueryBuilder.where": {
+    "purpose": [
+      "Add one label matcher.",
+      "增加一个标签匹配条件。"
+    ],
+    "params": {
+      "label": [
+        "Label name.",
+        "标签名。"
+      ],
+      "value": [
+        "A literal, null for the empty string, or a MetricsQL string built from literals and bare WITH names joined by +. Bind a template result first. Omit parentheses.",
+        "字符串字面量或表示空字符串的 null。MetricsQL 允许用 + 拼接字面量与 WITH 名称。不要加括号，模板调用结果需要先绑定到名称。"
+      ],
+      "op": [
+        "Equality, inequality or positive/negative regex matching.",
+        "相等、不等、正则匹配或正则排除。"
+      ]
+    },
+    "notes": [
+      "An unknown matcher raises TypeError. Regex validation runs in Rust.",
+      "未知匹配符抛出 TypeError。正则表达式由 Rust 校验。"
+    ]
+  },
+  "QueryBuilder.reference": {
+    "purpose": [
+      "Read a scoped MetricsQL binding or template parameter.",
+      "引用作用域中的 MetricsQL 绑定或模板参数。"
+    ],
+    "params": {
+      "name": [
+        "Symbol in the enclosing WITH declaration.",
+        "外层 WITH 声明中的名称。"
+      ],
+      "kind": [
+        "Expected result type of this reference.",
+        "引用的预期结果类型。"
+      ]
+    },
+    "defaults": {
+      "kind": [
+        "instant",
+        "instant"
+      ]
+    },
+    "notes": [
+      "Unbound names and incompatible types fail at compile time.",
+      "未绑定名称和不匹配的类型在编译时被拒绝。"
+    ]
+  },
+  "QueryBuilder.templateCall": {
+    "purpose": [
+      "Invoke a named MetricsQL template.",
+      "调用命名的 MetricsQL 模板。"
+    ],
+    "params": {
+      "name": [
+        "Template name.",
+        "模板名。"
+      ],
+      "args": [
+        "Expressions or literals in parameter order.",
+        "按参数顺序给出的表达式或字面量。"
+      ],
+      "kind": [
+        "Expected result type.",
+        "预期结果类型。"
+      ]
+    },
+    "defaults": {
+      "args": [
+        "Empty list",
+        "空列表"
+      ],
+      "kind": [
+        "instant",
+        "instant"
+      ]
+    },
+    "notes": [
+      "Compilation checks the binding, arity and string parameter uses. Numeric scalar and vector arguments can share a builder template.",
+      "编译时检查绑定、参数数量和字符串参数的使用。数值标量与向量可以共用构建器模板。"
+    ]
+  },
+  "QueryBuilder.template": {
+    "purpose": [
+      "Define a reusable MetricsQL expression for a WITH binding.",
+      "定义用于 WITH 绑定的可复用 MetricsQL 表达式。"
+    ],
+    "params": {
+      "parameters": [
+        "Distinct parameter names in declaration order.",
+        "按声明顺序排列且不重复的参数名。"
+      ],
+      "body": [
+        "Expression or literal returned by the template.",
+        "模板返回的表达式或字面量。"
+      ]
+    },
+    "notes": [
+      "Bind the definition with with() before compilation.",
+      "编译前使用 with() 绑定定义。"
+    ]
+  },
+  "QueryBuilder.with": {
+    "purpose": [
+      "Bind local values and templates in MetricsQL.",
+      "在 MetricsQL 中绑定局部值和模板。"
+    ],
+    "params": {
+      "bindings": [
+        "Names and values in declaration order. Later expressions may refer to earlier bindings.",
+        "按声明顺序提供名称和值。后面的表达式可以引用前面的绑定。"
+      ]
+    },
+    "notes": [
+      "Use QueryBuilder.reference for a symbol. Strings are quoted.",
+      "使用 QueryBuilder.reference 引用名称。普通字符串会加引号。"
+    ]
   },
   "Timestamp": {
     "purpose": [

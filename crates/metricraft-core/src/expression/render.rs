@@ -67,6 +67,7 @@ pub(super) enum Part<'a> {
     QuotedReference(&'a Expr, Option<&'a str>),
     InfoSelector(&'a Expr),
     DurationChild(&'a Expr, super::literals::DurationRule),
+    FinishDuration(&'a Expr, bool),
     Bindings(&'a [(String, Expr)], Option<&'a Expr>),
     Parameters(&'a Signature, &'a Expr),
     EndScope,
@@ -830,6 +831,7 @@ pub(super) fn complexity(kind: &Kind) -> (Complexity, usize) {
         let mut vm_bytes = None;
         let (bytes, nodes) = match part {
             Part::Bindings(..)
+            | Part::FinishDuration(..)
             | Part::Parameters(..)
             | Part::EndScope
             | Part::EndSelectorFilter => (0, 0),
@@ -1072,6 +1074,7 @@ fn emit_checked<'a>(
     out.try_reserve_exact(cost.output_bytes)
         .map_err(|_| "unable to reserve query output")?;
     let mut pending = vec![Part::Child(root)];
+    let mut duration_values = Vec::new();
     let mut scopes = Vec::new();
     let mut selector_filters = Vec::new();
     // Keep the selector context out of every Part. Its stack only grows
@@ -1080,6 +1083,9 @@ fn emit_checked<'a>(
     let mut capture = super::syntax::FilterCapture::default();
     while let Some(part) = pending.pop() {
         match part {
+            Part::FinishDuration(expr, root) => {
+                super::literals::finish_duration(expr, root, &mut duration_values)?;
+            }
             Part::SelectorFilter(filter) => {
                 if let super::Extra::Matcher(_, label, op, value, _, origin) = filter {
                     if label == "__name__" && *op != "=" {
@@ -1291,13 +1297,32 @@ fn emit_checked<'a>(
             | Part::DurationChild(expr, _) => {
                 let in_info = matches!(part, Part::InfoSelector(_));
                 let duration = if let Part::DurationChild(_, rule) = part {
+                    use super::literals::DurationRule;
                     super::literals::validate_duration_node(expr, rule)?;
-                    Some(rule)
+                    if matches!(rule, DurationRule::Window | DurationRule::Term) {
+                        pending.push(Part::FinishDuration(expr, rule == DurationRule::Window));
+                        Some(DurationRule::Term)
+                    } else {
+                        Some(rule)
+                    }
                 } else {
                     None
                 };
                 observe(expr, out.len())?;
                 match &expr.0.kind {
+                    Kind::Offset(_, value) if mode == Mode::MetricsQl => {
+                        // PromQL accepts unary signs. VM expects at most one
+                        // leading minus followed by an unsigned duration token.
+                        let token = value.strip_prefix('-').unwrap_or(value);
+                        if token.starts_with(['+', '-'])
+                            || !super::parser::vm_duration_literal(token)
+                        {
+                            return Err("invalid MetricsQL offset duration".into());
+                        }
+                    }
+                    Kind::Parenthesized(_) if !saved_filters.is_empty() => {
+                        return Err("a matcher value cannot contain parentheses".into());
+                    }
                     Kind::Parenthesized(_) if expr.0.ty == Type::String && !scopes.is_empty() => {
                         checks.saw_string_group = true;
                     }
@@ -1327,6 +1352,12 @@ fn emit_checked<'a>(
                         if let Some(prefix) = binary.prefix_expr() {
                             checks.matcher_value(&scopes, prefix, None, budget)?;
                         }
+                    }
+                    Kind::Template(Template::Reference(_, _, kind))
+                        if kind.is_call()
+                            && (!saved_filters.is_empty() || !selector_filters.is_empty()) =>
+                    {
+                        return Err("bind a template call to a WITH name before using it in a matcher value".into());
                     }
                     // A parsed parameter moved into a builder matcher must
                     // still be a plain string fragment. A leaf uses the active

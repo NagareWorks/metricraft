@@ -248,6 +248,98 @@ async function operatorChecks(
     if (enabled !== session) enabled.close();
   }
 }
+function syntaxChecks(s: Session, dialect: Dialect) {
+  const a = Q.fromMetric("a");
+  const when = new Date(10000);
+  const shared = a.offset("1m").at(when);
+  when.setTime(20000);
+  rejects(() => a.at(new Date(NaN)), TypeError);
+  check(s.compile(shared).build().includes("@ 10"), "timestamp");
+  rejects(() => s.compile(shared.at(20)));
+  rejects(() => s.compile(a.where("job", "+" as "=", "x")));
+  for (const bad of ["", "-", "2m) or up"])
+    rejects(() => s.compile(a.offset(bad)));
+  const offset = s.compile(a.offset("-5m")).build();
+  check(s.parse(offset).build() === offset, "negative offset");
+  for (const signed of ["+1", "-+1", "--0"]) {
+    if (dialect === "metricsql") rejects(() => s.compile(a.offset(signed)));
+    else s.parse(s.compile(a.offset(signed)).build());
+  }
+  s.parse(s.compile(a.offset("1e-3")).build());
+  if (dialect === "promql") {
+    const q = s.compile(
+      a.rate(Q.function("max_of", Q.function("step"), 60).mul(2)),
+    );
+    check(s.parse(q.build()).build() === q.build(), "computed duration");
+    check(
+      s.compile(a.range().anchored().rate()).build().includes("anchored"),
+      "range modifier",
+    );
+    rejects(() => s.compile(a.with({ x: a })));
+    rejects(() => s.compile(a.subquery()));
+    const negative = Q.fromScalar(1).sub(2);
+    for (const invalid of [
+      Q.fromScalar(0).parenthesize(),
+      negative,
+      Q.function("min_of", negative, 1),
+    ]) {
+      rejects(() => s.compile(a.range(invalid)));
+      rejects(() => s.compile(a.subquery(invalid)));
+      rejects(() => s.compile(a.subquery("5m", invalid)));
+    }
+    const positive = s.compile(a.range(negative.add(2))).build();
+    check(s.parse(positive).build() === positive, "positive total");
+    check(s.parse("a[(0)]").build() === "a[(0)]", "saved duration");
+  } else {
+    const conditions = Q.fromLabels({ job: "api" }).orSelector(
+      Q.fromLabels({ job: "worker" }),
+    );
+    check(
+      s.compile(conditions).build().includes(" or "),
+      "selector alternatives",
+    );
+    const bind = Q.fromMetric("up")
+      .whereEq("job", Q.reference("prefix", "string").add("pi"))
+      .with({ prefix: "a" });
+    check(
+      s.parse(s.compile(bind).build()).build() === s.compile(bind).build(),
+      "string matcher",
+    );
+    const params = ["x"];
+    const template = Q.template(params, Q.reference("x").rate("5m"));
+    const args = [a];
+    const bindings = { f: template };
+    const draft = Q.templateCall("f", args).with(bindings);
+    args.length = 0;
+    params[0] = "mutated";
+    bindings.f = a;
+    const q = measure("WITH", "nativesession_compile", () => s.compile(draft));
+    check(q.build() === "WITH (f(x) = rate(x[5m])) (f(a))", q.build());
+    check(s.parse(q.build()).build() === q.build(), "WITH roundtrip");
+    rejects(() => s.compile(Q.reference("unknown")));
+    rejects(() => s.compile(Q.templateCall("f").with({ f: template })));
+    rejects(() => s.compile(a.with({ "n) or a": a })));
+    const f = Q.template(["x"], Q.reference("x", "string").add("pi"));
+    rejects(() => s.compile(Q.templateCall("f", [1], "string").with({ f })));
+    const grouped = Q.reference("label", "string").parenthesize();
+    rejects(() => s.compile(a.whereEq("job", grouped).with({ label: "a" })));
+    rejects(() =>
+      s.compile(a.whereNe("job", grouped.add("pi")).with({ label: "a" })),
+    );
+    const label = Q.templateCall("f", ["a"], "string");
+    rejects(() => s.compile(a.whereEq("job", label).with({ f })));
+    rejects(() => s.compile(a.whereNe("job", label.add("x")).with({ f })));
+    const aliased = s
+      .compile(
+        a.whereEq("job", Q.reference("label", "string")).with({ f, label }),
+      )
+      .build();
+    check(
+      s.parse(aliased).build() === aliased,
+      "template result as a bound value",
+    );
+  }
+}
 async function catalogChecks(
   session: Session,
   dialect: Dialect,
@@ -1049,6 +1141,7 @@ export async function run(prom?: string, vm?: string, time?: number) {
     }
     if (!isVM) await responseChecks(root);
     await catalogChecks(session, dialect, endpoint, time);
+    syntaxChecks(session, dialect);
     await operatorChecks(session, dialect, endpoint, time);
     const compiled = await rangeChecks(session, dialect, endpoint, time);
     other.close();

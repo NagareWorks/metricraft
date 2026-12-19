@@ -103,11 +103,143 @@ export class QueryBuilder {
     );
   }
 
-  range(window: string): QueryBuilder {
-    return new QueryBuilder(owner, "range", text(window), "", [this]);
+  range(window: string | QueryBuilder = "5m"): QueryBuilder {
+    return typeof window === "string"
+      ? new QueryBuilder(owner, "range", window, "", [this])
+      : new QueryBuilder(owner, "range_expr", "", "", [this, window]);
   }
 
-  #matcher(op: string, label: string, value: string | null): QueryBuilder {
+  subquery(
+    window?: string | QueryBuilder,
+    step?: string | QueryBuilder,
+  ): QueryBuilder {
+    if (typeof window !== "object" && typeof step !== "object") {
+      return new QueryBuilder(
+        owner,
+        "subquery",
+        window === undefined ? "" : text(window),
+        step === undefined ? "" : text(step),
+        [this],
+      );
+    }
+    const duration = (input: string | QueryBuilder): QueryBuilder => {
+      if (typeof input === "string") return QueryBuilder.fromDuration(input);
+      if (!steps.has(input))
+        throw new TypeError("Expected a duration or a builder");
+      return input;
+    };
+    if (window === undefined)
+      throw new TypeError("A computed subquery requires a window");
+    const args: QueryBuilder[] = [this, duration(window)];
+    if (step !== undefined && step !== "") args.push(duration(step));
+    return new QueryBuilder(owner, "subquery_expr", "", "", args);
+  }
+
+  offset(duration: string | QueryBuilder): QueryBuilder {
+    return typeof duration === "string"
+      ? new QueryBuilder(owner, "offset", duration, "", [this])
+      : new QueryBuilder(owner, "offset_expr", "", "", [this, duration]);
+  }
+  at(
+    timestamp:
+      | number
+      | Date
+      | "start"
+      | "end"
+      | "start()"
+      | "end()"
+      | QueryBuilder,
+  ): QueryBuilder {
+    if (timestamp instanceof QueryBuilder && steps.has(timestamp))
+      return new QueryBuilder(owner, "at_expr", "", "", [this, timestamp]);
+    if (timestamp instanceof Date) timestamp = timestamp.getTime() / 1000;
+    if (typeof timestamp === "number" && Number.isFinite(timestamp))
+      return new QueryBuilder(owner, "at", String(timestamp), "", [this]);
+    if (
+      timestamp === "start" ||
+      timestamp === "end" ||
+      timestamp === "start()" ||
+      timestamp === "end()"
+    )
+      return new QueryBuilder(owner, "at", timestamp.replace("()", ""), "", [
+        this,
+      ]);
+    throw new TypeError("Expected a timestamp, Date, start, end or builder");
+  }
+  anchored(): QueryBuilder {
+    return new QueryBuilder(owner, "anchored", "", "", [this]);
+  }
+  smoothed(): QueryBuilder {
+    return new QueryBuilder(owner, "smoothed", "", "", [this]);
+  }
+  limit(count: number): QueryBuilder {
+    return new QueryBuilder(owner, "aggregate_limit", "", "", [
+      this,
+      QueryBuilder.fromScalar(count),
+    ]);
+  }
+  orSelector(...others: QueryBuilder[]): QueryBuilder {
+    return new QueryBuilder(owner, "selector_or", "", "", [this, ...others]);
+  }
+
+  static reference(
+    name: string,
+    kind: "instant" | "range" | "string" | "scalar" = "instant",
+  ): QueryBuilder {
+    return new QueryBuilder(owner, "reference", text(name), text(kind));
+  }
+  static templateCall(
+    name: string,
+    args: readonly (QueryBuilder | number | string)[] = [],
+    kind: "instant" | "range" | "string" | "scalar" = "instant",
+  ): QueryBuilder {
+    if (!Array.isArray(args))
+      throw new TypeError("Expected template arguments");
+    return new QueryBuilder(
+      owner,
+      "template_call",
+      text(name),
+      text(kind),
+      Array.from(args, QueryBuilder.#input),
+    );
+  }
+  static template(
+    parameters: readonly string[],
+    body: QueryBuilder | number | string,
+  ): QueryBuilder {
+    if (!Array.isArray(parameters))
+      throw new TypeError("Expected template parameters");
+    return new QueryBuilder(owner, "template", "", "", [
+      ...Array.from(parameters, QueryBuilder.fromString),
+      QueryBuilder.#input(body),
+    ]);
+  }
+  with(
+    bindings: Readonly<Record<string, QueryBuilder | number | string>>,
+  ): QueryBuilder {
+    if (!bindings || typeof bindings !== "object" || Array.isArray(bindings))
+      throw new TypeError("Expected named bindings");
+    const args: QueryBuilder[] = [this];
+    for (const [name, value] of Object.entries(bindings))
+      args.push(QueryBuilder.fromString(name), QueryBuilder.#input(value));
+    return new QueryBuilder(owner, "with", "", "", args);
+  }
+
+  where(
+    label: string,
+    op: "=" | "!=" | "=~" | "!~",
+    value: string | QueryBuilder | null,
+  ): QueryBuilder {
+    if (op !== "=" && op !== "!=" && op !== "=~" && op !== "!~")
+      throw new TypeError("Expected a label matcher");
+    if (value !== null && typeof value !== "string") {
+      if (!steps.has(value))
+        throw new TypeError("Expected a string or builder");
+      return new QueryBuilder(owner, "match_expr", text(label), op, [
+        this,
+        value,
+      ]);
+    }
     return new QueryBuilder(
       owner,
       op,
@@ -117,23 +249,26 @@ export class QueryBuilder {
     );
   }
 
-  whereEq(label: string, value: string | null): QueryBuilder {
-    return this.#matcher("=", label, value);
+  whereEq(label: string, value: string | QueryBuilder | null): QueryBuilder {
+    return this.where(label, "=", value);
   }
 
-  whereNe(label: string, value: string | null): QueryBuilder {
-    return this.#matcher("!=", label, value);
+  whereNe(label: string, value: string | QueryBuilder | null): QueryBuilder {
+    return this.where(label, "!=", value);
   }
 
-  whereRegex(label: string, value: string | null): QueryBuilder {
-    return this.#matcher("=~", label, value);
+  whereRegex(label: string, value: string | QueryBuilder | null): QueryBuilder {
+    return this.where(label, "=~", value);
   }
 
-  whereNotRegex(label: string, value: string | null): QueryBuilder {
-    return this.#matcher("!~", label, value);
+  whereNotRegex(
+    label: string,
+    value: string | QueryBuilder | null,
+  ): QueryBuilder {
+    return this.where(label, "!~", value);
   }
 
-  rate(window?: string): QueryBuilder {
+  rate(window?: string | QueryBuilder): QueryBuilder {
     return QueryBuilder.function(
       "rate",
       window === undefined ? this : this.range(window),

@@ -289,8 +289,17 @@ impl Expr {
                 Extra::BoundOffset(..) => {
                     super::syntax::bound_time(&children[0], &children[1], true)
                 }
-                Extra::Range(..) => apply("range_expr", "", ""),
-                Extra::Subquery(..) => apply("subquery_expr", "", ""),
+                Extra::Range(.., rule) | Extra::Subquery(.., rule) => Self::apply_with_mode(
+                    if matches!(extra, Extra::Range(..)) {
+                        "range_expr"
+                    } else {
+                        "subquery_expr"
+                    },
+                    "",
+                    "",
+                    &children,
+                    (*rule == super::literals::DurationRule::Finite).then_some(Mode::PromQl),
+                ),
                 Extra::Offset(_, _, rule) => Self::apply_with_mode(
                     "offset_expr",
                     "",

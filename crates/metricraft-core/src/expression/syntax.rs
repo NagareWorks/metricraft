@@ -21,8 +21,8 @@ pub(super) enum Extra {
     TemplateNumber(String, f64),
     BoundRange(Expr, Expr),
     BoundOffset(Expr, Expr),
-    Range(Expr, Expr),
-    Subquery(Expr, Expr, Option<Expr>),
+    Range(Expr, Expr, DurationRule),
+    Subquery(Expr, Expr, Option<Expr>, DurationRule),
     At(Expr, Expr),
     Offset(Expr, Expr, DurationRule),
     Suffix(Expr, &'static str),
@@ -57,12 +57,12 @@ impl Extra {
             Self::BoundRange(a, b)
             | Self::BoundOffset(a, b)
             | Self::BoundSelector(a, b)
-            | Self::Range(a, b)
+            | Self::Range(a, b, _)
             | Self::At(a, b)
             | Self::Offset(a, b, _) => {
                 vec![a, b]
             }
-            Self::Subquery(a, b, c) => {
+            Self::Subquery(a, b, c, _) => {
                 let mut v = vec![a, b];
                 v.extend(c.as_ref());
                 v
@@ -80,10 +80,10 @@ impl Extra {
             Self::BoundRange(a, b)
             | Self::BoundOffset(a, b)
             | Self::BoundSelector(a, b)
-            | Self::Range(a, b)
+            | Self::Range(a, b, _)
             | Self::At(a, b)
             | Self::Offset(a, b, _) => out.extend([a, b]),
-            Self::Subquery(a, b, c) => {
+            Self::Subquery(a, b, c, _) => {
                 out.extend([a, b]);
                 out.extend(c);
             }
@@ -119,21 +119,21 @@ impl Extra {
             Self::Duration(text) | Self::TemplateNumber(text, _) => emit(Text(text)),
             Self::BoundRange(a, b) => super::render::range_parts(a, Fragment(b), emit),
             Self::BoundOffset(a, b) => super::render::offset_parts(a, Fragment(b), emit),
-            Self::Range(a, b) => {
+            Self::Range(a, b, rule) => {
                 emit(Child(a));
                 emit(Text("["));
-                emit(DurationChild(b, DurationRule::Finite));
+                emit(DurationChild(b, *rule));
                 emit(Text("]"));
             }
-            Self::Subquery(a, b, c) => {
+            Self::Subquery(a, b, c, rule) => {
                 emit(Text("("));
                 emit(Child(a));
                 // Prometheus 3.16 accepts duration functions before the colon.
                 emit(Text(")["));
-                emit(DurationChild(b, DurationRule::Finite));
+                emit(DurationChild(b, *rule));
                 emit(Text(":"));
                 if let Some(c) = c {
-                    emit(DurationChild(c, DurationRule::Finite));
+                    emit(DurationChild(c, *rule));
                 }
                 emit(Text("]"));
             }
@@ -756,6 +756,11 @@ pub(super) fn apply(op: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Exp
     {
         return Err("time modifier is already set".into());
     }
+    let window = if parsed.is_some() {
+        DurationRule::Finite
+    } else {
+        DurationRule::Window
+    };
     let scalar = |i: usize| -> Result<Expr> {
         let value = args
             .get(i)
@@ -789,7 +794,7 @@ pub(super) fn apply(op: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Exp
             )
         }
         "range_expr" if args.len() == 2 && matches!(source.0.kind, Kind::Selector(_)) => (
-            Extra::Range(source.clone(), scalar(1)?),
+            Extra::Range(source.clone(), scalar(1)?, window),
             Type::Range,
             Mode::PromQl,
         ),
@@ -802,6 +807,7 @@ pub(super) fn apply(op: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Exp
                 } else {
                     None
                 },
+                window,
             ),
             Type::Range,
             Mode::PromQl,

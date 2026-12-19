@@ -43,8 +43,17 @@ try {
   await switchTo(page, "TypeScript");
   await page.reload();
   assert.equal(await selected(page), "TypeScript");
-  assert.equal(await page.locator("[data-api-entry]").count(), 15);
+  assert.equal(await page.locator("[data-api-entry]").count(), 29);
   await screenshot(page, "sdk");
+  for (const [id, count] of [
+    ["querybuilder-sum", 1],
+    ["session-compile", 1],
+    ["queryrange", 5],
+    ["series", 2],
+  ]) {
+    assert.equal(await page.locator("#ts-" + id + " tbody tr").count(), count);
+  }
+  assert.equal(await page.locator("#ts-encode").count(), 0);
   await page.goto(base + "en/reference/typescript/#ts-query-replacemany");
   await page.waitForSelector("#ts-query-replacemany[open]");
   await screenshot(page, "edit");

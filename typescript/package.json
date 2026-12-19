@@ -2,7 +2,7 @@
   "name": "@metricraft/sdk",
   "version": "0.0.0-dev",
   "private": true,
-  "description": "Edit saved PromQL and MetricsQL queries with the MetriCraft Rust AST.",
+  "description": "Build, edit and evaluate PromQL and MetricsQL with the MetriCraft Rust AST.",
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
@@ -28,6 +28,8 @@
     "dist/LICENSE",
     "dist/index.js",
     "dist/index.d.ts",
+    "dist/dsl.js",
+    "dist/dsl.d.ts",
     "dist/builder.js",
     "dist/_bindings.js",
     "dist/builder_bg.wasm"
@@ -35,6 +37,7 @@
   "scripts": {
     "build": "python ../website/scripts/build-wasm.py --sdk && tsc",
     "test": "python tests/fixtures.py",
+    "test:matrix": "python tests/fixtures.py --matrix",
     "test:pack": "node tests/pack.mjs"
   },
   "devDependencies": {

@@ -4,29 +4,33 @@ import assert from "node:assert/strict";
 import ts from "typescript";
 import descriptions from "./sdk-descriptions.json" with { type: "json" };
 
-const source = "typescript/src/index.ts";
 const read = (file) =>
   readFileSync(new URL("../../" + file, import.meta.url), "utf8");
-const { outputText, diagnostics } = ts.transpileDeclaration(read(source), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022 },
-});
-assert.deepEqual(
-  diagnostics.map((d) => d.messageText),
-  [],
-);
-if (process.argv.includes("--check-dist")) {
-  assert.equal(
+function declarations(module) {
+  const source = "typescript/src/" + module + ".ts";
+  const { outputText, diagnostics } = ts.transpileDeclaration(read(source), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  });
+  assert.deepEqual(
+    diagnostics.map((d) => d.messageText),
+    [],
+  );
+  if (process.argv.includes("--check-dist")) {
+    assert.equal(
+      outputText,
+      read("typescript/dist/" + module + ".d.ts").replaceAll("\r\n", "\n"),
+    );
+  }
+  return ts.createSourceFile(
+    module + ".d.ts",
     outputText,
-    read("typescript/dist/index.d.ts").replaceAll("\r\n", "\n"),
+    ts.ScriptTarget.Latest,
+    true,
   );
 }
-const file = ts.createSourceFile(
-  "index.d.ts",
-  outputText,
-  ts.ScriptTarget.Latest,
-  true,
-);
-const text = (node) => node.getText(file);
+const file = declarations("index"),
+  dsl = declarations("dsl");
+const text = (node) => node.getText();
 const names = new Set();
 
 function generate(locale) {
@@ -63,23 +67,36 @@ function generate(locale) {
       returns: result,
       badges: [],
       example: "",
-      source,
+      source:
+        group === "QueryBuilder" || name === "QueryBuilder"
+          ? "typescript/src/dsl.ts"
+          : "typescript/src/index.ts",
     });
   }
+  const call = (parent, fn, method, result) => {
+    const prefix =
+      parent === "SDK" ? (fn === "ParseError" ? "new " : "") : parent + ".";
+    const signature =
+      prefix +
+      fn +
+      "(" +
+      method.parameters.map(text).join(", ") +
+      "): " +
+      result;
+    add(parent, fn, signature, method.parameters, result);
+  };
   for (const node of file.statements) {
+    if (ts.isImportDeclaration(node)) continue;
+    if (ts.isExportDeclaration(node)) {
+      assert.equal(text(node.exportClause), "{ QueryBuilder }");
+      const builder = dsl.statements.find(ts.isClassDeclaration);
+      assert.equal(text(builder.name), "QueryBuilder");
+      add("SDK", "QueryBuilder", "class QueryBuilder", [], "", true);
+      for (const method of builder.members.filter(ts.isMethodDeclaration))
+        call("QueryBuilder", text(method.name), method, text(method.type));
+      continue;
+    }
     const name = text(node.name);
-    const call = (parent, fn, method, result) => {
-      const prefix =
-        parent === "SDK" ? (fn === "ParseError" ? "new " : "") : parent + ".";
-      const signature =
-        prefix +
-        fn +
-        "(" +
-        method.parameters.map(text).join(", ") +
-        "): " +
-        result;
-      add(parent, fn, signature, method.parameters, result);
-    };
     if (ts.isFunctionDeclaration(node))
       call("SDK", name, node, text(node.type));
     else if (ts.isClassDeclaration(node)) {

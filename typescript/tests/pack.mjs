@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { chromium, firefox, webkit } from "playwright-core";
 
 const node = (cwd, ...args) =>
   execFileSync(process.execPath, args, {
@@ -26,6 +26,10 @@ const [{ filename, shasum }] = JSON.parse(
 console.log(filename, shasum);
 const root = mkdtempSync(join(tmpdir(), "metricraft-"));
 const args = process.argv.slice(2);
+const matrix = args[0] === "--matrix";
+if (matrix) args.shift();
+if (matrix && args.length !== 3)
+  throw new Error("The matrix requires live fixtures");
 if (args.length) args[2] = Number(args[2]);
 
 function install(name) {
@@ -53,22 +57,26 @@ function install(name) {
     "--strict",
     "consumer.ts",
   );
+  writeFileSync(
+    join(cwd, "main.mjs"),
+    'import { run } from "./consumer.js"; await run(...' +
+      JSON.stringify(args) +
+      ")",
+  );
   return cwd;
 }
 
-try {
-  const cwd = install("node");
+function runtime(name, exe, options = []) {
+  const cwd = install(name);
   console.log(
-    node(
-      cwd,
-      "--input-type=module",
-      "-e",
-      'import { run } from "./consumer.js"; await run(...' +
-        JSON.stringify(args) +
-        ")",
-    ),
+    name,
+    execFileSync(exe, ["--version"], { encoding: "utf8", cwd }).trim(),
   );
-  const web = install("browser");
+  execFileSync(exe, [...options, "main.mjs"], { cwd, stdio: "inherit" });
+}
+
+async function browserTest(engine) {
+  const web = install(engine.name());
   const entry = fileURLToPath(
     node(
       web,
@@ -80,6 +88,7 @@ try {
   const files = new Map([["/consumer.js", join(web, "consumer.js")]]);
   for (const file of [
     "index.js",
+    "dsl.js",
     "builder.js",
     "_bindings.js",
     "builder_bg.wasm",
@@ -100,10 +109,12 @@ try {
     );
     res.end(readFileSync(files.get(req.url)));
   });
-  const browser = await chromium.launch({
-    executablePath: process.env.CHROME_PATH,
-    channel: "chrome",
-  });
+  const browser = await engine.launch(
+    engine === chromium
+      ? { executablePath: process.env.CHROME_PATH, channel: "chrome" }
+      : {},
+  );
+  console.log(engine.name(), browser.version());
   try {
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
     const page = await browser.newPage();
@@ -116,6 +127,24 @@ try {
   } finally {
     server.close();
     await browser.close();
+  }
+}
+
+try {
+  runtime("node", process.execPath);
+  if (matrix) runtime("bun", "bun");
+  await browserTest(chromium);
+  if (matrix) {
+    runtime("deno", "deno", [
+      "run",
+      "--no-config",
+      "--no-lock",
+      "--node-modules-dir=manual",
+      "--allow-read=.",
+      "--allow-net=127.0.0.1",
+    ]);
+    await browserTest(firefox);
+    await browserTest(webkit);
   }
 } finally {
   rmSync(root, { recursive: true, force: true });

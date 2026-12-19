@@ -77,7 +77,7 @@ PARAMETERS = {
 VALUE_OVERRIDES = {
     "from_string": ("str", "Literal string contents. Quotes, backslashes and control characters are escaped; arbitrary query text is never parsed."),
     "from_duration": ("str", "Duration literal such as '5m'. MetricsQL supports fractional and interval-relative units (for example '1.5i'); dialect checks apply at build."),
-    "from_numeric_literal": ("str", "Numeric notation such as '1.25', '2K' or '4Mi'. Supported suffixes are K/M/G/T and Ki/Mi/Gi/Ti (case-sensitive); underscores are removed. Values normalize to ordinary scalars and can build in either dialect. Extra query tokens and suffix overflow are rejected."),
+    "from_numeric_literal": ("str", "One numeric value, e.g. '1.25', '0x10', '0o10', '0b10', '2K' or '4MiB'. MetricsQL size units accept mixed case and an optional B. Bare m means minutes, so use from_duration for that form. The builder reads unprefixed integers as decimal ('010' is 10), while both query parsers read '010' as octal. Values normalize to scalars in either dialect. Invalid base digits, extra tokens and size overflow fail."),
     "from_scalar": ("int | float", "Numeric literal, including IEEE NaN/infinity. bool is rejected; values use the native floating-point representation."),
     "count_values_over_time": ("str", "Nonempty output label name that stores the counted sample value; this parameter is a label, not a numeric threshold."),
     "duration_over_time": ("int | float | QueryBuilder", "Maximum allowed gap between samples, in seconds; use a positive scalar."),

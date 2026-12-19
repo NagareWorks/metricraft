@@ -6,7 +6,7 @@ mod metricsql;
 pub(super) use metricsql::vm_duration_literal;
 pub(super) mod names;
 mod numbers;
-pub(super) use numbers::vm_seconds_spelling;
+pub(super) use numbers::{extended_numeric, vm_seconds_spelling};
 pub(super) mod regex;
 mod selectors;
 mod time;

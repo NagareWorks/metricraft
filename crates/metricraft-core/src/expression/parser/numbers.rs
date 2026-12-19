@@ -257,6 +257,41 @@ fn vm_scalar(text: &str) -> std::result::Result<f64, &'static str> {
     Ok(value * factor)
 }
 
+// Builder literals normalize to a scalar usable in either dialect. Only
+// consume a single token, even if the prefix is a valid query on its own.
+pub(in super::super) fn extended_numeric(
+    input: &str,
+) -> Option<std::result::Result<f64, &'static str>> {
+    let text = input.strip_prefix(['-', '+']).unwrap_or(input);
+    let bytes = text.as_bytes();
+    let value = match prefix(bytes) {
+        Some(16) if hex_end(text, 0).is_ok_and(|end| end == text.len()) => number(text),
+        Some(_) if vm_number_end(bytes, 0) == text.len() => vm_scalar(text),
+        Some(_) => Err("invalid or incomplete base-prefixed integer"),
+        None => {
+            let magnitude = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+            let unit = &bytes[magnitude.len()..];
+            // A bare lowercase m denotes minutes in both query languages.
+            if unit == b"m" || multiplier(unit).is_none() {
+                return None;
+            }
+            if magnitude.is_empty()
+                || !magnitude.bytes().any(|c| c.is_ascii_digit())
+                || vm_number_end(bytes, 0) != text.len()
+            {
+                return Some(Err("invalid size literal"));
+            }
+            vm_scalar(text)
+        }
+    };
+    Some(value.and_then(|n| {
+        if !n.is_finite() {
+            return Err("numeric literal overflow");
+        }
+        Ok(if input.starts_with('-') { -n } else { n })
+    }))
+}
+
 impl Parser<'_> {
     pub(super) fn vm_number(&self, start: usize, text: &str) -> Result<f64> {
         vm_scalar(text)

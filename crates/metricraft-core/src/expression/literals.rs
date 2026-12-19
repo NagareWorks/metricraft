@@ -141,5 +141,8 @@ pub(super) fn numeric(text: &str) -> Result<Expr> {
             return Ok(Expr::new(Kind::Number(n), Type::Scalar, None));
         }
     }
+    if let Some(value) = super::parser::extended_numeric(text) {
+        return Ok(Expr::new(Kind::Number(value?), Type::Scalar, None));
+    }
     Expr::apply("number", &clean, "", &[])
 }

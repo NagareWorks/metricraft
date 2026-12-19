@@ -24,6 +24,39 @@ document
       } catch {}
     });
   });
+// A saved preference changes the global navigation, never a shared deep link.
+const sdkKey = "metricraft-sdk-language";
+const sdkSelect = document.querySelector<HTMLSelectElement>("#sdk-language");
+sdkSelect?.addEventListener("change", () => {
+  try {
+    localStorage.setItem(sdkKey, sdkSelect.selectedOptions[0].dataset.sdk!);
+  } catch {}
+  const target = sdkSelect.value;
+  restorePageSdk();
+  location.assign(target);
+});
+function restorePageSdk() {
+  if (sdkSelect)
+    sdkSelect.selectedIndex = Array.from(sdkSelect.options).findIndex(
+      (option) => option.defaultSelected,
+    );
+}
+window.addEventListener("pageshow", restorePageSdk);
+function updateSdkLinks() {
+  let typescript = false;
+  try {
+    typescript = localStorage.getItem(sdkKey) === "typescript";
+  } catch {}
+  document
+    .querySelectorAll<HTMLAnchorElement>("[data-sdk-nav]")
+    .forEach((link) => {
+      link.href = typescript ? link.dataset.sdkNav! : link.dataset.sdkPython!;
+    });
+}
+updateSdkLinks();
+window.addEventListener("pageshow", updateSdkLinks);
+window.addEventListener("storage", updateSdkLinks);
+
 const themeButton = document.querySelector<HTMLButtonElement>("#theme-toggle");
 function themeLabel() {
   themeButton?.setAttribute(
@@ -48,6 +81,10 @@ themeButton?.addEventListener("click", () => {
 
 const search = document.querySelector<HTMLDialogElement>("#search-dialog")!;
 const menu = document.querySelector<HTMLDialogElement>("#mobile-navigation")!;
+menu.addEventListener("click", (event) => {
+  if (event.target instanceof Element && event.target.closest('a[href*="#"]'))
+    menu.close();
+});
 const input = document.querySelector<HTMLInputElement>("#search-input")!;
 const status = document.querySelector<HTMLElement>("#search-status")!;
 const results = document.querySelector<HTMLOListElement>("#search-results")!;
@@ -129,7 +166,7 @@ input.addEventListener("input", () => {
   const query = input.value.trim();
   results.replaceChildren();
   if (!query) {
-    status.textContent = t("Search guides, examples and the Python API.");
+    status.textContent = t("Search guides, examples and the API reference.");
     return;
   }
   status.textContent = t("Searching…");

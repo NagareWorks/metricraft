@@ -45,9 +45,9 @@ const output =
   home
   locale={locale}
   legacy={legacy}
-  title={t("Build PromQL and MetricsQL in Python")}
+  title={t("Build and edit PromQL and MetricsQL")}
   description={t(
-    "Build PromQL and MetricsQL in Python, save the query text, and run it against Prometheus or VictoriaMetrics.",
+    "Edit saved queries, reuse expressions and run them against Prometheus or VictoriaMetrics.",
   )}
 >
   <main id="content" data-pagefind-body>
@@ -65,28 +65,29 @@ const output =
             stroke-linejoin="round"
             ><path d="M0 10h7l4-8 6 12 5-9 3 5h7"></path></svg
           >
-          {t("Python SDK · Rust core")}
+          {t("Query tools · Rust core")}
         </a>
         <h1 data-pagefind-meta="title">
           {
             locale === "zh" ? (
               <>
+                构建与编辑
                 <>
-                  <em>用 Python</em>
+                  <br />
+                  <em>PromQL</em>
                   <br />
                 </>
-                构建 PromQL
-                <br />和 MetricsQL
+                和 MetricsQL
               </>
             ) : (
               <>
-                Build PromQL
-                <br />
-                and MetricsQL
+                Build and edit
                 <>
                   <br />
-                  <em>in Python.</em>
+                  <em>PromQL</em>
+                  <br />
                 </>
+                and MetricsQL
               </>
             )
           }
@@ -114,6 +115,9 @@ const output =
         </div>
         <div class="install-line">
           <pre><code>uv add metricraft</code></pre>
+          <a class="ts-preview" href={href("reference/typescript")}
+            >{t("TypeScript preview")} →</a
+          >
         </div>
       </div>
       <div class="hero-example">

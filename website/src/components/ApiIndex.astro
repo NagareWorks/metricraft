@@ -1,4 +1,6 @@
 ---
+import sdk from "../../.generated/sdk.en.json";
+import sdkZh from "../../.generated/sdk.zh.json";
 import api from "../../.generated/api.json";
 import chineseApi from "../../.generated/api.zh.json";
 import { repository } from "../data/navigation.mjs";
@@ -9,16 +11,22 @@ interface Props {
 }
 const { category, locale = "en" } = Astro.props;
 const t = translator(locale);
-const classes = (locale === "zh" ? chineseApi : api)
-  .map((cls) => ({
-    ...cls,
-    methods: cls.methods.filter((method) => method.category === category),
-  }))
-  .filter((cls) => cls.methods.length);
+const ts = category === "typescript";
+const classes = ts
+  ? locale === "zh"
+    ? sdkZh
+    : sdk
+  : (locale === "zh" ? chineseApi : api)
+      .map((cls) => ({
+        ...cls,
+        methods: cls.methods.filter((method) => method.category === category),
+      }))
+      .filter((cls) => cls.methods.length);
 const signature = (
   cls: string,
   method: { name: string; signature: string; badges: string[] },
 ) => {
+  if (ts) return method.signature;
   if (method.badges.includes("property")) return `${cls}.${method.name}`;
   return `${cls}.${method.signature}`
     .replace(`${cls}.__init__`, cls)
@@ -27,9 +35,11 @@ const signature = (
 ---
 
 <section id="api-methods" class="api-reference">
-  <h2>{t("Methods and parameters")}</h2>
+  <h2>{t(ts ? "Types and methods" : "Methods and parameters")}</h2>
   <div class="api-filter">
-    <label for="api-filter">{t("Find on this page")}</label><input
+    <label for="api-filter"
+      >{t(ts ? "Search types and methods" : "Find on this page")}</label
+    ><input
       id="api-filter"
       type="search"
       placeholder={t("Method or parameter name…")}
@@ -50,7 +60,8 @@ const signature = (
               <span>
                 <code>
                   {method.name === "__init__" ? cls.name : method.name}
-                  {method.badges.some((badge: string) => badge === "property")
+                  {("fields" in method && method.fields) ||
+                  method.badges.some((badge: string) => badge === "property")
                     ? ""
                     : "()"}
                 </code>
@@ -79,10 +90,22 @@ const signature = (
               {method.parameters.length ? (
                 <div class="api-parameters">
                   <table>
-                    <caption>{t("Parameters")}</caption>
+                    <caption>
+                      {t(
+                        "fields" in method && method.fields
+                          ? "Fields"
+                          : "Parameters",
+                      )}
+                    </caption>
                     <thead>
                       <tr>
-                        <th scope="col">{t("Parameter / type")}</th>
+                        <th scope="col">
+                          {t(
+                            "fields" in method && method.fields
+                              ? "Field / type"
+                              : "Parameter / type",
+                          )}
+                        </th>
                         <th scope="col">{t("Meaning and accepted values")}</th>
                       </tr>
                     </thead>
@@ -106,12 +129,14 @@ const signature = (
                     </tbody>
                   </table>
                 </div>
-              ) : (
+              ) : "fields" in method && method.fields ? null : (
                 <p class="api-no-params">{t("No parameters.")}</p>
               )}
-              <p class="api-return">
-                <strong>{t("Returns")}</strong> {method.returns}
-              </p>
+              {method.returns && (
+                <p class="api-return">
+                  <strong>{t("Returns")}</strong> {method.returns}
+                </p>
+              )}
               {method.example && (
                 <div class="api-example">
                   <h4>{t("Example")}</h4>
@@ -123,11 +148,13 @@ const signature = (
               )}
               <div class="api-links">
                 <a
-                  href={`${repository}/blob/main/${method.source}#L${method.line}`}
+                  href={`${repository}/blob/main/${method.source}${"line" in method ? "#L" + method.line : ""}`}
                 >
                   {t("View declaration ↗")}
                 </a>
-                <a href={`#${method.id}`}>{t("Link to this method")}</a>
+                <a href={`#${method.id}`}>
+                  {t(ts ? "Link to this entry" : "Link to this method")}
+                </a>
               </div>
             </div>
           </details>

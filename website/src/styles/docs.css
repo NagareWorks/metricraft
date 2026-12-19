@@ -602,3 +602,23 @@
   color: var(--muted);
   max-width: 490px;
 }
+
+.sdk-picker {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-weight: 700;
+  color: var(--muted);
+  font-size: 14px;
+  margin-bottom: 16px;
+}
+.sdk-picker select {
+  font: inherit;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--surface);
+  padding: 8px 12px;
+  border-radius: 8px;
+  min-height: 44px;
+  cursor: pointer;
+}

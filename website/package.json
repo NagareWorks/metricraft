@@ -7,7 +7,7 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "generate": "python scripts/generate-api.py",
+    "generate": "python scripts/generate-api.py && node scripts/generate-sdk.mjs",
     "wasm": "python scripts/build-wasm.py",
     "test": "node --test tests/*.test.mjs",
     "predev": "npm run generate && npm run wasm",

@@ -38,7 +38,7 @@ const t = translator(locale);
 const section = sectionFor(current);
 const sections = [
   { id: "guide", slug: "getting-started", name: t("Guide") },
-  { id: "api", slug: "reference/api", name: "Python API" },
+  { id: "api", slug: "reference/api", name: t("API Reference") },
   { id: "playground", slug: "playground", name: t("Playground") },
 ];
 const canonical = new URL(href(current), Astro.site);
@@ -143,6 +143,10 @@ const alternative = locale === "zh" ? "en" : "zh";
           sections.map((item) => (
             <a
               href={href(item.slug)}
+              data-sdk-python={item.id === "api" ? href(item.slug) : undefined}
+              data-sdk-nav={
+                item.id === "api" ? href("reference/typescript") : undefined
+              }
               aria-current={
                 current === item.slug
                   ? "page"
@@ -234,6 +238,10 @@ const alternative = locale === "zh" ? "en" : "zh";
           sections.map((item) => (
             <a
               href={href(item.slug)}
+              data-sdk-python={item.id === "api" ? href(item.slug) : undefined}
+              data-sdk-nav={
+                item.id === "api" ? href("reference/typescript") : undefined
+              }
               aria-current={
                 current === item.slug
                   ? "page"
@@ -271,7 +279,7 @@ const alternative = locale === "zh" ? "en" : "zh";
         role="status"
         aria-live="polite"
       >
-        {t("Search guides, examples and the Python API.")}
+        {t("Search guides, examples and the API reference.")}
       </p>
       <ol id="search-results"></ol>
       <div class="search-footer">

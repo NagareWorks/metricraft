@@ -1,0 +1,216 @@
+{
+  "open": {
+    "purpose": [
+      "Load WASM and create an editing session.",
+      "加载 WASM，创建编辑会话。"
+    ],
+    "params": {
+      "dialect": [
+        "Choose “promql” or “metricsql” explicitly. All queries in a session share the dialect.",
+        "必填，取 “promql” 或 “metricsql”。同一会话内的查询使用同一方言。"
+      ]
+    },
+    "notes": [
+      "An invalid dialect rejects with TypeError. Loading can fail if the WASM file is missing. Close the session in finally.",
+      "方言无效时以 TypeError 拒绝。缺少 WASM 文件会导致加载失败。在 finally 中关闭会话。"
+    ]
+  },
+  "Dialect": {
+    "purpose": [
+      "Select the grammar for parsing, editing and rendering.",
+      "指定解析、编辑和渲染使用的语法。"
+    ]
+  },
+  "Session": {
+    "purpose": [
+      "Own a group of query handles for one editing task.",
+      "管理一次编辑任务产生的所有查询句柄。"
+    ],
+    "notes": [
+      "Only open() creates a session. A session holds its queries until free() or close().",
+      "通过 open() 创建。查询在 free() 或 close() 前始终由会话持有。"
+    ]
+  },
+  "Session.parse": {
+    "purpose": [
+      "Read a saved expression or prepare a replacement subtree.",
+      "读取已保存的表达式，或准备替换用的子树。"
+    ],
+    "params": {
+      "text": [
+        "A complete expression, up to 1 MiB of UTF-8. Uses strict validation and default language features.",
+        "完整表达式，UTF-8 编码最多 1 MiB。使用严格校验和默认语法特性。"
+      ]
+    },
+    "notes": [
+      "Malformed Unicode raises TypeError. Syntax, dialect and limit failures raise ParseError. A closed session raises Error.",
+      "无效 Unicode 抛出 TypeError。语法、方言或资源限制错误抛出 ParseError。会话已关闭时抛出 Error。"
+    ]
+  },
+  "Session.close": {
+    "purpose": [
+      "Release the session and all its queries. Repeated calls are safe.",
+      "释放会话和全部查询。可以重复调用。"
+    ],
+    "notes": [
+      "After closing, parsing and reading or editing a handle throw Error.",
+      "关闭后，解析、读取或编辑句柄都会抛出 Error。"
+    ]
+  },
+  "Query": {
+    "purpose": [
+      "An immutable expression or subtree belonging to one session.",
+      "属于某个会话的不可变表达式或子树。"
+    ],
+    "notes": [
+      "Using a freed handle raises Error. Keep replacements and the original in the same session.",
+      "访问已释放的句柄会抛出 Error。替换节点和原树必须属于同一会话。"
+    ]
+  },
+  "Query.build": {
+    "purpose": [
+      "Render normalized text in the session dialect.",
+      "按会话方言生成规范化查询文本。"
+    ],
+    "notes": [
+      "An unresolved subtree or an output limit violation raises Error.",
+      "子树引用未绑定的名称或超出输出限制时抛出 Error。"
+    ]
+  },
+  "Query.atPath": {
+    "purpose": [
+      "Get a handle to an existing node without copying its tree.",
+      "取得现有节点的句柄，复用原树。"
+    ],
+    "params": {
+      "path": [
+        "Zero-based child indices from this root. An empty array selects this root. At most 1,024 steps.",
+        "从当前根开始的子节点下标，从 0 计数。空数组选中当前根，最长 1,024 步。"
+      ]
+    },
+    "notes": [
+      "Indices must be unsigned 32-bit integers. A malformed path raises TypeError or RangeError. A missing child raises Error.",
+      "下标必须是 32 位无符号整数。路径格式错误抛出 TypeError 或 RangeError，子节点不存在时抛出 Error。"
+    ]
+  },
+  "Query.sharesNode": {
+    "purpose": [
+      "Check whether two handles point to the same Rust node.",
+      "检查两个句柄是否指向同一个 Rust 节点。"
+    ],
+    "params": {
+      "other": [
+        "A live query from this session. A different session raises TypeError. Equal text alone does not imply shared identity.",
+        "当前会话的有效查询。跨会话抛出 TypeError。文本相同的节点也可能互不共享。"
+      ]
+    }
+  },
+  "Query.replaceMany": {
+    "purpose": [
+      "Apply all edits to original paths in one WASM call and return a new handle.",
+      "一次 WASM 编辑调用按原树路径应用全部修改，返回新句柄。"
+    ],
+    "params": {
+      "edits": [
+        "Ascending lexicographic paths with no overlaps or duplicates. Up to 100,000 edits and 1,000,000 total edits plus path steps. An empty batch shares the root.",
+        "路径按下标字典序升序排列，不能重复或重叠。最多 10 万项，项数加路径总步数最多 100 万。空批次共享原根。"
+      ]
+    },
+    "notes": [
+      "Invalid inputs, paths or dialect rules throw. The original and replacements survive both success and failure.",
+      "参数、路径或方言校验失败会抛出异常。无论成功或失败，原树和替换句柄都保持可用。"
+    ]
+  },
+  "Query.free": {
+    "purpose": [
+      "Release this handle early. Other handles stay valid. Safe to repeat.",
+      "提前释放当前句柄。其他句柄仍有效，可以重复释放。"
+    ]
+  },
+  "Edit": {
+    "purpose": [
+      "Describe a single replacement against the original root.",
+      "描述对原树的一处替换。"
+    ],
+    "params": {
+      "path": [
+        "Use the same indices as atPath(). An empty path replaces the whole root.",
+        "下标规则同 atPath()。空路径替换整个根。"
+      ],
+      "replacement": [
+        "A live handle from the same session. The operation borrows it.",
+        "当前会话内的有效句柄。操作只借用它。"
+      ]
+    }
+  },
+  "Sample": {
+    "purpose": [
+      "One float sample in an instant vector.",
+      "即时向量中的一个浮点样本。"
+    ],
+    "params": {
+      "metric": [
+        "Label names and values for this series.",
+        "这条时序的标签名和值。"
+      ],
+      "value": [
+        "Unix timestamp in seconds and the backend’s value string, including possible NaN or infinities.",
+        "Unix 秒时间戳和后端返回的值字符串，可能包含 NaN 或无穷大。"
+      ]
+    }
+  },
+  "instantQuery": {
+    "purpose": [
+      "Send an HTTP GET and read a float instant vector.",
+      "发送 HTTP GET 请求，读取浮点即时向量。"
+    ],
+    "params": {
+      "endpoint": [
+        "Absolute query URL including /api/v1/query. Browser requests require same origin or CORS.",
+        "含 /api/v1/query 的完整地址。浏览器需要同源或后端允许 CORS。"
+      ],
+      "query": [
+        "A live expression. Its rendered text replaces the query URL parameter.",
+        "有效的表达式。渲染文本将覆盖 URL 中的 query 参数。"
+      ],
+      "time": [
+        "Finite Unix seconds. Omit to keep the URL’s time or let the backend choose.",
+        "有限的 Unix 秒数。省略时沿用 URL 中的 time，否则由后端决定。"
+      ]
+    },
+    "defaults": {
+      "time": [
+        "URL or backend",
+        "URL 或后端时间"
+      ]
+    },
+    "notes": [
+      "Network and HTTP errors reject the promise. Scalar, matrix and histogram responses raise TypeError.",
+      "网络或 HTTP 错误会导致请求失败。标量、矩阵和直方图响应抛出 TypeError。"
+    ]
+  },
+  "ParseError": {
+    "purpose": [
+      "Inspect a parse failure with instanceof ParseError.",
+      "用 instanceof ParseError 识别解析异常。"
+    ],
+    "params": {
+      "message": [
+        "Human-readable explanation inherited from SyntaxError.",
+        "继承自 SyntaxError 的可读错误信息。"
+      ],
+      "kind": [
+        "Read-only category: syntax, validation, dialect, unsupported, limit or other.",
+        "只读错误类别，可为 syntax、validation、dialect、unsupported、limit 或 other。"
+      ],
+      "start": [
+        "Read-only start offset in UTF-8 bytes, inclusive.",
+        "只读，起点的 UTF-8 字节偏移，含起点。"
+      ],
+      "end": [
+        "Read-only end offset in UTF-8 bytes, exclusive.",
+        "只读，终点的 UTF-8 字节偏移，不含终点。"
+      ]
+    }
+  }
+}

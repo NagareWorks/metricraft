@@ -47,6 +47,10 @@
       "使用语言扩展",
       "试用实验功能、修改标签，或用 WITH 复用一段 MetricsQL。"
     ],
+    "reference/typescript": [
+      "TypeScript API",
+      "在 Node 或浏览器里打开保存的查询，按原树路径编辑，再发给后端。"
+    ],
     "reference/api": [
       "Python API",
       "按名称搜索方法，或选择分类查看参数、默认值和返回值。"

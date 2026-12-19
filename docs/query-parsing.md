@@ -1,14 +1,14 @@
 # Parse and edit saved queries
 
-Install the **0.4.0rc0** release candidate to try the parser. Stable 0.3.0
+Install the **0.4.0rc1** release candidate to try the parser. Stable 0.3.0
 does not include `QueryBuilder.parse()`.
 
 ```sh
-uv add "metricraft==0.4.0rc0"
+uv add "metricraft==0.4.0rc1"
 ```
 
 The Python and C bindings use the same immutable Rust graph as the builder.
-The development branch supports a subset of **Prometheus 3.17.0 PromQL** and
+The 0.4.0rc1 parser supports a subset of **Prometheus 3.17.0 PromQL** and
 **VictoriaMetrics 1.158.0 / MetricsQL 0.87.6**.
 
 ## Python
@@ -45,7 +45,7 @@ Client-only imports do not load native code. Older ABI-4 libraries can still run
 existing builder methods; calling the new parser on one reports a missing-feature
 error with rebuild/reinstall guidance. No alternate Python parser is used.
 
-### Read node fields (unreleased)
+### Read node fields
 
 ```python
 from metricraft import QueryBuilder as Q, ast
@@ -106,7 +106,7 @@ does; use `mode="promql"` explicitly for saved Prometheus rules. A child owner
 remains usable after its parent is released. `shares_node()` tests native identity,
 not semantic equality; parsing identical strings separately does not intern them.
 
-### Find and rewrite scoped occurrences (unreleased)
+### Find and rewrite scoped occurrences
 
 Use `find` to preview changes. In this rule, the multiplier and both
 thresholds have the same numeric value. Only comparison thresholds should
@@ -232,7 +232,7 @@ query stays usable; unaffected subtrees share their `Arc` allocations. Parsing
 independent strings creates independent graphs; it does not intern queries or
 retain an unbounded global cache. Applications own loading and saving query text.
 
-### Replace several occurrences atomically (unreleased)
+### Replace several occurrences atomically
 
 Rust `replace_many` accepts a slice of `(&[usize], &Expr)` pairs. Use
 `replace_metricsql_source_many` for a source-mode edit. The C equivalent is
@@ -302,14 +302,14 @@ query-time values such as `step()` remain the server's responsibility, except
 for invalid literal windows/steps and literal division or modulo by zero, which
 are rejected while parsing. Redundant parentheses and literal signs may normalize.
 
-**Unreleased.** The parser keeps repeated grouping and vector-matching labels
+The parser keeps repeated grouping and vector-matching labels
 in source order, even when you replace a child. For example,
 `sum by(job,job)(up)` renders as `sum by (job, job) (up)`. MetricsQL removes
 duplicates during expansion. In MetricsQL a matching label can also appear
 in `group_left` or `group_right`. PromQL rejects this overlap with `on`.
 Builder calls such as `.by("job", "job")` still reject duplicates.
 
-**Unreleased.** PromQL accepts `anchored` and `smoothed` on instant
+PromQL accepts `anchored` and `smoothed` on instant
 selectors and on either side of a range. Repeating the same modifier has
 no effect. For example, `up anchored[5m] anchored` renders as
 `up[5m] anchored`. A subquery keeps its inner modifier on the selector.
@@ -317,13 +317,13 @@ Prometheus treats a literal offset that rounds to zero nanoseconds as
 unset, so `up offset 0s[5m]` renders as `up[5m]`. Nonzero offsets,
 computed offsets and `@` still have to follow the range.
 
-**Unreleased.** In PromQL, `up offset NaN` retains a literal offset.
+In PromQL, `up offset NaN` retains a literal offset.
 With `promql-duration-expr` enabled, `up offset (NaN)` keeps a computed
 offset instead. Prometheus rejects a non-finite result at evaluation time,
 but `up offset ((NaN)^0)` evaluates with a one-second offset. Windows,
 steps, timestamps and new builder offsets still require finite values.
 
-**Unreleased.** String expressions can contain escaped bytes that do not
+String expressions can contain escaped bytes that do not
 form UTF-8. For example, `"\377"` renders as `"\xff"` in both modes.
 The node keeps the string type and exposes the original bytes as
 `value_hex` in `to_debug_json()`. A valid UTF-8 sequence such as
@@ -332,7 +332,7 @@ for label names. Prometheus can parse an escaped byte string in a
 function argument and reject it later if the function needs a valid
 label name.
 
-**Unreleased.** Both modes preserve escaped bytes in literal `=` and `!=`
+Both modes preserve escaped bytes in literal `=` and `!=`
 matcher values. For example, `up{job="\377"}` renders as `up{job="\xff"}`.
 Prometheus also accepts non-UTF-8 regex values consisting only of literal
 alternatives, such as `up{job=~"\xff|api"}`. An empty alternative still
@@ -343,7 +343,7 @@ inherits the name `"\xff"`. Replacing the first branch keeps the second
 branch shared with its original name. String bindings such as
 `WITH (s="\xff") {__name__=s+"b"}` preserve those bytes too.
 
-**Unreleased.** PromQL selector labels can be empty or contain escaped
+PromQL selector labels can be empty or contain escaped
 bytes. For example, `up{"\xff"="api"}` has a byte-valued label name.
 `{"\xff"}` is shorthand for `{__name__="\xff"}`. Inspect these fields
 as `label_hex` or `value_hex` in `to_debug_json()`. `analyze()` counts
@@ -352,7 +352,7 @@ Grouping and vector matching require nonempty UTF-8 names. Quoted control
 characters such as `sum by ("\x00")(up)` survive edits. The existing
 builder methods keep their stricter label checks.
 
-**Unreleased.** RE2 treats `a{01}` as literal text and `\12` as an octal
+RE2 treats `a{01}` as literal text and `\12` as an octal
 escape. An empty quoted block can change which operator a quantifier
 modifies. For example, `a+\Q\E?` matches the empty string, while `a+?`
 requires at least one `a`. The selector check uses these rules and keeps
@@ -363,7 +363,7 @@ pattern in `^(?:…)$` before compilation, so the quote must close with `\E`.
 A template can supply the two ends separately. For example,
 `WITH (f(a,b)=up{job=~a+b}) f("\\Q", "api\\E")` matches the literal `api`.
 
-**Unreleased.** The pinned servers accept Unicode 17 scripts, categories
+The pinned servers accept Unicode 17 scripts, categories
 and category aliases. Names ignore ASCII case, spaces, hyphens and underscores.
 For example, `\p{Greek}`, `\p{old italic}`, `\p{Lowercase_Letter}` and `\P{ASCII}`
 are valid. RE2 also accepts `Any`, `Assigned` and a leading `^` inside braces.
@@ -374,7 +374,7 @@ opening bracket is literal unless it starts a POSIX class such as
 backend evaluates the original pattern against label values. Regex
 compilation and nesting limits still apply.
 
-**Unreleased.** RE2 accepts repeated flags such as `(?ii)`, scoped flags
+RE2 accepts repeated flags such as `(?ii)`, scoped flags
 such as `(?i-m:api)` and repeated capture names. Names in `(?P<name>...)`
 and `(?<name>...)` can use ASCII letters, digits and underscores, including
 a leading digit. The parser retains each spelling. A flag group such as
@@ -490,7 +490,7 @@ that argument. In `WITH (pick(a,b)=b) pick(1,up)+rate(pick(2,up[1m]))`,
 both calls share one body. The first returns an instant vector and the second
 returns a range vector. A direct return can also pass through strings.
 
-**Unreleased.** In `WITH(f(x)=x+x) f(up)+f("s")` the calls return an
+In `WITH(f(x)=x+x) f(up)+f("s")` the calls return an
 instant vector and a string. In `WITH(f(x)=x+1) f(up[5m])+f(2)` the results
 are an instant vector and a scalar. A series aggregate such as `sum(x)`
 returns an instant vector in both calls. The parser derives these types
@@ -505,7 +505,7 @@ Explicitly grouping the body as `(x+x)` makes the substitution invalid.
 A literal followed by a bare name, as in `"a"+x`, requires a string
 fragment. The reverse order `x+"a"` also accepts series arguments.
 
-**Unreleased.** A comparison between two strings or two numbers yields
+A comparison between two strings or two numbers yields
 a scalar. In `WITH(f(x)=x == bool x) f(up)+f("s")` the first call returns
 a vector and the second returns `1`. Independent comparisons can use
 different types in a single call. For example, `(x==x)+(y==y)` is scalar
@@ -513,7 +513,7 @@ when `x` is a string and `y` is a number. The parser also checks set
 operators and `default`, `if` and `ifnot` per call. Editing a shared
 definition must preserve the result type of every call.
 
-**Unreleased.** A function can forward different argument types to an
+A function can forward different argument types to an
 earlier definition. In `WITH(f(x)=x+1,g(y)=f(y)+2) g(up)+g(2)` the calls
 return an instant vector and a scalar. The parser checks each distinct
 forwarded signature in the original scope, then reuses its result. Only
@@ -532,7 +532,7 @@ vector type. Building the call by itself or changing the result to `y` fails.
 This check follows references, including arguments a function might ignore.
 Known functions still require valid arguments.
 
-**Unreleased.** VM expands each argument at the call site. When the body
+VM expands each argument at the call site. When the body
 uses that parameter, VM resolves calls and modifier labels again with
 earlier declarations and earlier parameters in scope. In
 `WITH (abs(x)=abs(x)+1) abs(abs(up))` the definition calls the built-in
@@ -543,7 +543,7 @@ is independent of `f`. Moving the aggregate into the second argument makes
 `job` visible during substitution. For example, `f(zone,sum by(job)(up))`
 would group by `zone`. Parsing and editing reject this capture.
 
-**Unreleased.** Ordinary MetricsQL calls inside `WITH` keep their spelling.
+Ordinary MetricsQL calls inside `WITH` keep their spelling.
 In `WITH (abs=up) ABS(other)` the call uses the built-in transform. Only
 an exact name can bind it. This also applies to `start()` and `end()` after
 `@`. Unescaped aggregations are different. VM looks up `SUM(other)` as
@@ -570,7 +570,7 @@ the items in source order. A single item in parentheses stays grouped.
 An empty list `()` has no children. The function names in `aggr_over_time`
 still require a string or a nonempty list of strings.
 
-**Unreleased.** `("s", up)` and `union("s", up)` both combine series.
+`("s", up)` and `union("s", up)` both combine series.
 A mixed list has value type `instant`. An all-string list such as
 `("s", "t")` keeps its `tuple` type, so its items remain accessible as
 names in `aggr_over_time`. In `("s", "t") + 1` VM evaluates the same list
@@ -587,7 +587,7 @@ zone. Pass `()` to supply no labels. The same rule applies to `without`,
 `on`, `ignoring`, `group_left` and `group_right`. Use plain names without
 filters. Edit the call argument to change the labels while sharing the body.
 
-**Unreleased.** In `WITH(f(x,k)=x + on(k) x) f(up,(job,zone))+f(2,job)`
+In `WITH(f(x,k)=x + on(k) x) f(up,(job,zone))+f(2,job)`
 each call supplies its own matching labels and series input. The second
 call returns `4`. A label list cannot contain a filtered selector. A join
 prefix or a label argument such as `k` in `count_values(k,x)` must stay
@@ -728,7 +728,7 @@ For example,
 `WITH (s="ab") up{job=~"["+s+"]"}` matches either `a` or `b`. The total size of
 joined patterns after substitution is bounded by `max_output_bytes`.
 
-**Unreleased.** VM joins matcher fragments as bytes before decoding the
+VM joins matcher fragments as bytes before decoding the
 result. In `WITH (f(a,b)=up{job=~a+b}) f("\xc3","\xa9")` the pattern is
 `é`. Replacing the second argument with `"\xaa"` changes it to `ê`.
 An incomplete UTF-8 sequence or invalid regex fails validation. Each
@@ -742,7 +742,7 @@ substitutes the local function. For example, `WITH (sum(x)=x) sum by(job)(up) li
 expands to `up`. Empty aggregate calls like `sum()` can be
 parsed and edited.
 
-**Unreleased.** In MetricsQL, adding two strings concatenates them. Comparing
+In MetricsQL, adding two strings concatenates them. Comparing
 two strings gives a scalar. For example, `"api" == bool "api"` yields 1
 and `"worker" < bool "api"` yields 0. Other series operations treat
 strings as NaN samples, so `sum(up) * "api"` returns no samples.
@@ -783,7 +783,7 @@ A string binding can introduce a nested scope. In
 the pattern `api.*`. Editing its definition revalidates the assembled
 pattern while keeping the matcher reference shared.
 
-**Unreleased.** A template can return part of a regex. In
+A template can return part of a regex. In
 `WITH (p="[", f(x)=p+x, s=WITH (p="a]") f(p)) up{job=~s}`, the
 function body reads `[` from the outer declaration. Its argument reads
 `a]` from the inner scope. The resulting pattern is `[a]`. Editing the
@@ -799,7 +799,7 @@ VM determines the common name after substitution. Regular expressions
 such as `WITH (r="http_.*") {__name__=~r}` can also use string parameters.
 An explicit metric and exact name filters must agree within each `or` branch.
 
-**Unreleased.** In `WITH (f(s)={__name__=s+"_total"}) f("requests")`,
+In `WITH (f(s)={__name__=s+"_total"}) f("requests")`,
 the call selects `requests_total`. Editing the argument changes just that
 call. The same definition can serve multiple calls, each checked against
 the bindings visible at its declaration. For example, the following query
@@ -812,7 +812,7 @@ WITH (m=up, f(s)={__name__=s}) WITH (m=down) f("m")
 In `WITH (f(x,s)={__name__=s}) f(1,"x")`, VM would return the number `1`.
 Parsing or editing to this form fails because the selector would change type.
 
-**Unreleased.** VM substitutes strings before it removes parentheses.
+VM substitutes strings before it removes parentheses.
 In `WITH (s="api", t=("db")) up{job=s}`, the group around `"db"` has
 no effect on `job=s`. Changing the matcher to `job=t` fails. This rule
 follows aliases and arguments, including strings used as join prefixes.
@@ -883,7 +883,7 @@ For example, `WITH (cache\-hits=up) cache\-hits` has one binding. Names are
 compared after decoding, so `m\x2dname` and `m\-name` refer to the same binding.
 Use a Python raw string to preserve the backslashes.
 
-**Unreleased.** Quoted function parameters follow the same identifier
+Quoted function parameters follow the same identifier
 rules as grouping labels. In `WITH (f("a\x2db")=a\-b) f(up)+f(down)` both
 calls share the definition of `f`. The declaration and reference both
 decode to `a-b`. A second parameter spelled `a\-b` would be a duplicate.
@@ -896,7 +896,7 @@ keeps the name quoted in the declaration, modifier lists and shared filters.
 For metric references, the renderer places an exact `__name__` matcher
 in each selector alternative. All branches still share one parameter.
 
-**Unreleased.** MetricsQL reads grouping and matching labels as identifiers,
+MetricsQL reads grouping and matching labels as identifiers,
 including inside quotes. In `sum by ("\n","a\x0ab")(up)` the first name is
 the letter `n` and the second contains a newline. Both `\u` and `\U` read
 four hex digits. To start with a printable symbol outside the BMP, use
@@ -906,7 +906,7 @@ prefix and keeps it literal after a valid first character. An escaped
 surrogate decodes to U+FFFD. The renderer preserves that spelling at the
 start of a name and writes U+FFFD directly elsewhere.
 
-**Unreleased.** A quoted selector label can be empty or start with any
+A quoted selector label can be empty or start with any
 character. In `up{"\ufffd"="x","�"="y","a\x0ab"="\ufffd"}` the first label
 contains the literal backslash and text `ufffd`. The second label is U+FFFD.
 The third contains a newline and its value is U+FFFD. The selector keeps
@@ -928,7 +928,7 @@ the parentheses. In `up @ (end()) + 1` the addition applies to the series.
 Clock names resolve against exact WITH names first. In
 `WITH (start=123) up @ START()` the uppercase call remains a built-in.
 
-**Unreleased.** A sign after `@` makes the timestamp consume its own rollup.
+A sign after `@` makes the timestamp consume its own rollup.
 In `up @ +100 offset 1h` the offset belongs to `100`. The renderer writes
 `up @ (100 offset 1h)`. In `up @ 100 offset 1h` the offset shifts the samples
 of `up`. Arithmetic, including `^`, stays outside unless grouped.
@@ -938,13 +938,13 @@ the inner number while sharing `up`. VM checks that a numeric timestamp
 expression returns exactly one series with a non-NaN value at execution.
 Nested ranges require grouping, as in `(up[5m])[1m]`.
 
-**Unreleased.** A string can supply the input series for a MetricsQL time
+A string can supply the input series for a MetricsQL time
 modifier. In `"s" offset 1h` the source at path `[0]` is a string and the
 result is an instant vector. In `"s"[5m]` the result is a range vector.
 Neither result can replace a string in a matcher. A literal string cannot
 supply the timestamp in `up @ "1"` because its samples are all NaN.
 
-**Unreleased.** In `WITH(f(x)=x offset 1m) f(up[1m])+f(2)`, the calls
+In `WITH(f(x)=x offset 1m) f(up[1m])+f(2)`, the calls
 return a range vector and a scalar. A window or subquery always returns
 a range vector. A timestamp or offset preserves numeric input types and
 converts a string or list to an instant vector. A mixed call that turns
@@ -954,14 +954,14 @@ Aggregates such as `sum(up, down)` take multiple vector inputs. Each input
 is an editable child. Parameterized aggregates retain their own signatures.
 For example, `topk(3, up)` accepts one vector and `topk(3, up, down)` fails.
 
-**Unreleased.** MetricsQL aggregates can take strings in series and numeric
+MetricsQL aggregates can take strings in series and numeric
 positions. In `sum("s", up)` the first child remains a string. VM evaluates
 it as a series of NaNs, which the sum skips. In `topk("2", up)` the first
 argument also supplies NaNs. Use `topk(scalar("2"), up)` for a numeric
 rank. Label arguments, such as the first argument of `count_values`, still
 require strings. PromQL and direct builder calls keep their type checks.
 
-**Unreleased.** The parser represents `keep_metric_names` as an editable
+The parser represents `keep_metric_names` as an editable
 node around a function, binary operation or grouped negation. In `a + abs(b) keep_metric_names` it applies to `abs(b)`.
 Use `(a + abs(b)) keep_metric_names` to keep names on the sum. A bare suffix
 binds before precedence balancing, so `a + b keep_metric_names * c` keeps
@@ -980,21 +980,21 @@ the argument cannot move it to the sum. Empty calls such as `m()` retain
 their parentheses here. Replacing the entire target with a native function
 would activate the suffix. Such an edit fails in either direction.
 
-**Unreleased.** In `("a" + ("b")) keep_metric_names` the inner parentheses
+In `("a" + ("b")) keep_metric_names` the inner parentheses
 make `+` a binary operator. VM returns `"ab"`. Removing those parentheses
 turns the addition into a single string fragment which cannot take a suffix.
 Inside `WITH`, `s+"pi" keep_metric_names` can supply a matcher value if
 `s` is a string. Grouping the whole sum before the suffix blocks that
 substitution. Regex matchers check the resulting string after each edit.
 
-**Unreleased.** MetricsQL accepts `a + fill_left(0) fill_right(-1) b` without
+MetricsQL accepts `a + fill_left(0) fill_right(-1) b` without
 a feature flag. `fill(n)` sets both sides. Each later modifier overrides the
 specified side. The values stay on the binary node when you edit an operand.
 Set operators reject fill. PromQL needs `promql-binop-fill-modifiers` on both
 parse and build and rejects repeated sides. The existing Python `.fill()`,
 `.fill_left()` and `.fill_right()` builder methods still target PromQL.
 
-**Unreleased.** MetricsQL preserves signed duration components. In
+MetricsQL preserves signed duration components. In
 `up offset 1h-5m30s` the offset is 54 minutes and 30 seconds. In
 `up offset 1h - 5m` the subtraction applies to samples. Use a space after
 the colon for a signed step such as `up[5m: 2i-1s]`. Unit case matters.
@@ -1003,7 +1003,7 @@ The VM parser accepts zero windows and steps. The server checks their
 execution semantics, including positivity at the actual query step.
 The builder still requires positive durations for new windows and steps.
 
-**Unreleased.** MetricsQL accepts integer prefixes `0x`, `0o` and `0b`,
+MetricsQL accepts integer prefixes `0x`, `0o` and `0b`,
 plus case-insensitive size units from K through T. `1MB` is 1,000,000 and
 `1MiB` is 1,048,576. `1Ki` and `1KiB` have the same value. Ordinary numbers
 render in decimal. In `0x1E+2` the addition follows the integer 30.
@@ -1016,7 +1016,7 @@ The numeric argument of `fill(1m)` means one million. Write `fill(60)`
 for the number 60. Size units and prefixed integers cannot supply a window
 or offset, even through a WITH reference.
 
-**Unreleased.** MetricsQL recognizes `$__interval` and `$__rate_interval`.
+MetricsQL recognizes `$__interval` and `$__rate_interval`.
 As a direct window in `rate(up[$__rate_interval])` they request automatic
 lookbehind. The range keeps the marker so an edit can change the selector
 without setting a fixed window. In a subquery the same window is omitted,
@@ -1043,7 +1043,7 @@ independently calculated values. These checks are separate from unit tests.
 
 ### Open a MetricsQL rule for repair
 
-**Unreleased.** Use `validation="source"` to keep editable syntax when VM
+Use `validation="source"` to keep editable syntax when VM
 would rebind a name during substitution, drop a filter on an empty binding,
 or reject a nonempty `topk` or `bottomk` call at execution for its arity.
 This is a narrow opt-in. Grammar, regex, scope and resource checks still
@@ -1068,7 +1068,7 @@ the client, never opt into source mode implicitly.
 
 ### Inspect the expanded tree
 
-**Unreleased.** Call `resolve()` to substitute explicit MetricsQL `WITH`
+Call `resolve()` to substitute explicit MetricsQL `WITH`
 bindings. Keep the original rule for editing. The returned tree shares
 unchanged nodes and passes strict MetricsQL validation. No query is sent.
 

@@ -8,16 +8,26 @@ Requires Python 3.8+. We recommend [uv](https://docs.astral.sh/uv/) to manage
 your project's dependencies and environment:
 
 ```sh
-uv add "metricraft==0.4.0rc0"
+uv add "metricraft==0.4.0rc1"
 ```
 
 Or use pip:
 
 ```sh
-python -m pip install "metricraft==0.4.0rc0"
+python -m pip install "metricraft==0.4.0rc1"
 ```
 
-### Edit a saved alert in 0.4.0rc0
+### Changes since rc0
+
+Use `fields()`, `find()` and `rewrite()` to inspect a saved rule and change
+selected occurrences. MetricsQL source mode lets you repair a query before
+resolving its `WITH` bindings. PromQL now supports the three bitwise operators
+and unquoted Unicode and dotted names from Prometheus 3.17.
+
+Parsing defaults to PromQL. Building and editing default to MetricsQL.
+Pass the dialect explicitly when you open and save a rule.
+
+### Edit a saved alert in 0.4.0rc1
 
 Change the threshold while sharing the original query's left operand.
 
@@ -32,7 +42,7 @@ assert updated.at_path([0]).shares_node(alert.at_path([0]))
 ```
 
 Use `mode="metricsql"` for MetricsQL. See the
-[parsing guide](https://github.com/NagareWorks/metricraft/blob/v0.4.0rc0/docs/query-parsing.md)
+[parsing guide](https://github.com/NagareWorks/metricraft/blob/v0.4.0rc1/docs/query-parsing.md)
 for supported syntax, limits and examples with `WITH` bindings.
 
 ### Platform support
@@ -50,8 +60,8 @@ registration. Applications own query persistence and authorization.
 See the [documentation](https://nagareworks.github.io/metricraft/) for
 installation and examples, and the [repository](https://github.com/NagareWorks/metricraft)
 for contributing guidance.
-GitHub Actions tests this candidate against Prometheus 3.16.0 and
-VictoriaMetrics 1.156.0. The sdist includes
+GitHub Actions tests this candidate against Prometheus 3.17.0 and
+VictoriaMetrics 1.158.0. The sdist includes
 the Python SDK, both Rust crates and the Cargo lockfile.
 
 Query timestamps preserve fractional seconds. Numeric times are epoch seconds;

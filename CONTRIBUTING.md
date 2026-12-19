@@ -232,6 +232,9 @@ checks again. A successful upload alone is not release completion.
 
 ## Submit a change
 
+Write roadmap titles and bodies, pull request titles and descriptions, and
+commit subjects and bodies in English. This convention applies to MetriCraft.
+
 Create a focused branch and pull request. Changes to `main` require resolved
 review conversations and successful `required-checks`. Maintainers with write
 access can merge, including their own pull requests; a separate approving review

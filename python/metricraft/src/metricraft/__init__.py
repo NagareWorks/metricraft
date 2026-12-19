@@ -26,7 +26,7 @@ from metricraft.exceptions import MetriCraftError, MCHTTPError, TimeoutError, Co
 
 
 # Version information
-__version__ = "0.4.0rc0"
+__version__ = "0.4.0rc1"
 __author__ = "NagareWorks"
 __license__ = "Apache-2.0 © 2025-present NagareWorks"
 __description__ = "PromQL/MetricsQL query parser, builder and HTTP client"

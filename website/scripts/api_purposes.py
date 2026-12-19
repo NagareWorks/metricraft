@@ -13,7 +13,7 @@ PURPOSES = {
     "at_path": "Read one occurrence by child-index path without copying its subtree.",
     "shares_node": "Check whether two expressions share the same native node.",
     "replace_at": "Replace one occurrence in an immutable AST, share unaffected nodes, and validate the resulting root.",
-    "parse": "Parse a saved PromQL or MetricsQL query into an immutable expression without evaluating it. The 0.4.0rc0 parser supports a documented subset of each language.",
+    "parse": "Parse a saved PromQL or MetricsQL query into an immutable expression without evaluating it. The 0.4.0rc1 parser supports a documented subset of each language.",
     "__init__": "Create a stateless factory. Prefer the class-level from_* factories to start an expression.",
     "build": "Validate the complete expression for a dialect and render query text. This does not send a request or evaluate data.",
     "from_metric": "Start an instant-vector selector for a metric. The name is encoded as data, including names that require quoting.",

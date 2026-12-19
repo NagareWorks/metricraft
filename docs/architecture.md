@@ -174,11 +174,15 @@ See [the workflow guide](../CONTRIBUTING.md#github-actions) for targets and trig
 
 ## Performance and next work
 
-The [Rust query parser](query-parsing.md) in 0.4.0rc0 reads supported PromQL and MetricsQL
+The [Rust query parser](query-parsing.md) in 0.4.0rc1 reads supported PromQL and MetricsQL
 queries into this same graph for immutable editing, with Python and C ABI bindings.
 Computed PromQL durations use the same graph and opt-in feature checks.
 MetricsQL selector alternatives reuse the builder's ordered selector children.
 MetricsQL `WITH` expressions retain editable definitions and shared references.
+For `find()` and `rewrite()`, Python evaluates the user callback on visited
+occurrences. A rewrite sends the selected paths and replacements to Rust in
+one batch. Rust rebuilds the affected paths and validates the final root.
+Use `replace_at()` for a known path to avoid a callback search.
 The parsing guide lists the supported forms and their limits.
 
 Public query validation raises `TypeError` or `ValueError`; native loading failures

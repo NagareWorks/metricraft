@@ -36,6 +36,7 @@ def cases():
         "duration_expression": a.range(Q.step().max_of(60) * 2).rate(),
         "duration_subquery": a.subquery(Q.query_range().max_of(300), Q.step().max_of(60) * 2).avg_over_time(),
         "duration_offset": a.offset(Q.step() * 2),
+        "anchored_instant": a.anchored(),
         "anchored": a.range("5m").anchored().rate(),
         "smoothed": a.range("5m").smoothed().rate(),
         "smoothed_instant": a.smoothed(),

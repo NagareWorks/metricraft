@@ -179,11 +179,135 @@ export class QueryBuilder {
     return new QueryBuilder(owner, op, "", "", [this, other]);
   }
 
+  sub(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("-", other);
+  }
+  mul(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("*", other);
+  }
+  mod(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("%", other);
+  }
+  pow(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("^", other);
+  }
+  atan2(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("atan2", other);
+  }
+  eq(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("==", other);
+  }
+  ne(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("compare_ne", other);
+  }
+  ge(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary(">=", other);
+  }
+  lt(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("<", other);
+  }
+  le(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("<=", other);
+  }
+  and(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("and", other);
+  }
+  or(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("or", other);
+  }
+  unless(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("unless", other);
+  }
+  bitAnd(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("bitand", other);
+  }
+  bitOr(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("bitor", other);
+  }
+  bitXor(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("bitxor", other);
+  }
+  default(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("default", other);
+  }
+  if(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("if", other);
+  }
+  ifNot(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("ifnot", other);
+  }
+  trimUpper(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary("</", other);
+  }
+  trimLower(other: number | QueryBuilder): QueryBuilder {
+    return this.#binary(">/", other);
+  }
+  negative(): QueryBuilder {
+    return new QueryBuilder(owner, "negate", "", "", [this]);
+  }
+  positive(): QueryBuilder {
+    return new QueryBuilder(owner, "positive", "", "", [this]);
+  }
+  parenthesize(): QueryBuilder {
+    return new QueryBuilder(owner, "parenthesize", "", "", [this]);
+  }
+  bool(): QueryBuilder {
+    return new QueryBuilder(owner, "bool", "", "", [this]);
+  }
+  keepMetricNames(): QueryBuilder {
+    return new QueryBuilder(owner, "keep_metric_names", "", "", [this]);
+  }
+  on(...labels: string[]): QueryBuilder {
+    return this.#group("on", labels);
+  }
+  ignoring(...labels: string[]): QueryBuilder {
+    return this.#group("ignoring", labels);
+  }
+  groupLeft(...labels: string[]): QueryBuilder {
+    return this.#group("group_left", labels);
+  }
+  groupRight(...labels: string[]): QueryBuilder {
+    return this.#group("group_right", labels);
+  }
+  groupLeftAll(prefix: string = ""): QueryBuilder {
+    return new QueryBuilder(owner, "group_left_all", text(prefix), "", [this]);
+  }
+  groupRightAll(prefix: string = ""): QueryBuilder {
+    return new QueryBuilder(owner, "group_right_all", text(prefix), "", [this]);
+  }
+  fill(value: number): QueryBuilder {
+    return new QueryBuilder(owner, "fill", "", "", [
+      this,
+      QueryBuilder.fromScalar(value),
+    ]);
+  }
+  fillLeft(value: number): QueryBuilder {
+    return new QueryBuilder(owner, "fill_left", "", "", [
+      this,
+      QueryBuilder.fromScalar(value),
+    ]);
+  }
+  fillRight(value: number): QueryBuilder {
+    return new QueryBuilder(owner, "fill_right", "", "", [
+      this,
+      QueryBuilder.fromScalar(value),
+    ]);
+  }
+  between(minimum: number, maximum: number): QueryBuilder {
+    return new QueryBuilder(owner, "between", "", "", [
+      this,
+      QueryBuilder.fromScalar(minimum),
+      QueryBuilder.fromScalar(maximum),
+    ]);
+  }
   div(other: number | QueryBuilder): QueryBuilder {
     return this.#binary("/", other);
   }
-  add(other: number | QueryBuilder): QueryBuilder {
-    return this.#binary("+", other);
+  add(other: number | string | QueryBuilder): QueryBuilder {
+    return this.#binary(
+      "+",
+      typeof other === "string" ? QueryBuilder.fromString(other) : other,
+    );
   }
   gt(other: number | QueryBuilder): QueryBuilder {
     return this.#binary(">", other);

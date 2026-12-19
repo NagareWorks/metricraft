@@ -43,7 +43,7 @@ try {
   await switchTo(page, "TypeScript");
   await page.reload();
   assert.equal(await selected(page), "TypeScript");
-  assert.equal(await page.locator("[data-api-entry]").count(), 55);
+  assert.equal(await page.locator("[data-api-entry]").count(), 91);
   await screenshot(page, "sdk");
   for (const [id, count] of [
     ["querybuilder-sum", 1],

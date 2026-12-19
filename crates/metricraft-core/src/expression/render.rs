@@ -1408,6 +1408,11 @@ fn emit_checked<'a>(
                     capture.fallback = Some(name);
                 }
                 if let Kind::Binary(binary) = &expr.0.kind {
+                    // The builder accepts either modifier order. Only a completed
+                    // expression must pair a join with explicit vector matching.
+                    if binary.grouping.is_some() && binary.matching.is_none() {
+                        return Err("group_left and group_right require on or ignoring".into());
+                    }
                     if mode == Mode::PromQl
                         && binary
                             .extra

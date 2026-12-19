@@ -396,8 +396,8 @@
     ],
     "params": {
       "other": [
-        "Finite number or another query builder. Vector operands use default label matching.",
-        "有限数值或另一个构建器。两个向量按默认标签规则匹配。"
+        "A number, a compatible expression, or a string literal for MetricsQL string concatenation.",
+        "传入数值、兼容表达式，或用于 MetricsQL 字符串拼接的字面量。"
       ]
     },
     "notes": [
@@ -505,8 +505,8 @@
       "按上游名称选择 PromQL 特性。"
     ],
     "notes": [
-      "The server must enable the same features. These options only affect local query handling.",
-      "服务端也需要开启相应特性。这里的设置只影响本地查询。"
+      "PromQL experimental functions and fill require matching server flags. The duration flag is accepted for compatibility and has no effect on the 3.17 baseline.",
+      "实验函数和 PromQL 补值需要相应服务器开关。兼容旧调用的时长开关在 3.17 基线上没有作用。"
     ]
   },
   "SessionOptions": {
@@ -566,8 +566,8 @@
     ],
     "params": {
       "value": [
-        "Numeric text such as 1.25, NaN or 2Ki. Rust normalizes size suffixes.",
-        "单个数值，例如 1.25、NaN 或 2Ki。Rust 会换算大小后缀。"
+        "A single number, e.g. 0x10, 0b10, 0o77, NaN or 2MiB. Unprefixed integers are decimal here. Query parsers treat 010 as octal.",
+        "单个数值，如 0x10、0b10、0o77、NaN 或 2MiB。这里无前缀整数按十进制处理，查询解析器则把 010 读作八进制。"
       ]
     },
     "notes": [
@@ -706,6 +706,541 @@
       "Call on an ungrouped aggregation. Duplicate labels or a second grouping fail at compile time.",
       "请在未分组的聚合上调用。重复标签或再次分组会在编译时被拒绝。"
     ]
+  },
+  "QueryBuilder.sub": {
+    "purpose": [
+      "Subtract the right operand.",
+      "减去右侧操作数。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.mul": {
+    "purpose": [
+      "Multiply both operands.",
+      "将两侧操作数相乘。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.mod": {
+    "purpose": [
+      "Return the remainder after division.",
+      "取除法余数。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.pow": {
+    "purpose": [
+      "Raise this value to the given power.",
+      "计算当前值的指定次幂。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.atan2": {
+    "purpose": [
+      "Compute the angle in radians with this as y and the right operand as x.",
+      "当前值为 y，右侧为 x，计算以弧度表示的角度。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.eq": {
+    "purpose": [
+      "Keep equal samples. Chain bool() for a zero or one result.",
+      "保留相等的样本。可接 bool() 返回 0 或 1。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.ne": {
+    "purpose": [
+      "Keep unequal samples. This compares expressions, including MetricsQL tuple operands.",
+      "保留不相等的样本。支持 MetricsQL 元组比较。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.ge": {
+    "purpose": [
+      "Keep values greater than or equal to the right operand.",
+      "保留大于等于右侧的值。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.lt": {
+    "purpose": [
+      "Keep values below the right operand.",
+      "保留小于右侧的值。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.le": {
+    "purpose": [
+      "Keep values less than or equal to the right operand.",
+      "保留小于等于右侧的值。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.and": {
+    "purpose": [
+      "Keep left-hand series with a matching right-hand series.",
+      "保留在右侧能匹配到的左侧序列。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.or": {
+    "purpose": [
+      "Union the two sets, preferring the left on matching labels.",
+      "合并序列，标签匹配时取左侧。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.unless": {
+    "purpose": [
+      "Keep left-hand series with no match on the right.",
+      "保留在右侧找不到匹配项的左侧序列。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.bitAnd": {
+    "purpose": [
+      "PromQL bitwise AND.",
+      "PromQL 按位与。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.bitOr": {
+    "purpose": [
+      "PromQL bitwise OR.",
+      "PromQL 按位或。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.bitXor": {
+    "purpose": [
+      "PromQL bitwise exclusive OR.",
+      "PromQL 按位异或。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.default": {
+    "purpose": [
+      "Fill missing left-hand samples from the right in MetricsQL.",
+      "MetricsQL 用右侧值填补左侧空缺。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.if": {
+    "purpose": [
+      "Keep points where the right side has data in MetricsQL.",
+      "MetricsQL 保留右侧有数据的时间点。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.ifNot": {
+    "purpose": [
+      "Keep points where the right side has no data in MetricsQL.",
+      "MetricsQL 保留右侧没有数据的时间点。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.trimUpper": {
+    "purpose": [
+      "Remove native histogram observations above a threshold in PromQL.",
+      "PromQL 移除原生直方图中高于阈值的观测。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.trimLower": {
+    "purpose": [
+      "Remove native histogram observations below a threshold in PromQL.",
+      "PromQL 移除原生直方图中低于阈值的观测。"
+    ],
+    "params": {
+      "other": [
+        "Right operand. Pass a compatible expression or a finite number.",
+        "右操作数。传入类型匹配的表达式或有限数值。"
+      ]
+    },
+    "notes": [
+      "The Rust compiler rejects incompatible types or dialects.",
+      "Rust 编译时拒绝不匹配的参数类型或方言。"
+    ]
+  },
+  "QueryBuilder.negative": {
+    "purpose": [
+      "Negate this expression.",
+      "将表达式取负。"
+    ],
+    "params": {}
+  },
+  "QueryBuilder.positive": {
+    "purpose": [
+      "Apply unary plus.",
+      "应用一元加号。"
+    ],
+    "params": {}
+  },
+  "QueryBuilder.parenthesize": {
+    "purpose": [
+      "Wrap this expression in parentheses.",
+      "为表达式加上括号。"
+    ],
+    "params": {}
+  },
+  "QueryBuilder.bool": {
+    "purpose": [
+      "Return zero or one instead of filtering a comparison.",
+      "让比较表达式返回 0 或 1，保留比较结果。"
+    ],
+    "params": {}
+  },
+  "QueryBuilder.keepMetricNames": {
+    "purpose": [
+      "Preserve metric names after a MetricsQL function or binary operation.",
+      "在 MetricsQL 函数或二元运算后保留指标名。"
+    ],
+    "params": {}
+  },
+  "QueryBuilder.on": {
+    "purpose": [
+      "Match only the specified labels.",
+      "只按指定标签匹配。"
+    ],
+    "params": {
+      "labels": [
+        "Distinct label names. The list can be empty.",
+        "不重复的标签名，列表可以为空。"
+      ]
+    }
+  },
+  "QueryBuilder.ignoring": {
+    "purpose": [
+      "Exclude these labels from matching.",
+      "匹配时排除指定标签。"
+    ],
+    "params": {
+      "labels": [
+        "Distinct label names. The list can be empty.",
+        "不重复的标签名，列表可以为空。"
+      ]
+    }
+  },
+  "QueryBuilder.groupLeft": {
+    "purpose": [
+      "Allow many-to-one matching and copy labels from the right.",
+      "允许多对一匹配，从右侧复制标签。"
+    ],
+    "params": {
+      "labels": [
+        "Distinct label names. The list can be empty.",
+        "不重复的标签名，列表可以为空。"
+      ]
+    },
+    "notes": [
+      "Pair with on or ignoring before compilation. Either chaining order works.",
+      "编译前还需要调用 on 或 ignoring。匹配和分组可以按任意顺序调用。"
+    ]
+  },
+  "QueryBuilder.groupRight": {
+    "purpose": [
+      "Allow one-to-many matching and copy labels from the left.",
+      "允许一对多匹配，从左侧复制标签。"
+    ],
+    "params": {
+      "labels": [
+        "Distinct label names. The list can be empty.",
+        "不重复的标签名，列表可以为空。"
+      ]
+    },
+    "notes": [
+      "Pair with on or ignoring before compilation. Either chaining order works.",
+      "编译前还需要调用 on 或 ignoring。匹配和分组可以按任意顺序调用。"
+    ]
+  },
+  "QueryBuilder.groupLeftAll": {
+    "purpose": [
+      "Copy all labels from the right side of a MetricsQL join.",
+      "复制 MetricsQL 关联中右侧的所有标签。"
+    ],
+    "params": {
+      "prefix": [
+        "Prefix added to copied label names.",
+        "为复制的标签名加上的前缀。"
+      ]
+    },
+    "defaults": {
+      "prefix": [
+        "Empty string",
+        "空字符串"
+      ]
+    },
+    "notes": [
+      "Pair with on or ignoring before compilation. Either chaining order works.",
+      "编译前还需要调用 on 或 ignoring。匹配和分组可以按任意顺序调用。"
+    ]
+  },
+  "QueryBuilder.groupRightAll": {
+    "purpose": [
+      "Copy all labels from the left side of a MetricsQL join.",
+      "复制 MetricsQL 关联中左侧的所有标签。"
+    ],
+    "params": {
+      "prefix": [
+        "Prefix added to copied label names.",
+        "为复制的标签名加上的前缀。"
+      ]
+    },
+    "defaults": {
+      "prefix": [
+        "Empty string",
+        "空字符串"
+      ]
+    },
+    "notes": [
+      "Pair with on or ignoring before compilation. Either chaining order works.",
+      "编译前还需要调用 on 或 ignoring。匹配和分组可以按任意顺序调用。"
+    ]
+  },
+  "QueryBuilder.fill": {
+    "purpose": [
+      "Set a fallback for missing matches on both sides.",
+      "为 任一侧缺失的匹配设置填充值。"
+    ],
+    "params": {
+      "value": [
+        "Finite scalar used when a series is missing.",
+        "缺少匹配序列时使用的有限数值。"
+      ]
+    },
+    "notes": [
+      "PromQL requires promql-binop-fill-modifiers. MetricsQL needs no flag. Set operators cannot use fill.",
+      "PromQL 需启用 promql-binop-fill-modifiers。MetricsQL 无需开关。集合运算不支持补值。"
+    ]
+  },
+  "QueryBuilder.fillLeft": {
+    "purpose": [
+      "Set a fallback for missing matches on the left.",
+      "为 左侧缺失的匹配设置填充值。"
+    ],
+    "params": {
+      "value": [
+        "Finite scalar used when a series is missing.",
+        "缺少匹配序列时使用的有限数值。"
+      ]
+    },
+    "notes": [
+      "PromQL requires promql-binop-fill-modifiers. MetricsQL needs no flag. Set operators cannot use fill.",
+      "PromQL 需启用 promql-binop-fill-modifiers。MetricsQL 无需开关。集合运算不支持补值。"
+    ]
+  },
+  "QueryBuilder.fillRight": {
+    "purpose": [
+      "Set a fallback for missing matches on the right.",
+      "为 右侧缺失的匹配设置填充值。"
+    ],
+    "params": {
+      "value": [
+        "Finite scalar used when a series is missing.",
+        "缺少匹配序列时使用的有限数值。"
+      ]
+    },
+    "notes": [
+      "PromQL requires promql-binop-fill-modifiers. MetricsQL needs no flag. Set operators cannot use fill.",
+      "PromQL 需启用 promql-binop-fill-modifiers。MetricsQL 无需开关。集合运算不支持补值。"
+    ]
+  },
+  "QueryBuilder.between": {
+    "purpose": [
+      "Keep samples within the inclusive interval.",
+      "保留闭区间内的样本。"
+    ],
+    "params": {
+      "minimum": [
+        "Finite lower bound.",
+        "有限下界。"
+      ],
+      "maximum": [
+        "Finite upper bound, at least the lower bound.",
+        "不小于下界的有限上界。"
+      ]
+    }
   },
   "Timestamp": {
     "purpose": [

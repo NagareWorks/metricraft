@@ -706,5 +706,397 @@
       "Call on an ungrouped aggregation. Duplicate labels or a second grouping fail at compile time.",
       "请在未分组的聚合上调用。重复标签或再次分组会在编译时被拒绝。"
     ]
+  },
+  "Timestamp": {
+    "purpose": [
+      "Pass a Date, a finite Unix timestamp or a backend time string. Numeric magnitudes over 10¹⁰ denote milliseconds. Strings pass through unchanged. For VictoriaMetrics, numeric and Date inputs must resolve to 0–9223372036.854 Unix seconds. Negative values have relative semantics on that server.",
+      "可传入 Date、有限 Unix 时间戳或后端时间字符串。绝对值大于 10¹⁰ 的数值按毫秒处理。字符串原样发送。对 VictoriaMetrics，数值和 Date 换算为 Unix 秒后必须在 0 至 9223372036.854 之间。该后端会把负数解释为相对时间。"
+    ]
+  },
+  "ClientConfig": {
+    "purpose": [
+      "Configure the async HTTP client independently of a WASM session.",
+      "单独配置异步 HTTP 客户端，无需绑定 WASM 会话。"
+    ],
+    "params": {
+      "dialect": [
+        "Choose promql for Prometheus or metricsql for VictoriaMetrics.",
+        "Prometheus 选择 promql，VictoriaMetrics 选择 metricsql。"
+      ],
+      "url": [
+        "Absolute HTTP(S) base URL, including any path prefix. For clusters pass vmselect. Omit credentials, query and fragment.",
+        "HTTP(S) 绝对地址，可含路径前缀。集群传 vmselect 地址。不含凭据、查询参数或片段。"
+      ],
+      "accountId": [
+        "Nonnegative integer tenant on a VictoriaMetrics cluster. Rejects other backends.",
+        "VictoriaMetrics 集群的非负整数租户编号。其他后端不接受该参数。"
+      ],
+      "defaultStep": [
+        "Positive seconds or a duration for range queries.",
+        "范围查询步长，正数秒或时长字符串。"
+      ],
+      "timeoutMs": [
+        "Transport deadline in milliseconds, integer 1–2147483647.",
+        "传输超时毫秒数，整数范围 1–2147483647。"
+      ],
+      "headers": [
+        "Headers copied at creation and per request.",
+        "创建时保存一份请求头，每次请求独立复制。"
+      ],
+      "fetch": [
+        "Fetch-compatible transport. Honor the supplied abort signal.",
+        "兼容 fetch 的传输方法，需要响应传入的取消信号。"
+      ],
+      "maxResponseBytes": [
+        "Positive safe integer limiting decompressed response bytes, including error bodies. Excess data cancels the stream and raises RangeError.",
+        "解压后响应体的字节上限，须为正安全整数。错误响应也受限制。超限会取消读取并抛出 RangeError。"
+      ]
+    },
+    "defaults": {
+      "accountId": [
+        "single server",
+        "单节点"
+      ],
+      "defaultStep": [
+        "\"1m\"",
+        "\"1m\""
+      ],
+      "timeoutMs": [
+        "30000",
+        "30000"
+      ],
+      "headers": [
+        "{}",
+        "{}"
+      ],
+      "fetch": [
+        "globalThis.fetch",
+        "globalThis.fetch"
+      ],
+      "maxResponseBytes": [
+        "16777216 (16 MiB)",
+        "16777216（16 MiB）"
+      ]
+    }
+  },
+  "QueryOptions": {
+    "purpose": [
+      "Set request options. Choose server-specific parameters supported by the target backend.",
+      "配置单次请求。后端专属参数需要目标服务器支持。"
+    ],
+    "params": {
+      "timeout": [
+        "Server evaluation timeout such as 10s.",
+        "服务端计算超时，如 10s。"
+      ],
+      "step": [
+        "Positive seconds or a duration. Instant step is optional.",
+        "正数秒或时长字符串。即时查询可省略步长。"
+      ],
+      "limit": [
+        "Nonnegative series limit.",
+        "返回序列数上限，非负整数。"
+      ],
+      "accountId": [
+        "Nonnegative integer tenant on a VictoriaMetrics cluster. Rejects other backends.",
+        "VictoriaMetrics 集群的非负整数租户编号。其他后端不接受该参数。"
+      ],
+      "signal": [
+        "Cancel this request without closing the client.",
+        "仅取消本次请求，保留客户端。"
+      ],
+      "customParams": [
+        "Additional string parameters. Arrays repeat a key. Duplicate built-in keys throw.",
+        "附加字符串参数。数组表示重复键，和已有键冲突会抛出异常。"
+      ],
+      "extraLabel": [
+        "VM extra_label values or a label map.",
+        "VM 的 extra_label 值或标签映射。"
+      ],
+      "extraFilters": [
+        "One or more VM extra_filters[] selectors.",
+        "一个或多个 VM extra_filters[] 选择器。"
+      ],
+      "roundDigits": [
+        "VM round_digits integer.",
+        "VM 的 round_digits 整数。"
+      ],
+      "nocache": [
+        "Bypass the VM result cache.",
+        "跳过 VM 的结果缓存。"
+      ],
+      "trace": [
+        "Request VM execution tracing.",
+        "请求 VM 返回执行跟踪。"
+      ]
+    },
+    "defaults": {
+      "timeout": [
+        "undefined",
+        "undefined"
+      ],
+      "limit": [
+        "undefined",
+        "undefined"
+      ],
+      "signal": [
+        "undefined",
+        "undefined"
+      ],
+      "customParams": [
+        "undefined",
+        "undefined"
+      ],
+      "extraLabel": [
+        "undefined",
+        "undefined"
+      ],
+      "extraFilters": [
+        "undefined",
+        "undefined"
+      ],
+      "roundDigits": [
+        "undefined",
+        "undefined"
+      ],
+      "step": [
+        "Client step for ranges, omitted for instant queries.",
+        "范围查询用客户端默认步长，即时查询不传。"
+      ],
+      "accountId": [
+        "Client setting",
+        "客户端设置"
+      ],
+      "nocache": [
+        "false",
+        "false"
+      ],
+      "trace": [
+        "false",
+        "false"
+      ]
+    }
+  },
+  "Histogram": {
+    "purpose": [
+      "Read a native histogram with wire-format numeric strings.",
+      "读取原生直方图，保留响应中的数字字符串。"
+    ],
+    "params": {
+      "count": [
+        "Observation count.",
+        "观测总数。"
+      ],
+      "sum": [
+        "Sum of observations.",
+        "观测值之和。"
+      ],
+      "buckets": [
+        "Boundary rule, lower bound, upper bound and observation count.",
+        "每项依次为边界规则、下限、上限和观测数。"
+      ]
+    },
+    "defaults": {
+      "buckets": [
+        "undefined",
+        "undefined"
+      ]
+    }
+  },
+  "QueryData": {
+    "purpose": [
+      "Narrow by resultType. Scalars and strings are timestamp pairs. Vectors and matrices hold labeled float or native histogram samples. Timestamps use Unix seconds.",
+      "按 resultType 判断类型。标量和字符串是时间戳与值的组合。向量和矩阵包含带标签的浮点或原生直方图样本。时间戳为 Unix 秒。"
+    ]
+  },
+  "QueryResult": {
+    "purpose": [
+      "A checked successful response. Inspect warnings and isPartial before using results.",
+      "校验通过的成功响应。使用前请检查警告及 isPartial。"
+    ],
+    "params": {
+      "status": [
+        "Always success. Failures reject the promise.",
+        "固定为 success。失败时 Promise 被拒绝。"
+      ],
+      "data": [
+        "Result type and samples.",
+        "结果类型及样本。"
+      ],
+      "warnings": [
+        "Warnings emitted by the engine.",
+        "后端产生的警告。"
+      ],
+      "infos": [
+        "Informational annotations.",
+        "提示信息。"
+      ],
+      "isPartial": [
+        "VM returned incomplete results.",
+        "VM 返回的结果是否不完整。"
+      ],
+      "stats": [
+        "VM statistics such as executionTimeMsec and seriesFetched.",
+        "VM 统计信息，如 executionTimeMsec 和 seriesFetched。"
+      ],
+      "trace": [
+        "Backend trace payload.",
+        "后端的执行跟踪数据。"
+      ]
+    },
+    "defaults": {
+      "warnings": [
+        "undefined",
+        "undefined"
+      ],
+      "infos": [
+        "undefined",
+        "undefined"
+      ],
+      "isPartial": [
+        "undefined",
+        "undefined"
+      ],
+      "stats": [
+        "undefined",
+        "undefined"
+      ],
+      "trace": [
+        "undefined",
+        "undefined"
+      ]
+    }
+  },
+  "DatabaseClient": {
+    "purpose": [
+      "Async query client. Close it when finished to cancel outstanding requests.",
+      "异步查询客户端。使用完毕后关闭，取消尚未完成的请求。"
+    ]
+  },
+  "DatabaseClient.query": {
+    "purpose": [
+      "Evaluate a query at one instant, preserving the backend result type.",
+      "在指定时刻求值，保留后端的结果类型。"
+    ],
+    "params": {
+      "query": [
+        "Compiled or parsed handle, or saved text sent unchanged. The caller owns the handle.",
+        "传入已构建或已解析的句柄，也可直接发送保存的文本。句柄由调用方管理。"
+      ],
+      "time": [
+        "Evaluation time.",
+        "求值时间。"
+      ],
+      "options": [
+        "Query settings and optional cancellation signal.",
+        "查询选项和可选取消信号。"
+      ]
+    },
+    "defaults": {
+      "time": [
+        "Server time",
+        "服务器当前时间"
+      ],
+      "options": [
+        "{}",
+        "{}"
+      ]
+    },
+    "notes": [
+      "BackendError carries HTTP status and any error type. Invalid results throw TypeError. Cancellation and network failures propagate. Out-of-range timestamps and oversized responses throw RangeError.",
+      "BackendError 提供 HTTP 状态和后端错误类型。无效响应抛出 TypeError，取消和网络异常直接传递。 时间戳越界或响应过大抛出 RangeError。"
+    ]
+  },
+  "DatabaseClient.queryRange": {
+    "purpose": [
+      "Evaluate each step over an inclusive time range. Returns matrix data.",
+      "在包含两端的时间范围内按步长求值，返回矩阵。"
+    ],
+    "params": {
+      "query": [
+        "Compiled or parsed handle, or saved text sent unchanged. The caller owns the handle.",
+        "传入已构建或已解析的句柄，也可直接发送保存的文本。句柄由调用方管理。"
+      ],
+      "start": [
+        "First evaluation time. Supply it for relative or zone-less end strings. Range arithmetic recognizes VM epoch strings in seconds, milliseconds, microseconds or nanoseconds.",
+        "首个求值时刻。相对时间或无时区的结束时间字符串需要显式起点。推算范围时识别 VM 的秒、毫秒、微秒和纳秒时间戳字符串。"
+      ],
+      "end": [
+        "Last evaluation time.",
+        "最后一个求值时刻。"
+      ],
+      "options": [
+        "Query settings and optional cancellation signal.",
+        "查询选项和可选取消信号。"
+      ]
+    },
+    "defaults": {
+      "start": [
+        "One hour before end",
+        "结束前一小时"
+      ],
+      "end": [
+        "Current Unix second",
+        "当前 Unix 秒"
+      ],
+      "options": [
+        "{}",
+        "{}"
+      ]
+    },
+    "notes": [
+      "BackendError carries HTTP status and any error type. Invalid results throw TypeError. Cancellation and network failures propagate. Out-of-range timestamps and oversized responses throw RangeError.",
+      "BackendError 提供 HTTP 状态和后端错误类型。无效响应抛出 TypeError，取消和网络异常直接传递。 时间戳越界或响应过大抛出 RangeError。"
+    ]
+  },
+  "DatabaseClient.isClosed": {
+    "purpose": [
+      "Check whether new requests will be rejected.",
+      "检查客户端是否已关闭。"
+    ]
+  },
+  "DatabaseClient.close": {
+    "purpose": [
+      "Abort pending requests and reject new requests. Safe to call repeatedly. Query handles remain live.",
+      "取消待处理请求并拒绝新请求，可重复调用。查询句柄仍然有效。"
+    ]
+  },
+  "BackendError": {
+    "purpose": [
+      "Inspect a failed HTTP response or backend error envelope.",
+      "读取 HTTP 失败响应或后端返回的错误。"
+    ],
+    "params": {
+      "message": [
+        "Error message.",
+        "错误信息。"
+      ],
+      "status": [
+        "HTTP response status.",
+        "HTTP 响应状态码。"
+      ],
+      "errorType": [
+        "Backend error category.",
+        "后端错误类别。"
+      ]
+    },
+    "defaults": {
+      "errorType": [
+        "undefined",
+        "undefined"
+      ]
+    }
+  },
+  "createClient": {
+    "purpose": [
+      "Create an async Prometheus or VictoriaMetrics client. No connection is opened until the first request.",
+      "创建异步 Prometheus 或 VictoriaMetrics 客户端。首次请求时建立连接。"
+    ],
+    "params": {
+      "config": [
+        "Server, transport and defaults. Invalid URLs and bounds throw.",
+        "服务器、传输方法和默认值。无效地址或越界配置会抛出异常。"
+      ]
+    }
   }
 }

@@ -39,6 +39,7 @@ def cases(index):
     prom = [
         Case("fill_missing", (totals + missing).fill_right(0), jobs(3 * index, 10),
              ("promql",), features=("promql-binop-fill-modifiers",)),
+        Case("anchored_instant", a.anchored().sum().by("job"), jobs(3 * index, 10), ("promql",), range_check=True),
         Case("anchored_rate", Q.from_metric("mc_requests_total").range("5m").anchored().rate().sum().by("job"),
              jobs(15, 3), ("promql",)),
         Case("smoothed_rate", Q.from_metric("mc_requests_total").range("5m").smoothed().offset("1m").rate().sum().by("job"),

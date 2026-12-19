@@ -1,5 +1,7 @@
 //! Owned handles over the shared immutable Rust graph. The browser entry
 //! point in query.js checks JS values before wasm-bindgen converts them.
+mod plan;
+
 use metricraft_core::expression::{
     BuildOptions, Expr, Mode, ParseError, ParseErrorKind, ParseOptions,
 };

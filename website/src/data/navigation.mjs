@@ -103,7 +103,7 @@ export const groups = [
         source: "docs/typescript.md",
         title: "TypeScript API",
         description:
-          "Open saved queries, edit the original tree and query a backend in Node or the browser.",
+          "Build or edit a query, then fetch a single result or a time series in Node or the browser.",
         parent: "reference/api",
         apiCategory: "typescript",
       },

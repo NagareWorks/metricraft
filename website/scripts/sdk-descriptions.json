@@ -212,5 +212,281 @@
         "只读，终点的 UTF-8 字节偏移，不含终点。"
       ]
     }
+  },
+  "QueryBuilder": {
+    "purpose": [
+      "Describe a query with immutable steps. Import QueryBuilder as Q for short.",
+      "用不可变的步骤描述查询。可在导入时把 QueryBuilder 简写为 Q。"
+    ],
+    "notes": [
+      "Start with fromMetric(). Every method returns a new builder. Reuse a branch in several formulas or pass it to session.compile() for either dialect. Builders hold no WASM handles.",
+      "从 fromMetric() 开始。每次调用都返回新构建器。同一分支可以用于多个公式，也可以交给不同方言的 session.compile()。构建器本身无需释放。"
+    ]
+  },
+  "QueryBuilder.fromMetric": {
+    "purpose": [
+      "Start a selector for one metric.",
+      "从一个指标名创建选择器。"
+    ],
+    "params": {
+      "name": [
+        "Metric name, for example http_requests_total. Supply the raw name without quotes or filters.",
+        "原始指标名，例如 http_requests_total。无需加引号或过滤条件。"
+      ]
+    },
+    "notes": [
+      "The Rust renderer quotes names that need escaping. Pass label matchers separately.",
+      "Rust 渲染时会按需转义名称。标签条件请单独添加。"
+    ]
+  },
+  "QueryBuilder.whereEq": {
+    "purpose": [
+      "Keep series with an exact label value.",
+      "保留标签值完全相等的序列。"
+    ],
+    "params": {
+      "label": [
+        "Label name, such as job.",
+        "标签名，例如 job。"
+      ],
+      "value": [
+        "Raw label value. null means the empty string.",
+        "原始标签值。null 表示空字符串。"
+      ]
+    },
+    "notes": [
+      "Adds = to a selector. Apply before rate() or sum().",
+      "为选择器添加 = 条件。请在 rate() 或 sum() 之前调用。"
+    ]
+  },
+  "QueryBuilder.whereNe": {
+    "purpose": [
+      "Exclude series with an exact label value.",
+      "排除标签值完全相等的序列。"
+    ],
+    "params": {
+      "label": [
+        "Label name, such as job.",
+        "标签名，例如 job。"
+      ],
+      "value": [
+        "Raw label value. null means the empty string.",
+        "原始标签值。null 表示空字符串。"
+      ]
+    },
+    "notes": [
+      "Adds != to a selector. Apply before rate() or sum().",
+      "为选择器添加 != 条件。请在 rate() 或 sum() 之前调用。"
+    ]
+  },
+  "QueryBuilder.whereRegex": {
+    "purpose": [
+      "Keep series whose label matches a regular expression.",
+      "保留标签值匹配正则表达式的序列。"
+    ],
+    "params": {
+      "label": [
+        "Label name, such as job.",
+        "标签名，例如 job。"
+      ],
+      "value": [
+        "An unquoted pattern such as api|web. null means the empty pattern.",
+        "不带引号的正则，例如 api|web。null 表示空模式。"
+      ]
+    },
+    "notes": [
+      "Adds =~ to a selector. Apply before rate() or sum(). The builder escapes the pattern as a string. Pattern syntax is checked when parsing or executing the query.",
+      "为选择器添加 =~ 条件。请在 rate() 或 sum() 之前调用。构建器会转义字符串，正则语法在解析或执行时检查。"
+    ]
+  },
+  "QueryBuilder.whereNotRegex": {
+    "purpose": [
+      "Exclude series whose label matches a regular expression.",
+      "排除标签值匹配正则表达式的序列。"
+    ],
+    "params": {
+      "label": [
+        "Label name, such as job.",
+        "标签名，例如 job。"
+      ],
+      "value": [
+        "An unquoted pattern such as api|web. null means the empty pattern.",
+        "不带引号的正则，例如 api|web。null 表示空模式。"
+      ]
+    },
+    "notes": [
+      "Adds !~ to a selector. Apply before rate() or sum(). The builder escapes the pattern as a string. Pattern syntax is checked when parsing or executing the query.",
+      "为选择器添加 !~ 条件。请在 rate() 或 sum() 之前调用。构建器会转义字符串，正则语法在解析或执行时检查。"
+    ]
+  },
+  "QueryBuilder.rate": {
+    "purpose": [
+      "Compute the average per-second increase of each counter.",
+      "计算每条计数器序列每秒的平均增长量。"
+    ],
+    "params": {
+      "window": [
+        "Lookback duration such as 5m. Required for a PromQL selector.",
+        "回看窗口，例如 5m。PromQL 的指标选择器需要指定窗口。"
+      ]
+    },
+    "notes": [
+      "Apply before summing so each series can account for counter resets.",
+      "先求速率再聚合，以便分别处理各条序列的计数器重置。"
+    ],
+    "defaults": {
+      "window": [
+        "Implicit in MetricsQL",
+        "MetricsQL 自动推断"
+      ]
+    }
+  },
+  "QueryBuilder.sum": {
+    "purpose": [
+      "Sum sample values across series at each evaluation time.",
+      "在每个求值时间点对各序列求和。"
+    ],
+    "params": {
+      "group": [
+        "Set by to the labels to keep or without to the labels to drop. Omit the argument to sum all series.",
+        "by 指定保留的标签，without 指定去掉的标签。省略参数时汇总全部序列。"
+      ]
+    },
+    "notes": [
+      "Choose one grouping. Supplying both throws TypeError. Labels are copied on construction.",
+      "两种分组方式只能选一种，同时传入会抛出 TypeError。每次构建都会保存当前标签列表。"
+    ],
+    "defaults": {
+      "group": [
+        "No grouping",
+        "不分组"
+      ]
+    }
+  },
+  "QueryBuilder.div": {
+    "purpose": [
+      "Divide by a scalar or a matching series.",
+      "除以标量或匹配序列的值。"
+    ],
+    "params": {
+      "other": [
+        "Finite number or another query builder. Vector operands use default label matching.",
+        "有限数值或另一个构建器。两个向量按默认标签规则匹配。"
+      ]
+    },
+    "notes": [
+      "Non-finite numbers throw TypeError. The session checks operand types at compile time.",
+      "非有限数值会抛出 TypeError。会话编译时检查操作数类型。"
+    ]
+  },
+  "QueryBuilder.add": {
+    "purpose": [
+      "Add a scalar or the value of a matching series.",
+      "加上标量或匹配序列的值。"
+    ],
+    "params": {
+      "other": [
+        "Finite number or another query builder. Vector operands use default label matching.",
+        "有限数值或另一个构建器。两个向量按默认标签规则匹配。"
+      ]
+    },
+    "notes": [
+      "Non-finite numbers throw TypeError. The session checks operand types at compile time.",
+      "非有限数值会抛出 TypeError。会话编译时检查操作数类型。"
+    ]
+  },
+  "QueryBuilder.gt": {
+    "purpose": [
+      "Keep samples greater than the right operand, preserving their values.",
+      "保留大于右侧操作数的样本及其原值。"
+    ],
+    "params": {
+      "other": [
+        "Finite number or another query builder. Vector operands use default label matching.",
+        "有限数值或另一个构建器。两个向量按默认标签规则匹配。"
+      ]
+    },
+    "notes": [
+      "Non-finite numbers throw TypeError. The session checks operand types at compile time.",
+      "非有限数值会抛出 TypeError。会话编译时检查操作数类型。"
+    ]
+  },
+  "Session.compile": {
+    "purpose": [
+      "Build an editable query in this session’s dialect in one WASM operation.",
+      "一次 WASM 操作在当前会话中生成可编辑的查询。"
+    ],
+    "params": {
+      "builder": [
+        "A QueryBuilder expression. Shared branches are sent once per compilation.",
+        "QueryBuilder 表达式。共享分支在每次编译中仅传输一次。"
+      ]
+    },
+    "notes": [
+      "Invalid operations, unsupported dialect features and closed sessions throw. Very large plans, repeated metric scans and grouping comparisons have work limits. Reuse the builder after a failure. Free the returned query or close its session.",
+      "操作无效、方言不支持或会话已关闭时会抛出异常。构建计划过大、反复扫描长指标名或分组比较次数过多也会触发限制。失败后仍可复用构建器。用完后释放查询或关闭会话。"
+    ]
+  },
+  "Series": {
+    "purpose": [
+      "Read one time series from a range response.",
+      "读取区间查询返回的一条时间序列。"
+    ],
+    "params": {
+      "metric": [
+        "Labels identifying this series.",
+        "用于标识序列的标签。"
+      ],
+      "values": [
+        "Pairs of Unix seconds and string-encoded float values in increasing time order.",
+        "按时间递增排列的样本。每项依次为 Unix 秒数和字符串形式的浮点值。"
+      ]
+    }
+  },
+  "queryRange": {
+    "purpose": [
+      "Evaluate a query on a fixed time grid and return float series.",
+      "按固定步长求值，返回浮点时间序列。"
+    ],
+    "params": {
+      "endpoint": [
+        "Absolute URL including /api/v1/query_range. Browser calls require same origin or CORS.",
+        "含 /api/v1/query_range 的完整地址。浏览器请求需同源或允许跨域。"
+      ],
+      "query": [
+        "A live query from session.compile() or session.parse(). The caller keeps ownership.",
+        "由 session.compile() 或 session.parse() 创建的有效查询。调用方负责释放。"
+      ],
+      "start": [
+        "Inclusive start in Unix seconds. Must be at or before end.",
+        "起始时间，单位为 Unix 秒。包含起点，不能晚于结束时间。"
+      ],
+      "end": [
+        "Inclusive end in Unix seconds. A sample lands here only if the step aligns.",
+        "结束时间，单位为 Unix 秒。步长恰好对齐终点时包含该点。"
+      ],
+      "step": [
+        "Positive seconds or a duration accepted by the backend, for example 30s.",
+        "正数秒或后端接受的时长，例如 30s。"
+      ]
+    },
+    "notes": [
+      "Rejects invalid bounds, HTTP or backend errors, and unexpected responses. Native histograms are unsupported.",
+      "时间范围不合法、HTTP 或后端错误、响应格式异常都会导致请求失败。暂不支持原生直方图。"
+    ],
+    "defaults": {
+      "start": [
+        "end − 3600",
+        "end 减 3600 秒"
+      ],
+      "end": [
+        "Current Unix second",
+        "当前 Unix 秒"
+      ],
+      "step": [
+        "1m",
+        "1m"
+      ]
+    }
   }
 }

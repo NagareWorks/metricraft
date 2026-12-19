@@ -1,4 +1,11 @@
-import { open, instantQuery, ParseError } from "@metricraft/sdk";
+import {
+  open,
+  instantQuery,
+  ParseError,
+  QueryBuilder as Q,
+  queryRange,
+  type Series,
+} from "@metricraft/sdk";
 import type { Dialect, Edit, Query, Sample, Session } from "@metricraft/sdk";
 
 function check(ok: unknown, message: string): asserts ok {
@@ -8,11 +15,13 @@ function check(ok: unknown, message: string): asserts ok {
 function rejects(
   fn: () => unknown,
   kind: new (...args: never[]) => Error = Error,
+  message?: string,
 ) {
   try {
     fn();
   } catch (error) {
     check(error instanceof kind, String(error));
+    if (message) check(error.message.includes(message), error.message);
     return;
   }
   throw new Error("Expected rejection");
@@ -77,6 +86,48 @@ async function responseChecks(query: Query) {
         (e) => check(e instanceof TypeError, String(e)),
       );
     }
+    const range = () =>
+      queryRange("https://example.invalid/api/v1/query_range", query);
+    const matrix = (values: unknown, histograms?: unknown) =>
+      Response.json({
+        status: "success",
+        data: {
+          resultType: "matrix",
+          result: [{ metric: {}, values, histograms }],
+        },
+      });
+    const before = Math.floor(Date.now() / 1000);
+    globalThis.fetch = async (input) => {
+      const params = new URL(String(input)).searchParams;
+      const end = Number(params.get("end"));
+      check(
+        end >= before &&
+          end <= Math.floor(Date.now() / 1000) &&
+          Number(params.get("start")) === end - 3600 &&
+          params.get("step") === "1m" &&
+          params.get("query") === query.build(),
+        "range defaults",
+      );
+      return matrix([[end, "NaN"]]);
+    };
+    check((await range())[0].values[0][1] === "NaN", "range float changed");
+    for (const response of [
+      matrix([
+        [123, "1"],
+        [122, "2"],
+      ]),
+      matrix([[123, "bad"]]),
+      matrix([[123, 3]]),
+      matrix([[123, "1"]], [[124, { count: "1", sum: "2", buckets: [] }]]),
+    ]) {
+      globalThis.fetch = async () => response;
+      await range().then(
+        () => {
+          throw new Error("bad matrix accepted");
+        },
+        (e) => check(e instanceof TypeError, String(e)),
+      );
+    }
     let cancelled = false;
     globalThis.fetch = async () =>
       new Response(
@@ -97,6 +148,158 @@ async function responseChecks(query: Query) {
   } finally {
     globalThis.fetch = fetch;
   }
+}
+
+async function rangeChecks(
+  session: Session,
+  dialect: Dialect,
+  endpoint?: string,
+  time?: number,
+) {
+  const by = ["job"];
+  const metric = Q.fromMetric("http_requests_total");
+  const filtered = metric.whereEq("env", "prod").whereRegex("job", "api|web");
+  const rate = measure("chain", "", () => filtered.rate("5m").sum({ by }));
+  by[0] = "instance";
+  const query = measure("compile", "nativesession_compile", () =>
+    session.compile(rate),
+  );
+  const text = measure("compiled render", "", () => query.build());
+  check(
+    text ===
+      'sum by (job) (rate(http_requests_total{env="prod",job=~"api|web"}[5m]))',
+    text,
+  );
+  check(session.parse(text).build() === text, "parsed form diverged");
+  const combined = measure("shared compile", "nativesession_compile", () =>
+    session.compile(rate.div(2).add(rate).gt(1)),
+  );
+  const changed = combined.replaceMany([
+    { path: [1], replacement: session.parse("2") },
+  ]);
+  check(
+    changed.atPath([0]).sharesNode(combined.atPath([0])) &&
+      changed.build() !== combined.build(),
+    "compiled query edit",
+  );
+  check(
+    session.compile(metric.div(-0)).build().endsWith(" / -0)"),
+    "negative zero",
+  );
+  const invalidRegex = session.compile(metric.whereRegex("job", "["));
+  rejects(() => session.parse(invalidRegex.build()), ParseError);
+  check(
+    combined.atPath([0, 0, 0]).sharesNode(combined.atPath([0, 1])),
+    "shared input copied",
+  );
+  check(
+    session.compile(metric).build() === "http_requests_total",
+    "selector changed",
+  );
+  check(
+    session
+      .compile(metric.whereNe("env", null).whereNotRegex("job", "worker"))
+      .build() === 'http_requests_total{env!="",job!~"worker"}',
+    "negative matchers",
+  );
+  check(
+    session.compile(metric.sum()).build() === "sum (http_requests_total)",
+    "ungrouped sum",
+  );
+  check(
+    session
+      .compile(metric.sum({ without: ["instance"] }))
+      .build()
+      .includes("without (instance)"),
+    "without",
+  );
+  if (dialect === "promql") rejects(() => session.compile(metric.rate()));
+  else
+    check(
+      session.compile(metric.rate()).build() === "rate(http_requests_total)",
+      "implicit window",
+    );
+  const escaped = session.compile(Q.fromMetric("a) or up")).build();
+  check(
+    escaped === '{__name__="a) or up"}' &&
+      session.parse(escaped).build() === escaped,
+    "unsafe metric name",
+  );
+  rejects(() => session.compile(filtered.rate("5m] or up")));
+  rejects(() => session.compile(metric.whereEq("", "a")));
+  rejects(() => session.compile(filtered.rate("5m").whereEq("site", "west")));
+  rejects(() => session.compile(metric.sum({ by: ["job", "job"] })));
+  rejects(() => metric.add(Infinity), TypeError);
+  // @ts-expect-error Grouping modes are mutually exclusive.
+  rejects(() => metric.sum({ by: ["a"], without: ["b"] }), TypeError);
+  if (dialect === "promql") {
+    let expensive = Q.fromMetric("a".repeat(500_000));
+    for (let i = 0; i < 50; i++) expensive = expensive.whereEq("x", "y");
+    rejects(() => session.compile(expensive), Error, "Metric scan limit");
+    const labels = Array.from({ length: 2500 }, (_, i) => "l" + i);
+    rejects(
+      () => session.compile(metric.sum({ by: labels })),
+      Error,
+      "Grouping work limit",
+    );
+  }
+  check(query.build() === text, "failure changed compiled handle");
+  if (endpoint && time !== undefined) {
+    const url = endpoint + "_range";
+    calls.length = 0;
+    const rows: Series[] = await queryRange(url, query, undefined, time);
+    check(!calls.length, "request re-rendered the compiled query");
+    check(rows.length === 2, "expected two jobs: " + JSON.stringify(rows));
+    for (const [job, expected] of [
+      ["api", 3],
+      ["web", 5],
+    ] as const) {
+      const row = rows.find((s) => s.metric.job === job);
+      check(
+        row && Object.keys(row.metric).length === 1 && row.values.length === 61,
+        JSON.stringify(row),
+      );
+      for (const [index, [t, value]] of row.values.entries())
+        check(
+          t === time - 3600 + index * 60 && Number(value) === expected,
+          JSON.stringify([job, index, t, value]),
+        );
+    }
+    console.log(
+      "range",
+      dialect,
+      time - 3600,
+      time,
+      "61 points per job, api=3 web=5",
+    );
+    const single = await queryRange(url, query, time, time, 60);
+    check(
+      single.length === 2 &&
+        single.every((s) => s.values.length === 1 && s.values[0][0] === time),
+      "inclusive boundary",
+    );
+    for (const [start, step] of [
+      [time + 1, 60],
+      [time, 0],
+      [time, NaN],
+    ]) {
+      await queryRange(url, query, start, time, step).then(
+        () => {
+          throw new Error("bad interval accepted");
+        },
+        (e) => check(e instanceof RangeError, String(e)),
+      );
+    }
+    await queryRange(endpoint, query, time, time, 60).then(
+      () => {
+        throw new Error("vector accepted as matrix");
+      },
+      (e) => check(e instanceof TypeError, String(e)),
+    );
+  }
+  query.free();
+  rejects(() => query.build());
+  return combined;
 }
 
 export async function run(prom?: string, vm?: string, time?: number) {
@@ -217,11 +420,14 @@ export async function run(prom?: string, vm?: string, time?: number) {
         );
     }
     if (!isVM) await responseChecks(root);
+    const compiled = await rangeChecks(session, dialect, endpoint, time);
     other.close();
     session.close();
     session.close();
     rejects(() => root.build());
+    rejects(() => compiled.build());
     rejects(() => session.parse(saved));
+    rejects(() => session.compile(Q.fromMetric("cpu")));
     root.free();
   }
 }

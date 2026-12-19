@@ -7,6 +7,38 @@ Use Node 24, npm, Python 3, stable Rust, the `wasm32-unknown-unknown` target and
 `npm ci`, `npm run build` and `npm pack`. Install the resulting file from your app
 with `npm install /path/to/metricraft-sdk-0.0.0-dev.tgz`.
 
+## Build a range query
+
+Group production traffic by job. Each minute in the last hour, compute the five-minute request rate for each instance, then sum those rates. Set the URL to your Prometheus-compatible range endpoint.
+
+```ts
+import { open, QueryBuilder as Q, queryRange } from "@metricraft/sdk";
+
+const requests = Q.fromMetric("http_requests_total")
+  .whereEq("env", "prod")
+  .whereRegex("job", "api|web")
+  .rate("5m")
+  .sum({ by: ["job"] });
+
+const session = await open("promql");
+try {
+  const query = session.compile(requests);
+  console.log(query.build());
+  const url = "http://127.0.0.1:9090/api/v1/query_range";
+  console.log(await queryRange(url, query));
+} finally {
+  session.close();
+}
+```
+
+The builder records immutable steps. Reuse a branch with
+`requests.div(2).add(requests).gt(1)`. Each distinct step is encoded once per
+compile, including shared branches. One WASM operation builds the Rust graph
+and returns its handle and rendered text. The client reuses that text.
+A compiled query supports the same edits as a parsed one.
+
+## Edit a saved query
+
 ```ts
 import { open, instantQuery } from "@metricraft/sdk";
 
@@ -30,7 +62,7 @@ For MetricsQL use `open("metricsql")`. With
 `WITH (factor=2, floor=50) sum by (job) (mc_temperature{job="api"}) * factor > floor`
 the two binding values are at `[0]` and `[1]`. Paths are zero-based and sorted
 lexicographically against the original tree. The SDK accepts a complete query
-in the default grammar. Only float instant-vector responses are supported.
+in the default grammar. The clients read float vectors and matrices. Native histograms are unsupported.
 
 Keep each session short. All handles stay live until you call `free()` on them
 or `close()` on the session. Handles belong to one session. A failed batch
@@ -51,6 +83,12 @@ on the test backend.
   put Prometheus and promtool 3.17.0 on PATH, and point `VICTORIA_METRICS` at
   VictoriaMetrics 1.158.0 (default `victoria-metrics-prod`). Each backend should
   return 60 for the saved rule and 90 after both edits.
+  Each range response must contain only api (3/s) and web (5/s), with 61
+  samples per job at identical one-minute timestamps.
+- For the full local matrix, put Bun and Deno on PATH and run
+  `node node_modules/playwright-core/cli.js install firefox webkit`, then
+  `npm run test:matrix`. This installs the same archive into six clean apps
+  for Node, Bun, Chrome, Deno, Firefox and WebKit. Deno is a smoke target.
 - The harness counts WASM function calls for each phase separately, including
   the binding helpers for memory and stack management. It does not read the UI.
 - With the documentation preview running, use `node tests/docs.mjs http://127.0.0.1:4321/metricraft/` to check SDK navigation and legacy links in Chrome.

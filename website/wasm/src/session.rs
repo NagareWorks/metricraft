@@ -44,6 +44,15 @@ impl NativeSession {
         Ok(self.keep(query)?)
     }
 
+    /// Strict rendering validates the finished graph. Return the text with
+    /// its handle so the first request needs no second render or FFI call.
+    pub fn compile(&mut self, plan: &str) -> Result<Vec<JsValue>, JsError> {
+        let query = NativeQuery::from_plan(plan).map_err(|e| JsError::new(&e))?;
+        let text = query.build(self.vm, "{}")?;
+        let id = self.keep(query)?;
+        Ok(vec![id.into(), text.into()])
+    }
+
     pub fn build(&self, id: u32) -> Result<String, JsError> {
         self.get(id)?.build(self.vm, "{}")
     }

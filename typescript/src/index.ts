@@ -1,4 +1,6 @@
 import init, { NativeSession } from "./builder.js";
+import { QueryBuilder, encode } from "./dsl.js";
+export { QueryBuilder };
 
 export type Dialect = "promql" | "metricsql";
 
@@ -17,6 +19,7 @@ export interface Query {
 
 export interface Session {
   parse(text: string): Query;
+  compile(builder: QueryBuilder): Query;
   close(): void;
 }
 
@@ -74,6 +77,7 @@ export async function open(dialect: Dialect): Promise<Session> {
 
   // The private field brand belongs to this session, even for two sessions
   // of the same dialect. IDs never escape through the public interface.
+  let rendered = new WeakMap<Query, string>();
   const owner = Symbol();
   class Handle implements Query {
     #id: number;
@@ -91,7 +95,9 @@ export async function open(dialect: Dialect): Promise<Session> {
     }
 
     build() {
-      return live().build(Handle.#read(this));
+      const session = live();
+      const id = Handle.#read(this);
+      return rendered.get(this) ?? session.build(id);
     }
 
     atPath(path: readonly number[]): Query {
@@ -129,6 +135,7 @@ export async function open(dialect: Dialect): Promise<Session> {
 
     free() {
       if (this.#id) store?.release(this.#id);
+      rendered.delete(this);
       this.#id = 0;
     }
   }
@@ -149,7 +156,14 @@ export async function open(dialect: Dialect): Promise<Session> {
         throw new ParseError(message, kind, start, end);
       }
     },
+    compile(builder: QueryBuilder) {
+      const [id, text] = live().compile(encode(builder));
+      const handle = new Handle(owner, id);
+      rendered.set(handle, text);
+      return handle;
+    },
     close() {
+      rendered = new WeakMap();
       store?.free();
       store = undefined;
     },
@@ -170,6 +184,45 @@ function isFloat(value: unknown) {
   );
 }
 
+export interface Series {
+  metric: Record<string, string>;
+  values: [number, string][];
+}
+
+function labels(metric: unknown) {
+  return (
+    !!metric &&
+    typeof metric === "object" &&
+    !Array.isArray(metric) &&
+    Object.values(metric).every((v) => typeof v === "string")
+  );
+}
+function sample(value: unknown) {
+  return (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    Number.isFinite(value[0]) &&
+    isFloat(value[1])
+  );
+}
+
+async function execute(url: URL, type: "vector" | "matrix") {
+  const response = await fetch(url);
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error("Query failed: HTTP " + response.status);
+  }
+  const { status, data, error } = await response.json();
+  if (status !== "success") throw new Error(error || "Backend query failed");
+  if (data?.resultType !== type || !Array.isArray(data.result))
+    throw new TypeError(
+      type === "vector"
+        ? "Expected an instant vector"
+        : "Expected a range matrix",
+    );
+  return data.result;
+}
+
 /** Evaluate a float-vector expression at a Prometheus-compatible instant endpoint. */
 export async function instantQuery(
   endpoint: string | URL,
@@ -182,27 +235,48 @@ export async function instantQuery(
     if (!Number.isFinite(time)) throw new TypeError("Expected Unix seconds");
     url.searchParams.set("time", String(time));
   }
-  const response = await fetch(url);
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw new Error("Query failed: HTTP " + response.status);
-  }
-  const { status, data, error } = await response.json();
-  if (status !== "success") throw new Error(error || "Backend query failed");
-  if (data?.resultType !== "vector" || !Array.isArray(data.result))
-    throw new TypeError("Expected an instant vector");
-  for (const { metric, value } of data.result) {
-    if (
-      !metric ||
-      typeof metric !== "object" ||
-      Array.isArray(metric) ||
-      !Object.values(metric).every((v) => typeof v === "string") ||
-      !Array.isArray(value) ||
-      value.length !== 2 ||
-      !Number.isFinite(value[0]) ||
-      !isFloat(value[1])
-    )
+  const result = await execute(url, "vector");
+  for (const { metric, value } of result) {
+    if (!labels(metric) || !sample(value))
       throw new TypeError("Expected float vector samples");
   }
-  return data.result;
+  return result;
+}
+
+/** Evaluate a range of float samples at a Prometheus-compatible query_range endpoint. */
+export async function queryRange(
+  endpoint: string | URL,
+  query: Query,
+  start?: number,
+  end?: number,
+  step?: number | string,
+): Promise<Series[]> {
+  if (end === undefined) end = Math.floor(Date.now() / 1000);
+  if (start === undefined) start = end - 3600;
+  if (step === undefined) step = "1m";
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end)
+    throw new RangeError("Expected finite Unix seconds with start <= end");
+  if (
+    typeof step === "number"
+      ? !Number.isFinite(step) || step <= 0
+      : typeof step !== "string" || !step.trim()
+  )
+    throw new RangeError("Expected positive seconds or a step duration");
+  const url = new URL(endpoint);
+  url.searchParams.set("query", query.build());
+  url.searchParams.set("start", String(start));
+  url.searchParams.set("end", String(end));
+  url.searchParams.set("step", String(step));
+  const result = await execute(url, "matrix");
+  for (const { metric, values, histograms } of result) {
+    if (histograms !== undefined || !labels(metric) || !Array.isArray(values))
+      throw new TypeError("Expected float series");
+    let previous = -Infinity;
+    for (const value of values) {
+      if (!sample(value) || value[0] <= previous)
+        throw new TypeError("Expected ordered float samples");
+      previous = value[0];
+    }
+  }
+  return result;
 }

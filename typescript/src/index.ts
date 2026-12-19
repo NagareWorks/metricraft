@@ -11,16 +11,93 @@ export interface Edit {
   readonly replacement: Query;
 }
 
+export type Validation = "strict" | "source";
+export interface NodeFilter {
+  readonly kind?: string;
+  readonly valueType?: "instant" | "scalar" | "range" | "string" | "tuple";
+  readonly name?: string;
+  readonly within?: readonly number[];
+}
+export interface PositionMap {
+  readonly source: string;
+  readonly positions: readonly {
+    kind: string;
+    offset_bytes: number;
+    length_bytes: number;
+  }[];
+}
+
+function sourceMode(validation: Validation | undefined) {
+  if (validation === undefined || validation === "strict") return false;
+  if (validation !== "source")
+    throw new TypeError("Expected strict or source validation");
+  return true;
+}
+
+function filterJSON(filter: NodeFilter) {
+  if (!filter || typeof filter !== "object")
+    throw new TypeError("Expected a node filter");
+  const proto = Object.getPrototypeOf(filter);
+  if (
+    (proto !== Object.prototype && proto !== null) ||
+    Reflect.ownKeys(filter).some(
+      (k) =>
+        typeof k !== "string" ||
+        !["kind", "name", "valueType", "within"].includes(k),
+    )
+  )
+    throw new TypeError("Expected a node filter");
+  const { kind, name, valueType, within } = filter;
+  const path: number[] = [];
+  if (within !== undefined) appendPath(path, within);
+  for (const s of [kind, name, valueType])
+    if (
+      s !== undefined &&
+      (typeof s !== "string" ||
+        s.length > 1048576 ||
+        /[\uD800-\uDFFF]/u.test(s))
+    )
+      throw new TypeError("Invalid node filter");
+  if (
+    valueType !== undefined &&
+    !["instant", "scalar", "range", "string", "tuple"].includes(valueType)
+  )
+    throw new TypeError("Unknown value type");
+  return JSON.stringify({ kind, name, valueType, within: path });
+}
+
 export interface Query {
+  nodeKind(): string;
+  valueType(): string;
+  children(): readonly Query[];
+  fields(): Readonly<Record<string, unknown>>;
+  analyze(): Readonly<Record<string, unknown>>;
+  toDebugJSON(): string;
+  positions(): PositionMap;
+  find(filter: NodeFilter): readonly (readonly number[])[];
+  rewrite(
+    filter: NodeFilter,
+    replacement: Query,
+    allMatches?: boolean,
+    validation?: Validation,
+  ): Query;
+  replaceAt(
+    path: readonly number[],
+    replacement: Query,
+    validation?: Validation,
+  ): Query;
+  renderSource(): string;
+  resolve(): Query;
   build(): string;
   atPath(path: readonly number[]): Query;
   sharesNode(other: Query): boolean;
-  replaceMany(edits: readonly Edit[]): Query;
+  replaceMany(edits: readonly Edit[], validation?: Validation): Query;
   free(): void;
 }
 
 export interface Session {
   parse(text: string): Query;
+  parseSource(text: string): Query;
   compile(builder: QueryBuilder): Query;
   close(): void;
 }
@@ -66,6 +143,12 @@ export type Feature =
   | "promql-binop-fill-modifiers";
 
 export interface SessionOptions {
+  readonly maxInputBytes?: number;
+  readonly maxTokens?: number;
+  readonly maxDepth?: number;
+  readonly maxWork?: number;
+  readonly maxExpandedNodes?: number;
+  readonly maxOutputBytes?: number;
   readonly features?: readonly Feature[];
 }
 
@@ -94,7 +177,23 @@ function optionsJSON(options: SessionOptions | undefined): string {
         throw new TypeError("Unknown query feature");
     }
   }
-  return JSON.stringify({ flags });
+  const limits = {
+    maxInputBytes: 1048576,
+    maxTokens: 100000,
+    maxDepth: 128,
+    maxWork: 1000000,
+    maxExpandedNodes: 100000,
+    maxOutputBytes: 1048576,
+  };
+  const values: Record<string, number> = { flags };
+  for (const key of Object.keys(limits) as (keyof typeof limits)[]) {
+    const value = options?.[key];
+    if (value === undefined) continue;
+    if (!Number.isInteger(value) || value < 1 || value > limits[key])
+      throw new RangeError("Invalid " + key);
+    values[key] = value;
+  }
+  return JSON.stringify(values);
 }
 
 /** Start a short-lived editing session with an explicit, fixed dialect. */
@@ -138,6 +237,75 @@ export async function open(
       return query.#id;
     }
 
+    nodeKind() {
+      return live().node_kind(Handle.#read(this));
+    }
+    valueType() {
+      return live().value_type(Handle.#read(this));
+    }
+    children() {
+      return Array.from(
+        live().children(Handle.#read(this)),
+        (id) => new Handle(owner, id),
+      );
+    }
+    fields() {
+      return JSON.parse(live().fields(Handle.#read(this)));
+    }
+    analyze() {
+      return JSON.parse(live().inspect(Handle.#read(this), true));
+    }
+    toDebugJSON() {
+      return live().inspect(Handle.#read(this), false);
+    }
+    positions(): PositionMap {
+      return JSON.parse(live().positions(Handle.#read(this)));
+    }
+    find(filter: NodeFilter) {
+      const json = filterJSON(filter);
+      const flat = live().find(Handle.#read(this), json);
+      const paths: number[][] = [];
+      for (let i = 0; i < flat.length; ) {
+        const count = flat[i++];
+        paths.push(Array.from(flat.subarray(i, i + count)));
+        i += count;
+      }
+      return paths;
+    }
+    rewrite(
+      filter: NodeFilter,
+      replacement: Query,
+      allMatches = false,
+      validation?: Validation,
+    ): Query {
+      if (typeof allMatches !== "boolean")
+        throw new TypeError("Expected a boolean");
+      const json = filterJSON(filter);
+      return new Handle(
+        owner,
+        live().rewrite(
+          Handle.#read(this),
+          json,
+          Handle.#read(replacement),
+          allMatches,
+          sourceMode(validation),
+        ),
+      );
+    }
+    replaceAt(
+      path: readonly number[],
+      replacement: Query,
+      validation?: Validation,
+    ): Query {
+      return this.replaceMany([{ path, replacement }], validation);
+    }
+    renderSource() {
+      return live().render_source(Handle.#read(this));
+    }
+    resolve() {
+      return new Handle(owner, live().resolve(Handle.#read(this)));
+    }
+
     build() {
       const session = live();
       const id = Handle.#read(this);
@@ -157,7 +325,7 @@ export async function open(
       return live().shares_node(Handle.#read(this), Handle.#read(other));
     }
 
-    replaceMany(edits: readonly Edit[]): Query {
+    replaceMany(edits: readonly Edit[], validation?: Validation): Query {
       if (!Array.isArray(edits)) throw new TypeError("Expected an edit array");
       const count = edits.length;
       if (count > 100_000) throw new RangeError("Too many edits");
@@ -173,7 +341,11 @@ export async function open(
       }
       return new Handle(
         owner,
-        live().replace_many(Handle.#read(this), new Uint32Array(words)),
+        live().replace_many(
+          Handle.#read(this),
+          new Uint32Array(words),
+          sourceMode(validation),
+        ),
       );
     }
 
@@ -184,21 +356,27 @@ export async function open(
     }
   }
 
+  function readQuery(text: string, source: boolean) {
+    if (typeof text !== "string")
+      throw new TypeError("Expected a query string");
+    if (text.length > 1_048_576)
+      throw new ParseError("Input byte limit exceeded", "limit", 0, 0);
+    if (/[\uD800-\uDFFF]/u.test(text))
+      throw new TypeError("Expected a well-formed query string");
+    try {
+      return new Handle(owner, live().parse(text, source));
+    } catch (error) {
+      if (typeof error !== "string") throw error;
+      const { message, kind, start, end } = JSON.parse(error);
+      throw new ParseError(message, kind, start, end);
+    }
+  }
   return {
     parse(text: string) {
-      if (typeof text !== "string")
-        throw new TypeError("Expected a query string");
-      if (text.length > 1_048_576)
-        throw new ParseError("Input byte limit exceeded", "limit", 0, 0);
-      if (/[\uD800-\uDFFF]/u.test(text))
-        throw new TypeError("Expected a well-formed query string");
-      try {
-        return new Handle(owner, live().parse(text));
-      } catch (error) {
-        if (typeof error !== "string") throw error;
-        const { message, kind, start, end } = JSON.parse(error);
-        throw new ParseError(message, kind, start, end);
-      }
+      return readQuery(text, false);
+    },
+    parseSource(text: string) {
+      return readQuery(text, true);
     },
     compile(builder: QueryBuilder) {
       const [id, text] = live().compile(encode(builder));

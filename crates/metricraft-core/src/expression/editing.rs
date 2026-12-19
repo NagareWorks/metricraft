@@ -9,6 +9,15 @@ impl Expr {
         super::diagnostics::name(&self.0.kind)
     }
 
+    /// Exact names for occurrence filters. Do not render or serialize descendants.
+    pub fn node_name(&self) -> Option<&str> {
+        match &self.0.kind {
+            Kind::Selector(selector) => Some(&selector.name),
+            Kind::Call(name, _) | Kind::Aggregate(name, ..) => Some(name),
+            _ => None,
+        }
+    }
+
     pub fn value_type(&self) -> &'static str {
         match self.0.ty {
             super::Type::Scalar => "scalar",
@@ -19,42 +28,74 @@ impl Expr {
         }
     }
 
-    /// Ordered expression children, sharing their existing Arc allocations.
-    /// Selectors and literals are leaves. Metadata (labels/durations) is not a child.
-    /// WITH children are binding values in declaration order, followed by its body.
-    pub fn children(&self) -> Vec<Self> {
-        match &self.0.kind {
-            Kind::Template(t) => t.children().into_iter().cloned().collect(),
-            Kind::Extra(e) => e.children().into_iter().cloned().collect(),
-            Kind::Call(_, c) | Kind::Aggregate(_, c, ..) | Kind::Tuple(c) => c.clone(),
-            Kind::Binary(b) => {
-                let mut children = vec![b.lhs.clone(), b.rhs.clone()];
-                children.extend(b.prefix_expr().cloned());
-                children
-            }
+    /// Borrow ordered expression children without allocating or cloning sibling handles.
+    /// WITH visits binding values in declaration order, followed by its body.
+    /// Metadata (labels and literal durations) is not a child.
+    pub fn child_refs(&self) -> impl ExactSizeIterator<Item = &Self> + DoubleEndedIterator {
+        enum Edges<'a> {
+            Slice(&'a [Expr]),
+            With(&'a [(String, Expr)], &'a Expr),
+            Small([Option<&'a Expr>; 3]),
+        }
+        use Edges::*;
+        let edges = match &self.0.kind {
+            Kind::Template(Template::With(bindings, body)) => With(bindings, body),
+            Kind::Template(Template::Reference(_, args, _))
+            | Kind::Extra(Extra::Selectors(args, ..))
+            | Kind::Call(_, args)
+            | Kind::Aggregate(_, args, ..)
+            | Kind::Tuple(args) => Slice(args),
+            Kind::Binary(b) => Small([Some(&b.lhs), Some(&b.rhs), b.prefix_expr()]),
             Kind::Subquery {
                 child,
                 window,
                 step,
                 ..
             } => {
-                let mut out = vec![child.clone()];
-                out.extend(
-                    [window, step]
-                        .into_iter()
-                        .filter_map(|v| v.reference())
-                        .cloned(),
-                );
-                out
+                let (a, b) = (window.reference(), step.reference());
+                Small([Some(child), a.or(b), a.and(b)])
             }
-            Kind::Range(c, _)
+            Kind::Extra(Extra::Subquery(a, b, c, _)) => Small([Some(a), Some(b), c.as_ref()]),
+            Kind::Extra(
+                Extra::Matcher(a, _, _, b, ..)
+                | Extra::FilterRef(a, b, _)
+                | Extra::BoundRange(a, b)
+                | Extra::BoundOffset(a, b)
+                | Extra::BoundSelector(a, b)
+                | Extra::Range(a, b, _)
+                | Extra::At(a, b)
+                | Extra::Offset(a, b, _),
+            ) => Small([Some(a), Some(b), None]),
+            Kind::Template(Template::Definition(_, c))
+            | Kind::Extra(Extra::Suffix(c, _) | Extra::Limit(c, _))
+            | Kind::Range(c, _)
             | Kind::Unary(_, c)
             | Kind::Parenthesized(c)
             | Kind::KeepNames(c)
             | Kind::Offset(c, _)
-            | Kind::At(c, _) => vec![c.clone()],
-            _ => Vec::new(),
-        }
+            | Kind::At(c, _) => Small([Some(c), None, None]),
+            Kind::Extra(Extra::Duration(_) | Extra::TemplateNumber(..))
+            | Kind::Selector(_)
+            | Kind::Number(_)
+            | Kind::String(_)
+            | Kind::ByteString(_) => Slice(&[]),
+        };
+        let count = match edges {
+            Slice(args) => args.len(),
+            With(bindings, _) => bindings.len() + 1,
+            Small(items) => items.iter().flatten().count(),
+        };
+        // Range::nth skips to a requested index without visiting earlier siblings.
+        (0..count).map(move |i| match edges {
+            Slice(args) => &args[i],
+            With(bindings, body) => bindings.get(i).map_or(body, |(_, value)| value),
+            Small(items) => items[i].expect("packed child slots"),
+        })
+    }
+
+    /// Owning child handles share their existing Arc allocations.
+    pub fn children(&self) -> Vec<Self> {
+        self.child_refs().cloned().collect()
     }
 
     /// Read one occurrence. An empty path returns this expression's shared handle.
@@ -62,15 +103,14 @@ impl Expr {
         if path.len() > 1024 {
             return Err("AST path exceeds 1024 steps".into());
         }
-        let mut node = self.clone();
+        let mut node = self;
         for &index in path {
             node = node
-                .children()
-                .get(index)
-                .ok_or("AST child index out of range")?
-                .clone();
+                .child_refs()
+                .nth(index)
+                .ok_or("AST child index out of range")?;
         }
-        Ok(node)
+        Ok(node.clone())
     }
 
     /// Pointer identity, useful for checking persistent sharing (not semantic equality).

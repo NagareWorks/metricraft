@@ -8,7 +8,14 @@ import {
   queryRange,
   type Series,
 } from "@metricraft/sdk";
-import type { Dialect, Edit, Query, Sample, Session } from "@metricraft/sdk";
+import type {
+  Dialect,
+  Edit,
+  NodeFilter,
+  Query,
+  Sample,
+  Session,
+} from "@metricraft/sdk";
 
 function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
@@ -643,6 +650,138 @@ async function rangeChecks(
   return combined;
 }
 
+async function inspection(s: Session, other: Session, mode: Dialect) {
+  const parsed = ["up", "down"].map(s.parse);
+  check(
+    parsed.map((q) => q.build()).join() === "up,down",
+    "unbound unary parse",
+  );
+  for (const q of parsed) q.free();
+  const shared = Q.fromMetric("up");
+  const tree = s.compile(shared.add(shared).add(Q.fromMetric("tail")));
+  const original = tree.build();
+  const leaf = s.parse("ok");
+  const filter = {
+    kind: "selector",
+    name: "up",
+    valueType: "instant",
+  } as const;
+  const paths = measure("find", "nativesession_find", () => tree.find(filter));
+  check(
+    JSON.stringify(paths) === "[[0,0],[0,1]]",
+    "search lost a shared occurrence",
+  );
+  check(
+    JSON.stringify(tree.find({ ...filter, within: [0, 1] })) === "[[0,1]]",
+    "relative path",
+  );
+  const children = measure("children", "nativesession_children", () =>
+    tree.children(),
+  );
+  check(
+    children.length === 2 && children[1].fields().metric === "tail",
+    "children",
+  );
+  check(
+    children[0].nodeKind() === "binary" &&
+      children[0].valueType() === "instant",
+    "kind",
+  );
+  check(children[0].atPath([0]).sharesNode(children[0].atPath([1])), "shared");
+  check(
+    JSON.parse(tree.toDebugJSON()).nodes.length === 4 && tree.analyze().metrics,
+    "diagnostics",
+  );
+  const { source, positions } = tree.positions();
+  check(source === original && positions.length === 5, "positions");
+  const first = tree.rewrite(filter, leaf);
+  const all = measure("rewrite", "nativesession_rewrite", () =>
+    tree.rewrite(filter, leaf, true),
+  );
+  check(first.atPath(paths[1]).sharesNode(tree.atPath(paths[1])), "first only");
+  check(first.build() === tree.replaceAt(paths[0], leaf).build(), "one path");
+  check(
+    all.atPath([1]).sharesNode(children[1]) &&
+      paths.every((p) => all.atPath(p).sharesNode(leaf)),
+    "sharing",
+  );
+  check(
+    tree.rewrite({ kind: "binary" }, leaf, true).sharesNode(leaf),
+    "nested edit overlap",
+  );
+  check(tree.rewrite({ name: "missing" }, leaf).sharesNode(tree), "no-op");
+  check(s.parse(all.build()).build() === all.build(), "render after rewrite");
+  const number = s.parse("4");
+  rejects(() => tree.rewrite(filter, number, true));
+  rejects(() => tree.rewrite(filter, other.parse("x")), TypeError);
+  rejects(() => tree.find({ within: [10] }));
+  // @ts-expect-error an unrecognized property cannot silently rewrite the root
+  rejects(() => tree.rewrite({ metric: "up" }, leaf), TypeError);
+  for (const bad of [
+    new Map([["name", "up"]]),
+    new Date(),
+    { [Symbol()]: "up" },
+  ]) {
+    rejects(() => tree.find(bad as NodeFilter), TypeError);
+    rejects(() => tree.rewrite(bad as NodeFilter, leaf), TypeError);
+  }
+  const record = Object.assign(Object.create(null), filter);
+  check(tree.find(record).length === 2, "plain dictionary");
+  check(
+    tree.build() === original && number.build() === "4",
+    "failed rewrite changed input",
+  );
+  for (const child of children) child.free();
+  rejects(() => children[0].find({}));
+  const sourceQuery = "WITH (x=up) x";
+  if (mode === "metricsql") {
+    const q = s.parseSource(sourceQuery);
+    check(
+      q.renderSource().includes("WITH") && q.resolve().build().includes("up"),
+      "resolve template",
+    );
+    const updated = q.rewrite(filter, leaf, false, "source");
+    check(
+      updated.resolve().build().includes("ok") &&
+        q.renderSource().includes("up"),
+      "edit template",
+    );
+  } else {
+    rejects(() => tree.renderSource());
+    rejects(() => tree.resolve());
+    rejects(() => s.parseSource(sourceQuery));
+  }
+  const small = await open(mode, { maxWork: 3, maxInputBytes: 8 });
+  try {
+    rejects(() => small.parse("very_long_name"), ParseError);
+    const wide = small.compile(
+      Q.function("label_join", shared, "dst", ",", ...Array(2048).fill("src")),
+    );
+    check(
+      wide.find({ within: [2050], name: "missing" }).length === 0,
+      "indexed within",
+    );
+    rejects(() => wide.find({ name: "missing" }), Error, "maxWork");
+    check(wide.atPath([2050]).valueType() === "string", "last argument");
+    const bounded = small.compile(shared.add(shared));
+    rejects(() => bounded.find(filter), Error, "maxWork");
+    rejects(
+      () => bounded.rewrite(filter, small.compile(shared), true),
+      Error,
+      "maxWork",
+    );
+    check(!!bounded.build(), "search error consumed input");
+  } finally {
+    small.close();
+  }
+  await open(mode, { maxDepth: 129 }).then(
+    () => {
+      throw new Error("depth");
+    },
+    (e) => check(e instanceof RangeError, "limit"),
+  );
+}
+
 async function clientChecks(
   endpoint: string,
   dialect: Dialect,
@@ -1033,6 +1172,7 @@ export async function run(prom?: string, vm?: string, time?: number) {
   ] as const satisfies readonly Dialect[]) {
     const session: Session = await open(dialect);
     const other = await open(dialect);
+    await inspection(session, other, dialect);
     const isVM = dialect === "metricsql";
     const sum = 'sum by (job) (mc_temperature{job="api"})';
     const saved = isVM

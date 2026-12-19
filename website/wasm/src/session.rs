@@ -1,5 +1,6 @@
 //! One dialect and one handle namespace per SDK session. Handles never alias
 //! a later allocation, even after release. Only indices cross the ABI.
+mod inspection;
 use crate::query::{NativeEdits, NativeQuery};
 use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
@@ -41,8 +42,8 @@ impl NativeSession {
         }
     }
 
-    pub fn parse(&mut self, text: &str) -> Result<u32, JsValue> {
-        let query = NativeQuery::parse(text, self.vm, false, &self.options)?;
+    pub fn parse(&mut self, text: &str, source: bool) -> Result<u32, JsValue> {
+        let query = NativeQuery::parse(text, self.vm, source, &self.options)?;
         Ok(self.keep(query)?)
     }
 
@@ -69,7 +70,12 @@ impl NativeSession {
 
     /// Each record is [replacement handle, path length, ...child indices].
     /// Borrow all inputs and allocate an output handle only after validation.
-    pub fn replace_many(&mut self, root: u32, mut words: &[u32]) -> Result<u32, JsError> {
+    pub fn replace_many(
+        &mut self,
+        root: u32,
+        mut words: &[u32],
+        source: bool,
+    ) -> Result<u32, JsError> {
         let mut edits = NativeEdits::create(&self.options)?;
         while !words.is_empty() {
             let [id, depth, rest @ ..] = words else {
@@ -81,7 +87,7 @@ impl NativeSession {
             edits.add(path, self.get(*id)?)?;
             words = tail;
         }
-        let query = edits.apply(self.get(root)?, self.vm, false)?;
+        let query = edits.apply(self.get(root)?, self.vm, source)?;
         self.keep(query)
     }
 

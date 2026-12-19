@@ -43,18 +43,22 @@ try {
   await switchTo(page, "TypeScript");
   await page.reload();
   assert.equal(await selected(page), "TypeScript");
-  assert.equal(await page.locator("[data-api-entry]").count(), 103);
+  assert.equal(await page.locator("[data-api-entry]").count(), 119);
   await screenshot(page, "sdk");
   for (const [id, count] of [
     ["querybuilder-sum", 1],
     ["session-compile", 1],
+    ["session-parse", 1],
+    ["session-parsesource", 1],
     ["queryrange", 5],
     ["series", 2],
     ["databaseclient-query", 3],
     ["clientconfig", 8],
     ["querybuilder-function", 2],
     ["querybuilder-aggregate", 2],
-    ["sessionoptions", 1],
+    ["sessionoptions", 7],
+    ["query-rewrite", 4],
+    ["nodefilter", 4],
   ]) {
     assert.equal(await page.locator("#ts-" + id + " tbody tr").count(), count);
   }

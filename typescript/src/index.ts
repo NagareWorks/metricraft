@@ -1,3 +1,5 @@
+import { sample, labels } from "./samples.js";
+export * from "./client.js";
 import init, { NativeSession } from "./builder.js";
 import { QueryBuilder, encode } from "./dsl.js";
 export { QueryBuilder };
@@ -217,35 +219,9 @@ export interface Sample {
   value: [number, string];
 }
 
-function isFloat(value: unknown) {
-  if (typeof value !== "string") return false;
-  if (["NaN", "+Inf", "-Inf", "Inf"].includes(value)) return true;
-  return (
-    /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) &&
-    Number.isFinite(Number(value))
-  );
-}
-
 export interface Series {
   metric: Record<string, string>;
   values: [number, string][];
-}
-
-function labels(metric: unknown) {
-  return (
-    !!metric &&
-    typeof metric === "object" &&
-    !Array.isArray(metric) &&
-    Object.values(metric).every((v) => typeof v === "string")
-  );
-}
-function sample(value: unknown) {
-  return (
-    Array.isArray(value) &&
-    value.length === 2 &&
-    Number.isFinite(value[0]) &&
-    isFloat(value[1])
-  );
 }
 
 async function execute(url: URL, type: "vector" | "matrix") {

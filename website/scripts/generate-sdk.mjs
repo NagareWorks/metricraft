@@ -29,12 +29,16 @@ function declarations(module) {
   );
 }
 const file = declarations("index"),
+  client = declarations("client"),
   dsl = declarations("dsl");
 const text = (node) => node.getText();
 const names = new Set();
 
 function generate(locale) {
   const groups = new Map();
+  const clientTypes = new Set(
+    client.statements.filter((n) => n.name).map((n) => text(n.name)),
+  );
   const local = (pair) => {
     const value = pair?.[locale === "en" ? 0 : 1];
     assert.ok(value, "Missing SDK translation: " + pair);
@@ -71,12 +75,18 @@ function generate(locale) {
       source:
         group === "QueryBuilder" || name === "QueryBuilder"
           ? "typescript/src/dsl.ts"
-          : "typescript/src/index.ts",
+          : clientTypes.has(group === "SDK" ? name : group)
+            ? "typescript/src/client.ts"
+            : "typescript/src/index.ts",
     });
   }
   const call = (parent, fn, method, result) => {
     const prefix =
-      parent === "SDK" ? (fn === "ParseError" ? "new " : "") : parent + ".";
+      parent === "SDK"
+        ? ["ParseError", "BackendError"].includes(fn)
+          ? "new "
+          : ""
+        : parent + ".";
     const signature =
       prefix +
       fn +
@@ -86,9 +96,11 @@ function generate(locale) {
       result;
     add(parent, fn, signature, method.parameters, result);
   };
-  for (const node of file.statements) {
+  for (const node of [...file.statements, ...client.statements]) {
     if (ts.isImportDeclaration(node)) continue;
     if (ts.isExportDeclaration(node)) {
+      if (node.moduleSpecifier?.text === "./client.js" && !node.exportClause)
+        continue;
       assert.equal(text(node.exportClause), "{ QueryBuilder }");
       const builder = dsl.statements.find(ts.isClassDeclaration);
       assert.equal(text(builder.name), "QueryBuilder");
@@ -105,7 +117,9 @@ function generate(locale) {
       call("SDK", name, constructor, name);
       assert.deepEqual(
         node.members.filter(ts.isPropertyDeclaration).map((m) => text(m.name)),
-        ["kind", "start", "end"],
+        name === "BackendError"
+          ? ["status", "errorType"]
+          : ["kind", "start", "end"],
       );
     } else if (ts.isTypeAliasDeclaration(node)) {
       add("SDK", name, text(node).replace(/^export |;$/g, ""), [], "", true);

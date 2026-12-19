@@ -28,10 +28,30 @@ def test_promql_selector_modifiers_survive_path_edits(query, path, expected):
 def test_promql_zero_offset_only_normalizes_when_needed():
     assert Q.parse("up offset 0s").build("promql") == "up offset 0"
     assert Q.parse("up offset 0s[5m]").build("promql") == "up[5m]"
+
+
+@pytest.mark.parametrize("modifier", ["anchored", "smoothed"])
+def test_promql_instant_selector_suffix_matches_parser_and_preserves_sharing(modifier):
+    base = Q.from_metric("up")
+    suffix = getattr(base, modifier)()
+    assert suffix.at_path([0]).shares_node(base)
+    original = suffix.offset("1m") + Q.from_metric("down")
+    text = original.build("promql")
+    parsed = Q.parse(f"up offset 1m {modifier} + down")
+    assert parsed.build("promql") == text
+    for query in (original, parsed):
+        changed = query.replace_at([0, 0, 0], Q.from_metric("other"), "promql")
+        assert changed.build("promql") == f"(other {modifier} offset 1m + down)"
+        assert changed.at_path([1]).shares_node(query.at_path([1]))
+        assert query.build("promql") == text
+        with pytest.raises(ValueError):
+            query.build("metricsql")
     with pytest.raises(ValueError):
-        Q.from_metric("up").anchored()
-    with pytest.raises(ValueError):
-        Q.parse("up anchored").build("metricsql")
+        Q.parse(f"up {modifier}", "metricsql")
+    for invalid in (base.sum(), base.subquery("5m"), Q.from_scalar(1)):
+        with pytest.raises(ValueError):
+            getattr(invalid, modifier)()
+    assert base.build("promql") == "up"
 
 
 def test_promql_literal_nan_offset_stays_literal_after_an_edit():

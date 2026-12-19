@@ -842,11 +842,10 @@ pub(super) fn apply(op: &str, args: &[Expr], parsed: Option<Mode>) -> Result<Exp
         ),
         "anchored" | "smoothed"
             if args.len() == 1
-                && (matches!(
+                && matches!(
                     source.0.kind,
-                    Kind::Range(..) | Kind::Extra(Extra::Range(..))
-                ) || (op == "smoothed" || parsed == Some(Mode::PromQl))
-                    && matches!(source.0.kind, Kind::Selector(_))) =>
+                    Kind::Selector(_) | Kind::Range(..) | Kind::Extra(Extra::Range(..))
+                ) =>
         {
             (
                 Extra::Suffix(

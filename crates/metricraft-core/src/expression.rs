@@ -329,6 +329,14 @@ impl Expr {
             required_mode,
         }))
     }
+    /// Construct a catalog aggregation without exposing the general operation dispatcher.
+    pub fn aggregate(name: &str, args: &[Expr]) -> Result<Self> {
+        if !aggregation::is_name(name) {
+            return Err("unsupported aggregation".into());
+        }
+        aggregation::construct(name, args, None)
+    }
+
     /// Validated operation boundary shared by native language bindings.
     /// `a` and `b` are data fields, never raw query fragments.
     pub fn apply(op: &str, a: &str, b: &str, args: &[Expr]) -> Result<Self> {

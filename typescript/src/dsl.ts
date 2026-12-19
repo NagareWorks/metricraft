@@ -26,6 +26,87 @@ export class QueryBuilder {
     return new QueryBuilder(owner, "metric", text(name));
   }
 
+  static fromScalar(value: number): QueryBuilder {
+    if (!Number.isFinite(value))
+      throw new TypeError("Expected a finite number");
+    return new QueryBuilder(
+      owner,
+      "number",
+      Object.is(value, -0) ? "-0" : String(value),
+    );
+  }
+
+  static fromNumericLiteral(value: string): QueryBuilder {
+    return new QueryBuilder(owner, "numeric_literal", text(value));
+  }
+  static fromDuration(value: string): QueryBuilder {
+    return new QueryBuilder(owner, "duration_literal", text(value));
+  }
+
+  static fromString(value: string): QueryBuilder {
+    return new QueryBuilder(owner, "string", text(value));
+  }
+
+  static fromLabels(labels: Readonly<Record<string, string>>): QueryBuilder {
+    if (!labels || typeof labels !== "object" || Array.isArray(labels))
+      throw new TypeError("Expected a label record");
+    const fields = Object.entries(labels).flatMap(([name, value]) => [
+      QueryBuilder.fromString(name),
+      QueryBuilder.fromString(value),
+    ]);
+    return new QueryBuilder(owner, "selector", "", "", fields);
+  }
+
+  static #input(value: QueryBuilder | string | number): QueryBuilder {
+    if (typeof value === "string") return QueryBuilder.fromString(value);
+    if (typeof value === "number") return QueryBuilder.fromScalar(value);
+    if (!steps.has(value))
+      throw new TypeError("Expected a builder, number or string");
+    return value;
+  }
+
+  static fromTuple(
+    ...values: (QueryBuilder | string | number)[]
+  ): QueryBuilder {
+    return new QueryBuilder(
+      owner,
+      "tuple",
+      "",
+      "",
+      values.map(QueryBuilder.#input),
+    );
+  }
+
+  static function(
+    name: string,
+    ...args: (QueryBuilder | string | number)[]
+  ): QueryBuilder {
+    return new QueryBuilder(
+      owner,
+      "call",
+      text(name),
+      "",
+      args.map(QueryBuilder.#input),
+    );
+  }
+
+  static aggregate(
+    name: string,
+    ...args: (QueryBuilder | string | number)[]
+  ): QueryBuilder {
+    return new QueryBuilder(
+      owner,
+      "aggregate",
+      text(name),
+      "",
+      args.map(QueryBuilder.#input),
+    );
+  }
+
+  range(window: string): QueryBuilder {
+    return new QueryBuilder(owner, "range", text(window), "", [this]);
+  }
+
   #matcher(op: string, label: string, value: string | null): QueryBuilder {
     return new QueryBuilder(
       owner,
@@ -53,11 +134,10 @@ export class QueryBuilder {
   }
 
   rate(window?: string): QueryBuilder {
-    const input =
-      window === undefined
-        ? this
-        : new QueryBuilder(owner, "range", text(window), "", [this]);
-    return new QueryBuilder(owner, "rate", "", "", [input]);
+    return QueryBuilder.function(
+      "rate",
+      window === undefined ? this : this.range(window),
+    );
   }
 
   sum(
@@ -65,7 +145,7 @@ export class QueryBuilder {
       | { readonly by: readonly string[]; readonly without?: never }
       | { readonly without: readonly string[]; readonly by?: never },
   ): QueryBuilder {
-    const total = new QueryBuilder(owner, "sum", "", "", [this]);
+    const total = QueryBuilder.aggregate("sum", this);
     if (group === undefined) return total;
     const keys = Object.keys(group);
     const op = keys[0];
@@ -73,24 +153,27 @@ export class QueryBuilder {
       throw new TypeError("Choose by or without");
     const labels = group[op];
     if (!Array.isArray(labels)) throw new TypeError("Expected grouping labels");
+    return total.#group(op, labels);
+  }
+
+  by(...labels: string[]): QueryBuilder {
+    return this.#group("by", labels);
+  }
+  without(...labels: string[]): QueryBuilder {
+    return this.#group("without", labels);
+  }
+
+  #group(op: string, labels: readonly string[]): QueryBuilder {
     const count = labels.length;
     if (count > maxNodes) throw new RangeError("Too many grouping labels");
-    const children = [total];
+    const children: QueryBuilder[] = [this];
     for (let i = 0; i < count; i++)
-      children.push(new QueryBuilder(owner, "string", text(labels[i])));
+      children.push(QueryBuilder.fromString(labels[i]));
     return new QueryBuilder(owner, op, "", "", children);
   }
 
   #binary(op: string, other: number | QueryBuilder): QueryBuilder {
-    if (typeof other === "number") {
-      if (!Number.isFinite(other))
-        throw new TypeError("Expected a finite number");
-      other = new QueryBuilder(
-        owner,
-        "number",
-        Object.is(other, -0) ? "-0" : String(other),
-      );
-    }
+    if (typeof other === "number") other = QueryBuilder.fromScalar(other);
     if (!steps.has(other))
       throw new TypeError("Expected a finite number or QueryBuilder");
     return new QueryBuilder(owner, op, "", "", [this, other]);

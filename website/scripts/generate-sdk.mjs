@@ -49,7 +49,8 @@ function generate(locale) {
       const name = text(p.name);
       return {
         name,
-        display: name + (p.questionToken ? "?" : ""),
+        display:
+          (p.dotDotDotToken ? "..." : "") + name + (p.questionToken ? "?" : ""),
         type: text(p.type),
         default: p.questionToken ? local(doc.defaults[name]) : null,
         description: local(doc.params[name]),

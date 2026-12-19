@@ -26,6 +26,9 @@
   "files": [
     "README.md",
     "dist/LICENSE",
+    "dist/client.js",
+    "dist/client.d.ts",
+    "dist/samples.js",
     "dist/index.js",
     "dist/index.d.ts",
     "dist/dsl.js",

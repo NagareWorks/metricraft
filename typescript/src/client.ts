@@ -1,0 +1,482 @@
+import type { Dialect, Query, Sample, Series } from "./index.js";
+import { isFloat, labels, sample } from "./samples.js";
+
+export type Timestamp = number | Date | string;
+
+export interface ClientConfig {
+  readonly dialect: Dialect;
+  readonly url: string | URL;
+  readonly accountId?: number;
+  readonly defaultStep?: number | string;
+  readonly timeoutMs?: number;
+  readonly maxResponseBytes?: number;
+  readonly headers?: RequestInit["headers"];
+  readonly fetch?: typeof fetch;
+}
+
+export interface QueryOptions {
+  readonly timeout?: string;
+  readonly step?: number | string;
+  readonly limit?: number;
+  readonly accountId?: number;
+  readonly signal?: AbortSignal;
+  readonly customParams?: Readonly<Record<string, string | readonly string[]>>;
+  readonly extraLabel?:
+    | string
+    | readonly string[]
+    | Readonly<Record<string, string>>;
+  readonly extraFilters?: string | readonly string[];
+  readonly roundDigits?: number;
+  readonly nocache?: boolean;
+  readonly trace?: boolean;
+}
+
+export interface Histogram {
+  readonly count: string;
+  readonly sum: string;
+  readonly buckets?: readonly (readonly [number, string, string, string])[];
+}
+
+export type QueryData =
+  | { resultType: "scalar" | "string"; result: [number, string] }
+  | {
+      resultType: "vector";
+      result: (
+        | Sample
+        | { metric: Record<string, string>; histogram: [number, Histogram] }
+      )[];
+    }
+  | {
+      resultType: "matrix";
+      result: (
+        | Series
+        | {
+            metric: Record<string, string>;
+            values?: [number, string][];
+            histograms: [number, Histogram][];
+          }
+      )[];
+    };
+
+export interface QueryResult {
+  readonly status: "success";
+  readonly data: QueryData;
+  readonly warnings?: readonly string[];
+  readonly infos?: readonly string[];
+  readonly isPartial?: boolean;
+  readonly stats?: Readonly<Record<string, unknown>>;
+  readonly trace?: unknown;
+}
+
+export interface DatabaseClient {
+  query(
+    query: Query | string,
+    time?: Timestamp,
+    options?: QueryOptions,
+  ): Promise<QueryResult>;
+  queryRange(
+    query: Query | string,
+    start?: Timestamp,
+    end?: Timestamp,
+    options?: QueryOptions,
+  ): Promise<QueryResult>;
+  close(): void;
+  isClosed(): boolean;
+}
+
+export class BackendError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly errorType?: string | undefined,
+  ) {
+    super(message);
+    this.name = "BackendError";
+  }
+}
+
+function object(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+function histogram(value: unknown) {
+  if (
+    !Array.isArray(value) ||
+    value.length !== 2 ||
+    !Number.isFinite(value[0]) ||
+    !object(value[1])
+  )
+    return false;
+  const { count, sum, buckets } = value[1];
+  return (
+    isFloat(count) &&
+    isFloat(sum) &&
+    (buckets === undefined ||
+      (Array.isArray(buckets) &&
+        buckets.every(
+          (b) =>
+            Array.isArray(b) &&
+            b.length === 4 &&
+            [0, 1, 2, 3].includes(b[0]) &&
+            b.slice(1).every(isFloat),
+        )))
+  );
+}
+function ordered(
+  values: unknown,
+  valid: (v: unknown) => boolean,
+): values is [number, unknown][] {
+  return (
+    Array.isArray(values) &&
+    values.every((v, i) => valid(v) && (!i || v[0] > values[i - 1][0]))
+  );
+}
+// Each array is strictly ordered. A timestamp must have exactly one sample type.
+function disjoint(
+  values: [number, unknown][],
+  histograms: [number, unknown][],
+) {
+  let j = 0;
+  for (const [time] of values) {
+    while (j < histograms.length && histograms[j][0] < time) j++;
+    if (j === histograms.length) return true;
+    if (histograms[j][0] === time) return false;
+  }
+  return true;
+}
+function validData(data: unknown, range: boolean) {
+  if (!object(data)) return false;
+  const { resultType, result } = data;
+  if (range && resultType !== "matrix") return false;
+  switch (resultType) {
+    case "scalar":
+      return sample(result);
+    case "string":
+      return (
+        Array.isArray(result) &&
+        result.length === 2 &&
+        Number.isFinite(result[0]) &&
+        typeof result[1] === "string"
+      );
+    case "vector":
+      return (
+        Array.isArray(result) &&
+        result.every(
+          (v) =>
+            object(v) &&
+            labels(v.metric) &&
+            (v.histogram === undefined
+              ? sample(v.value)
+              : v.value === undefined && histogram(v.histogram)),
+        )
+      );
+    case "matrix":
+      return (
+        Array.isArray(result) &&
+        result.every(
+          (v) =>
+            object(v) &&
+            labels(v.metric) &&
+            (v.values !== undefined || v.histograms !== undefined) &&
+            (v.values === undefined || ordered(v.values, sample)) &&
+            (v.histograms === undefined || ordered(v.histograms, histogram)) &&
+            (v.values === undefined ||
+              v.histograms === undefined ||
+              disjoint(v.values, v.histograms)),
+        )
+      );
+    default:
+      return false;
+  }
+}
+
+function timestamp(value: Timestamp) {
+  if (typeof value === "string" && value.trim()) return value;
+  if (value instanceof Date && Number.isFinite(value.getTime()))
+    return String(value.getTime() / 1000);
+  if (typeof value !== "number" || !Number.isFinite(value))
+    throw new TypeError("Invalid timestamp");
+  return String(Math.abs(value) > 1e10 ? value / 1000 : value);
+}
+// Compute bounds from wire values without applying the browser's time zone.
+// VM v1.158.0 lib/timeutil/time.go scales integer epochs by int64 nanosecond
+// capacity. A bare four-digit string is a calendar year on that server.
+function absolute(time: string, dialect: Dialect) {
+  const n = Number(time);
+  if (Number.isFinite(n)) {
+    if (dialect === "promql") return n;
+    if (n < 0 || /^\d{4}$/.test(time)) return NaN;
+    if (n < 9223372037) return n;
+    if (n < 9223372036855) return n / 1e3;
+    return n < 9223372036854776 ? n / 1e6 : n / 1e9;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(time)) return NaN;
+  return Date.parse(time) / 1000;
+}
+function encodeSeconds(text: string, dialect: Dialect) {
+  if (dialect !== "metricsql") return text;
+  const seconds = Number(text);
+  // VM treats negatives as relative and rescales large numbers to smaller units.
+  if (seconds < 0 || seconds > 9_223_372_036.854)
+    throw new RangeError(
+      "Timestamp outside VictoriaMetrics Unix seconds range",
+    );
+  if (seconds < 0.001) return "0";
+  // VM tries to parse any four characters (even 1.25) as a calendar year.
+  if (text.length === 4) return text + (text.includes(".") ? "0" : ".0");
+  return text;
+}
+function wireTime(value: Timestamp, dialect: Dialect) {
+  const text = timestamp(value);
+  return typeof value === "string" ? text : encodeSeconds(text, dialect);
+}
+function step(value: number | string) {
+  if (
+    typeof value === "number"
+      ? !Number.isFinite(value) || value <= 0
+      : typeof value !== "string" || !value.trim()
+  )
+    throw new RangeError("Expected positive seconds or a step duration");
+  return String(value);
+}
+function natural(value: number) {
+  if (!Number.isSafeInteger(value) || value < 0)
+    throw new RangeError("Expected a nonnegative integer");
+  return String(value);
+}
+function repeated(url: URL, key: string, value: string | readonly string[]) {
+  for (const entry of typeof value === "string" ? [value] : value)
+    url.searchParams.append(key, entry);
+}
+function parameters(url: URL, opts: QueryOptions) {
+  const {
+    timeout,
+    limit,
+    extraLabel,
+    extraFilters,
+    roundDigits,
+    nocache,
+    trace,
+    customParams,
+  } = opts;
+  const p = url.searchParams;
+  if (timeout !== undefined) p.set("timeout", timeout);
+  if (limit !== undefined) p.set("limit", natural(limit));
+  if (roundDigits !== undefined) {
+    if (!Number.isSafeInteger(roundDigits))
+      throw new RangeError("Expected integer digits");
+    p.set("round_digits", String(roundDigits));
+  }
+  if (nocache) p.set("nocache", "1");
+  if (trace) p.set("trace", "1");
+  if (extraLabel !== undefined)
+    repeated(
+      url,
+      "extra_label",
+      object(extraLabel)
+        ? Object.entries(extraLabel).map(([k, v]) => k + "=" + v)
+        : extraLabel,
+    );
+  if (extraFilters !== undefined)
+    repeated(url, "extra_filters[]", extraFilters);
+  for (const [key, value] of Object.entries(customParams ?? {})) {
+    if (p.has(key)) throw new TypeError("Duplicate request parameter: " + key);
+    repeated(url, key, value);
+  }
+}
+function endpoint(value: string | URL) {
+  const url = new URL(value);
+  if (
+    !["https:", "http:"].includes(url.protocol) ||
+    /[?#]/.test(url.href) ||
+    url.username ||
+    url.password
+  )
+    throw new TypeError(
+      "Expected an HTTP(S) base URL without credentials, query or fragment",
+    );
+  return url.href.replace(/\/+$/, "");
+}
+
+async function readBody(
+  response: Response,
+  limit: number,
+  signal: AbortSignal,
+) {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const cancel = () => {
+    void reader.cancel(signal.reason).catch(() => {});
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    if (signal.aborted) cancel();
+    signal.throwIfAborted();
+    let text = "";
+    let remaining = limit;
+    while (true) {
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) return text + decoder.decode();
+      remaining -= value.byteLength;
+      if (remaining < 0) {
+        cancel();
+        throw new RangeError("Response exceeds maxResponseBytes");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    reader.releaseLock();
+  }
+}
+
+export function createClient(config: ClientConfig): DatabaseClient {
+  const {
+    dialect,
+    accountId,
+    timeoutMs = 30000,
+    maxResponseBytes = 16 * 1024 * 1024,
+    fetch: transport = globalThis.fetch,
+  } = config;
+  if (dialect !== "metricsql" && dialect !== "promql")
+    throw new TypeError("Unknown dialect");
+  const base = endpoint(config.url);
+  if (typeof transport !== "function") throw new TypeError("Expected fetch");
+  const headers = new Headers(config.headers);
+  const defaultStep = step(config.defaultStep ?? "1m");
+  if (accountId !== undefined) {
+    if (dialect !== "metricsql")
+      throw new TypeError("Only VM clusters use accountId");
+    natural(accountId);
+  }
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647)
+    throw new RangeError("Invalid timeoutMs");
+  if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 1)
+    throw new RangeError("Invalid maxResponseBytes");
+  const pending = new Set<AbortController>();
+  let closed = false;
+  function route(id?: number) {
+    if (id !== undefined && accountId === undefined)
+      throw new TypeError("Expected a cluster configuration");
+    return accountId === undefined
+      ? base
+      : base +
+          "/select/" +
+          natural(id === undefined ? accountId : id) +
+          "/prometheus";
+  }
+  async function request(url: URL, signal?: AbortSignal) {
+    if (closed) throw new Error("Client closed");
+    signal?.throwIfAborted();
+    const ctrl = new AbortController();
+    const cancel = () => ctrl.abort(signal?.reason);
+    signal?.addEventListener("abort", cancel, { once: true });
+    const timer = setTimeout(
+      () => ctrl.abort(new DOMException("Request timed out", "TimeoutError")),
+      timeoutMs,
+    );
+    pending.add(ctrl);
+    try {
+      const response = await transport(url, {
+        headers: new Headers(headers),
+        signal: ctrl.signal,
+      });
+      const text = await readBody(response, maxResponseBytes, ctrl.signal);
+      ctrl.signal.throwIfAborted();
+      let body: unknown;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        if (response.ok) throw new TypeError("Expected a JSON response");
+      }
+      if (!response.ok || (object(body) && body.status === "error")) {
+        const error = object(body) ? body : {};
+        throw new BackendError(
+          typeof error.error === "string"
+            ? error.error
+            : "HTTP " + response.status,
+          response.status,
+          typeof error.errorType === "string" ? error.errorType : undefined,
+        );
+      }
+      if (
+        !object(body) ||
+        body.status !== "success" ||
+        [body.infos, body.warnings].some(
+          (a) =>
+            a !== undefined &&
+            (!Array.isArray(a) || a.some((v) => typeof v !== "string")),
+        ) ||
+        (body.isPartial !== undefined && typeof body.isPartial !== "boolean") ||
+        (body.stats !== undefined && !object(body.stats))
+      )
+        throw new TypeError("Invalid backend response");
+      return body;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+      pending.delete(ctrl);
+    }
+  }
+  async function read(
+    query: Query | string,
+    range: boolean,
+    times: Record<string, string>,
+    options: QueryOptions,
+  ) {
+    const url = new URL(
+      route(options.accountId) + "/api/v1/" + (range ? "query_range" : "query"),
+    );
+    url.searchParams.set(
+      "query",
+      typeof query === "string" ? query : query.build(),
+    );
+    for (const [key, t] of Object.entries(times)) url.searchParams.set(key, t);
+    if (range || options.step !== undefined)
+      url.searchParams.set(
+        "step",
+        options.step === undefined ? defaultStep : step(options.step),
+      );
+    parameters(url, options);
+    const reply = await request(url, options.signal);
+    if (!validData(reply.data, range))
+      throw new TypeError("Invalid query result");
+    return reply as unknown as QueryResult;
+  }
+  return {
+    async query(query, time, options = {}) {
+      return read(
+        query,
+        false,
+        time === undefined ? {} : { time: wireTime(time, dialect) },
+        options,
+      );
+    },
+    async queryRange(
+      query,
+      start,
+      end = Math.floor(Date.now() / 1000),
+      options = {},
+    ) {
+      const until = wireTime(end, dialect);
+      const t = absolute(until, dialect);
+      if (start === undefined && !Number.isFinite(t))
+        throw new RangeError("Specify start for a relative or ambiguous end");
+      const from =
+        start === undefined
+          ? encodeSeconds(String(t - 3600), dialect)
+          : wireTime(start, dialect);
+      if (absolute(from, dialect) > t)
+        throw new RangeError("Start exceeds end");
+      return read(query, true, { start: from, end: until }, options);
+    },
+    isClosed() {
+      return closed;
+    },
+    close() {
+      closed = true;
+      for (const ctrl of pending) ctrl.abort();
+    },
+  };
+}

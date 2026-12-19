@@ -46,6 +46,29 @@ function install(name) {
     "--no-fund",
     join(process.cwd(), filename),
   );
+  if (name === "node") {
+    writeFileSync(
+      join(cwd, "pure.ts"),
+      'import { open, createClient } from "@metricraft/sdk";\nconst c=createClient({url:"https://example.invalid",dialect:"promql",headers:new Headers()}); c.close(); void open;',
+    );
+    node(
+      cwd,
+      join(process.cwd(), "node_modules/typescript/bin/tsc"),
+      "--module",
+      "NodeNext",
+      "--target",
+      "ES2022",
+      "--lib",
+      "ES2022",
+      "--typeRoots",
+      join(process.cwd(), "node_modules/@types"),
+      "--types",
+      "node",
+      "--strict",
+      "--noEmit",
+      "pure.ts",
+    );
+  }
   copyFileSync("tests/consumer.ts", join(cwd, "consumer.ts"));
   node(
     cwd,
@@ -87,6 +110,8 @@ async function browserTest(engine) {
   );
   const files = new Map([["/consumer.js", join(web, "consumer.js")]]);
   for (const file of [
+    "client.js",
+    "samples.js",
     "index.js",
     "dsl.js",
     "builder.js",

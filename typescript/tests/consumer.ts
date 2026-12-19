@@ -1,6 +1,8 @@
 import {
   open,
   instantQuery,
+  BackendError,
+  createClient,
   ParseError,
   QueryBuilder as Q,
   queryRange,
@@ -453,6 +455,382 @@ async function rangeChecks(
   return combined;
 }
 
+async function clientChecks(
+  endpoint: string,
+  dialect: Dialect,
+  time: number,
+  root: Query,
+  scalar: Query,
+) {
+  const url = new URL(endpoint).origin;
+  const client = createClient({ dialect, url });
+  try {
+    const { data } = await client.query(scalar, new Date(time * 1000));
+    if (dialect === "promql") {
+      check(
+        data.resultType === "scalar" &&
+          data.result[0] === time &&
+          data.result[1] === "75",
+        "scalar",
+      );
+      const text = await client.query('"hello"', time);
+      check(
+        text.data.resultType === "string" && text.data.result[1] === "hello",
+        "string",
+      );
+    } else
+      check(
+        data.resultType === "vector" &&
+          "value" in data.result[0] &&
+          data.result[0].value[1] === "75",
+        "vector",
+      );
+    const instant = await client.query(root, time * 1000);
+    check(
+      instant.data.resultType === "vector" &&
+        instant.data.result[0].metric.job === "api",
+      "client vector",
+    );
+    const range = await client.queryRange("vector(1)", undefined, time);
+    check(
+      range.data.resultType === "matrix" &&
+        "values" in range.data.result[0] &&
+        range.data.result[0].values?.length === 61 &&
+        range.data.result[0].values[0][0] === time - 3600 &&
+        range.data.result[0].values[60][1] === "1",
+      "client matrix",
+    );
+    if (dialect === "metricsql") {
+      for (const end of [
+        String(time * 1000),
+        new Date(time * 1000).toISOString(),
+      ]) {
+        const result = await client.queryRange("vector(1)", undefined, end);
+        check(
+          result.data.resultType === "matrix" &&
+            "values" in result.data.result[0] &&
+            result.data.result[0].values?.length === 61 &&
+            result.data.result[0].values[0][0] === time - 3600,
+          "default start for " + end,
+        );
+      }
+      const mixed = await client.queryRange(
+        "vector(1)",
+        String((time - 60) * 1000),
+        time,
+      );
+      check(
+        mixed.data.resultType === "matrix" &&
+          "values" in mixed.data.result[0] &&
+          mixed.data.result[0].values?.length === 2,
+        "mixed units",
+      );
+    }
+    await client.query("bad(").then(
+      () => {
+        throw new Error("malformed query succeeded");
+      },
+      (e) =>
+        check(
+          e instanceof BackendError && e.status >= 400,
+          "backend error " + e,
+        ),
+    );
+    console.log(
+      "async",
+      dialect,
+      data.resultType,
+      range.data.result[0].values.length,
+    );
+  } finally {
+    client.close();
+  }
+  client.close();
+  check(client.isClosed(), "closed");
+  await client.query(root).then(
+    () => {
+      throw new Error("closed client");
+    },
+    (e) => check(String(e).includes("closed"), "closed"),
+  );
+}
+
+async function responseBudgetChecks(url: string) {
+  const dialect = "promql";
+  for (const maxResponseBytes of [0, -1, 1.5, Infinity])
+    rejects(() => createClient({ url, dialect, maxResponseBytes }), RangeError);
+  for (const status of [200, 502]) {
+    let cancelled = false;
+    let pulls = 0;
+    const client = createClient({
+      url,
+      dialect,
+      maxResponseBytes: 64,
+      fetch: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (++pulls > 12) controller.close();
+              else controller.enqueue(new Uint8Array(40));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { status },
+        ),
+    });
+    try {
+      await client.query("up").then(
+        () => {
+          throw new Error("expected response limit");
+        },
+        (e) =>
+          check(
+            e instanceof RangeError && cancelled && pulls < 12,
+            "stream budget " + status,
+          ),
+      );
+    } finally {
+      client.close();
+    }
+  }
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({
+      status: "success",
+      warnings: ["中"],
+      data: {
+        resultType: "matrix",
+        result: [
+          {
+            metric: {},
+            values: [
+              [1, "1"],
+              [3, "3"],
+            ],
+            histograms: [[2, { count: "1", sum: "1" }]],
+          },
+        ],
+      },
+    }),
+  );
+  const split = bytes.indexOf(0xe4) + 1;
+  const exact = createClient({
+    url,
+    dialect,
+    maxResponseBytes: bytes.length,
+    fetch: async () =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(bytes.slice(0, split));
+            c.enqueue(bytes.slice(split));
+            c.close();
+          },
+        }),
+      ),
+  });
+  try {
+    const reply = await exact.queryRange("up", 1, 3);
+    check(reply.warnings?.[0] === "中", "split UTF-8 at exact byte limit");
+  } finally {
+    exact.close();
+  }
+}
+
+async function transportChecks() {
+  for (const [dialect, end, expected] of [
+    ["promql", "2300-01-01T00:00:00Z", "10413788400"],
+    ["promql", "-12000000000", "-12000003600"],
+    ["metricsql", 7200, "3600.0"],
+    ["metricsql", 3601.25, "1.250"],
+    ["promql", 9500000000, "9499996400"],
+    ["metricsql", "1700000000000000", "1699996400"],
+  ] as const) {
+    const probe = createClient({
+      url: "https://example.invalid",
+      dialect,
+      fetch: async (input) => {
+        check(
+          new URL(String(input)).searchParams.get("start") === expected,
+          "derived seconds " + end,
+        );
+        return Response.json({
+          status: "success",
+          data: { resultType: "matrix", result: [] },
+        });
+      },
+    });
+    try {
+      await probe.queryRange("up", undefined, end);
+    } finally {
+      probe.close();
+    }
+  }
+  const url = "https://example.invalid/prefix/";
+  await responseBudgetChecks(url);
+  rejects(() => createClient({ dialect: "promql", url: url + "?" }), TypeError);
+  let target: URL | undefined;
+  const headers = new Headers({ "X-Test": "v1" });
+  const client = createClient({
+    url,
+    dialect: "metricsql",
+    headers,
+    accountId: 2,
+    fetch: async (input, init) => {
+      target = new URL(String(input));
+      check(
+        new Headers(init?.headers).get("X-Test") === "v1",
+        "headers changed",
+      );
+      return Response.json({
+        status: "success",
+        data: {
+          resultType: "vector",
+          result: [
+            {
+              metric: {},
+              histogram: [
+                1,
+                { count: "1", sum: "2", buckets: [[0, "1", "2", "1"]] },
+              ],
+            },
+          ],
+        },
+        warnings: ["sample warning"],
+        stats: { seriesFetched: "1" },
+        isPartial: true,
+      });
+    },
+  });
+  headers.set("X-Test", "v2");
+  const source = 'a{job="a&b"}';
+  const reply = await client.query(source, 12, {
+    accountId: 3,
+    extraLabel: { env: "prod" },
+    extraFilters: ["x", "y"],
+    trace: true,
+    nocache: true,
+    roundDigits: 2,
+    limit: 1,
+    customParams: { x: ["y", "z"] },
+  });
+  check(
+    reply.isPartial &&
+      reply.stats?.seriesFetched === "1" &&
+      reply.warnings?.[0] === "sample warning",
+    "metadata",
+  );
+  check(
+    target?.pathname === "/prefix/select/3/prometheus/api/v1/query",
+    "cluster route",
+  );
+  const params = target.searchParams;
+  check(
+    params.get("query") === source &&
+      params.getAll("extra_filters[]").join() === "x,y" &&
+      params.getAll("x").join() === "y,z" &&
+      params.get("extra_label") === "env=prod" &&
+      params.get("round_digits") === "2",
+    "params",
+  );
+  for (const p of [
+    client.query(source, undefined, { accountId: -1 }),
+    client.query(source, undefined, { customParams: { query: "overridden" } }),
+    client.queryRange(source, 10, 1),
+    client.query(source, 9_500_000_000),
+    client.query(source, new Date(9_500_000_000_000)),
+    client.queryRange(source, undefined, 9_500_000_000),
+    client.queryRange(source, undefined, new Date(9_500_000_000_000)),
+    client.queryRange(source, -1, 1000),
+    client.queryRange(source, undefined, "now"),
+    client.queryRange(source, undefined, "2026-01-01T12:00:00"),
+    client.queryRange(source, undefined, "2026"),
+    client.queryRange(source, 1, 5, { step: 0 }),
+  ]) {
+    await p.then(
+      () => {
+        throw new Error("invalid input");
+      },
+      (e) => check(e instanceof RangeError || e instanceof TypeError, "input"),
+    );
+  }
+  client.close();
+  for (const data of [
+    { resultType: "scalar", result: [1, "bad"] },
+    {
+      resultType: "matrix",
+      result: [
+        {
+          metric: {},
+          values: [
+            [1, "1"],
+            [3, "2"],
+          ],
+          histograms: [
+            [2, { count: "1", sum: "1" }],
+            [3, { count: "1", sum: "2" }],
+          ],
+        },
+      ],
+    },
+    {
+      resultType: "matrix",
+      result: [
+        {
+          metric: {},
+          values: [
+            [2, "2"],
+            [1, "1"],
+          ],
+        },
+      ],
+    },
+    { resultType: "vector", result: [{ metric: {}, histogram: [1, {}] }] },
+  ]) {
+    const invalid = createClient({
+      dialect: "promql",
+      url,
+      fetch: async () => Response.json({ status: "success", data }),
+    });
+    await invalid.query("a").then(
+      () => {
+        throw new Error("invalid response");
+      },
+      (e) => check(e instanceof TypeError, "shape"),
+    );
+    invalid.close();
+  }
+  const hanging: typeof fetch = (_req, init) =>
+    new Promise((_resolve, reject) =>
+      init?.signal?.addEventListener("abort", () =>
+        reject(init.signal?.reason),
+      ),
+    );
+  for (const mode of ["abort", "timeout", "close"]) {
+    const ctrl = new AbortController();
+    const pending = createClient({
+      dialect: "promql",
+      url,
+      fetch: hanging,
+      timeoutMs: mode === "timeout" ? 10 : 2000,
+    });
+    const call = pending.query("a", undefined, { signal: ctrl.signal });
+    if (mode === "close") pending.close();
+    if (mode === "abort") ctrl.abort();
+    await call.then(
+      () => {
+        throw new Error("cancelled");
+      },
+      (e) =>
+        check(
+          e.name === (mode === "timeout" ? "TimeoutError" : "AbortError"),
+          "cancel " + e,
+        ),
+    );
+    pending.close();
+  }
+}
 export async function run(prom?: string, vm?: string, time?: number) {
   // @ts-expect-error A dialect is mandatory.
   await open().then(
@@ -540,7 +918,10 @@ export async function run(prom?: string, vm?: string, time?: number) {
     factor.free();
     rejects(() => root.replaceMany(edits));
     check(edited.build() === text, "free invalidated output");
+    if (!isVM) await transportChecks();
     const endpoint = isVM ? vm : prom;
+    if (endpoint && time !== undefined)
+      await clientChecks(endpoint, dialect, time, root, floor);
     if (endpoint) {
       for (const [query, expected] of [
         [root, "60"],

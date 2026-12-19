@@ -150,6 +150,157 @@ async function responseChecks(query: Query) {
   }
 }
 
+async function catalogChecks(
+  session: Session,
+  dialect: Dialect,
+  endpoint?: string,
+  time?: number,
+) {
+  const labels = { job: "api" };
+  const selected = Q.fromMetric("mc_temperature").whereEq("job", "api");
+  const group = Q.aggregate("avg", selected).by("job");
+  const query = measure("catalog", "nativesession_compile", () =>
+    session.compile(Q.function("clamp_max", group, 12)),
+  );
+  check(
+    query.build() === 'clamp_max(avg by (job) (mc_temperature{job="api"}), 12)',
+    query.build(),
+  );
+  check(
+    session.parse(query.build()).build() === query.build(),
+    "catalog round trip",
+  );
+  const unnamed = Q.fromLabels(labels);
+  labels.job = "changed";
+  check(
+    session.compile(unnamed).build() === '{job="api"}',
+    "label input mutated",
+  );
+  check(
+    session
+      .compile(Q.function("increase", selected.range("5m")))
+      .build()
+      .includes("[5m]"),
+    "range",
+  );
+  check(
+    session.compile(Q.fromDuration("5m")).build() === "300",
+    "duration seconds",
+  );
+  check(
+    session.compile(Q.fromNumericLiteral("2Ki")).build() === "2048",
+    "size literal",
+  );
+  check(
+    session
+      .compile(Q.function("vector", Q.fromNumericLiteral("NaN")))
+      .build() === "vector(NaN)",
+    "NaN literal",
+  );
+  const repeated = Q.fromString("a".repeat(4096));
+  rejects(
+    () =>
+      session.compile(
+        Q.function(
+          "label_join",
+          selected,
+          "dst",
+          "",
+          ...Array(4096).fill(repeated),
+        ),
+      ),
+    Error,
+    "Argument scan limit",
+  );
+  const literal = 'x\\"} or up';
+  const expr = Q.function(
+    "label_replace",
+    selected,
+    "dst",
+    literal,
+    "job",
+    "(.*)",
+  );
+  const text = session.compile(expr).build();
+  check(session.parse(text).build() === text, "string literal escaped");
+  rejects(() => session.compile(Q.function("rate) or up", selected)));
+  rejects(() => session.compile(Q.function("rate")));
+  rejects(() => session.compile(Q.aggregate("rate", selected)));
+  rejects(() => session.compile(group.without("zone")));
+  rejects(() => session.compile(Q.aggregate("topk", "raw", selected)));
+  rejects(() => session.compile(Q.fromNumericLiteral("1 + up")));
+  // @ts-expect-error Accept expressions and literal data only.
+  rejects(() => Q.function("time", true), TypeError);
+  if (dialect === "metricsql") {
+    check(
+      session
+        .compile(Q.aggregate("sum", selected, selected).without("instance"))
+        .build()
+        .includes("without (instance)"),
+      "multi-input aggregate",
+    );
+    const tuple = Q.fromTuple(0.5, 0.9);
+    check(session.compile(tuple).build().includes("0.9"), "scalar tuple");
+    rejects(() => session.compile(Q.function("histogram_count", selected)));
+  } else {
+    rejects(() => session.compile(Q.aggregate("sum", selected, selected)));
+    rejects(() =>
+      session.compile(Q.function("increase", "mc_temperature[5m]")),
+    );
+    rejects(() => session.compile(Q.function("alias", selected, "other")));
+    const root = Q.aggregate("limitk", 1, selected);
+    rejects(() => session.compile(root));
+    const features = ["promql-experimental-functions"] as const;
+    const enabled = await open("promql", { features });
+    try {
+      const hist = enabled.compile(
+        Q.function("histogram_quantiles", selected, "phi", 0.95),
+      );
+      const replacement = enabled.compile(Q.fromMetric("other"));
+      for (const candidate of [hist, enabled.parse(hist.build())]) {
+        check(
+          candidate.atPath([2]).build().startsWith("mc_temperature"),
+          "quantiles source path",
+        );
+        const updated = candidate.replaceMany([{ path: [2], replacement }]);
+        check(
+          updated.build().startsWith("histogram_quantiles(other,"),
+          "quantiles edit",
+        );
+      }
+      const original = enabled.compile(root);
+      const reopened = enabled.parse(original.build());
+      const edited = reopened.replaceMany([
+        { path: [0], replacement: enabled.compile(Q.fromScalar(2)) },
+      ]);
+      check(
+        edited.build().includes("limitk (2,") &&
+          original.build().includes("limitk (1,"),
+        "feature-aware edit",
+      );
+      rejects(() => session.parse(original.build()), ParseError);
+    } finally {
+      enabled.close();
+    }
+  }
+  if (endpoint) {
+    const rows = await instantQuery(endpoint, query, time);
+    check(
+      rows.length === 1 &&
+        rows[0].metric.job === "api" &&
+        rows[0].value[0] === time &&
+        Number(rows[0].value[1]) === 12,
+      JSON.stringify(rows),
+    );
+    console.log(
+      "catalog result",
+      dialect,
+      rows[0].metric.job,
+      rows[0].value[1],
+    );
+  }
+}
+
 async function rangeChecks(
   session: Session,
   dialect: Dialect,
@@ -420,6 +571,7 @@ export async function run(prom?: string, vm?: string, time?: number) {
         );
     }
     if (!isVM) await responseChecks(root);
+    await catalogChecks(session, dialect, endpoint, time);
     const compiled = await rangeChecks(session, dialect, endpoint, time);
     other.close();
     session.close();

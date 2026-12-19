@@ -37,6 +37,31 @@ compile, including shared branches. One WASM operation builds the Rust graph
 and returns its handle and rendered text. The client reuses that text.
 A compiled query supports the same edits as a parsed one.
 
+## Call a function or aggregation
+
+Pass arguments in query order. Strings become quoted literals. Use a builder for each
+expression. This example calculates the 95th percentile of request durations per job.
+
+```ts
+import { open, QueryBuilder as Q } from "@metricraft/sdk";
+
+const buckets = Q.fromMetric("http_request_duration_seconds_bucket");
+const rates = Q.function("rate", buckets.range("5m"));
+const grouped = Q.aggregate("sum", rates).by("job", "le");
+const latency = Q.function("histogram_quantile", 0.95, grouped);
+const session = await open("promql");
+try {
+  console.log(session.compile(latency).build());
+} finally {
+  session.close();
+}
+```
+
+The Rust core checks names, argument types, arity and dialect when you compile.
+For experimental PromQL, pass the server's enabled features to
+`open("promql", { features: ["promql-experimental-functions"] })`.
+The same settings apply to parsing and editing for the lifetime of the session.
+
 ## Edit a saved query
 
 ```ts

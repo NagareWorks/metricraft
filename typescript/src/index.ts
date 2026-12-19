@@ -58,10 +58,51 @@ async function load() {
   return init({ module_or_path: url });
 }
 
+export type Feature =
+  | "promql-experimental-functions"
+  | "promql-duration-expr"
+  | "promql-binop-fill-modifiers";
+
+export interface SessionOptions {
+  readonly features?: readonly Feature[];
+}
+
+function optionsJSON(options: SessionOptions | undefined): string {
+  if (
+    options !== undefined &&
+    (options === null || typeof options !== "object" || Array.isArray(options))
+  )
+    throw new TypeError("Expected session options");
+  const features = options?.features;
+  if (features !== undefined && !Array.isArray(features))
+    throw new TypeError("Expected a feature list");
+  let flags = 0;
+  for (const f of features ?? []) {
+    switch (f) {
+      case "promql-experimental-functions":
+        flags |= 1;
+        break;
+      case "promql-duration-expr":
+        flags |= 2;
+        break;
+      case "promql-binop-fill-modifiers":
+        flags |= 8;
+        break;
+      default:
+        throw new TypeError("Unknown query feature");
+    }
+  }
+  return JSON.stringify({ flags });
+}
+
 /** Start a short-lived editing session with an explicit, fixed dialect. */
-export async function open(dialect: Dialect): Promise<Session> {
+export async function open(
+  dialect: Dialect,
+  options?: SessionOptions,
+): Promise<Session> {
   if (dialect !== "promql" && dialect !== "metricsql")
     throw new TypeError("Expected promql or metricsql");
+  const settings = optionsJSON(options);
   await (loading ??= load().catch((error) => {
     loading = undefined;
     throw error;
@@ -69,6 +110,7 @@ export async function open(dialect: Dialect): Promise<Session> {
 
   let store: NativeSession | undefined = new NativeSession(
     dialect === "metricsql",
+    settings,
   );
   function live() {
     if (!store) throw new Error("Session closed");

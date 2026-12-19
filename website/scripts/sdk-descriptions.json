@@ -8,12 +8,22 @@
       "dialect": [
         "Choose “promql” or “metricsql” explicitly. All queries in a session share the dialect.",
         "必填，取 “promql” 或 “metricsql”。同一会话内的查询使用同一方言。"
+      ],
+      "options": [
+        "Session settings shared by parsing, compilation, rendering and edits.",
+        "解析、编译、渲染和编辑共同使用的会话设置。"
       ]
     },
     "notes": [
       "An invalid dialect rejects with TypeError. Loading can fail if the WASM file is missing. Close the session in finally.",
       "方言无效时以 TypeError 拒绝。缺少 WASM 文件会导致加载失败。在 finally 中关闭会话。"
-    ]
+    ],
+    "defaults": {
+      "options": [
+        "No feature flags",
+        "不启用可选特性"
+      ]
+    }
   },
   "Dialect": {
     "purpose": [
@@ -488,5 +498,213 @@
         "1m"
       ]
     }
+  },
+  "Feature": {
+    "purpose": [
+      "Select a PromQL feature using its upstream name.",
+      "按上游名称选择 PromQL 特性。"
+    ],
+    "notes": [
+      "The server must enable the same features. These options only affect local query handling.",
+      "服务端也需要开启相应特性。这里的设置只影响本地查询。"
+    ]
+  },
+  "SessionOptions": {
+    "purpose": [
+      "Choose which features a session may use.",
+      "选择会话允许使用的特性。"
+    ],
+    "params": {
+      "features": [
+        "Allow experimental functions, computed durations or binary fill modifiers. Unknown names throw TypeError.",
+        "允许实验函数、动态时长或二元运算的缺失值填充。未知名称会抛出 TypeError。"
+      ]
+    },
+    "notes": [
+      "The session snapshots these settings at open time.",
+      "会话打开时保存当前设置，后续修改输入数组不会影响会话。"
+    ],
+    "defaults": {
+      "features": [
+        "[]",
+        "[]"
+      ]
+    }
+  },
+  "QueryBuilder.fromScalar": {
+    "purpose": [
+      "Start a scalar expression from a number.",
+      "从数值构建标量表达式。"
+    ],
+    "params": {
+      "value": [
+        "Finite JavaScript number, including negative zero.",
+        "有限的 JavaScript 数值，允许负零。"
+      ]
+    },
+    "notes": [
+      "Non-finite values throw TypeError. Use fromNumericLiteral for explicit NaN or infinity.",
+      "非有限数值会抛出 TypeError。要表示 NaN 或无穷大，请使用 fromNumericLiteral。"
+    ]
+  },
+  "QueryBuilder.fromString": {
+    "purpose": [
+      "Build a string literal for a function or aggregation.",
+      "构建函数或聚合所需的字符串字面量。"
+    ],
+    "params": {
+      "value": [
+        "Raw string. Rust quotes and escapes its contents.",
+        "原始字符串。Rust 负责添加引号和转义。"
+      ]
+    }
+  },
+  "QueryBuilder.fromNumericLiteral": {
+    "purpose": [
+      "Read one numeric literal without JavaScript number coercion.",
+      "读取单个数值字面量，不经过 JavaScript 的数值转换。"
+    ],
+    "params": {
+      "value": [
+        "Numeric text such as 1.25, NaN or 2Ki. Rust normalizes size suffixes.",
+        "单个数值，例如 1.25、NaN 或 2Ki。Rust 会换算大小后缀。"
+      ]
+    },
+    "notes": [
+      "Invalid literals fail at compile time.",
+      "非法字面量会在编译时被拒绝。"
+    ]
+  },
+  "QueryBuilder.fromDuration": {
+    "purpose": [
+      "Use a duration as a scalar in seconds.",
+      "把时长作为以秒计的标量。"
+    ],
+    "params": {
+      "value": [
+        "A duration such as 5m. MetricsQL also accepts step-relative units such as 2i.",
+        "例如 5m。MetricsQL 还接受 2i 这样的步长单位。"
+      ]
+    }
+  },
+  "QueryBuilder.fromLabels": {
+    "purpose": [
+      "Start a selector without a metric name.",
+      "仅通过标签创建选择器。"
+    ],
+    "params": {
+      "labels": [
+        "Label names mapped to exact string values. Add other matchers before compiling.",
+        "标签名到匹配字符串的映射。编译前可以追加其他匹配条件。"
+      ]
+    },
+    "notes": [
+      "A standalone PromQL selector needs at least one matcher that excludes empty values.",
+      "单独使用的 PromQL 选择器至少要有一个排除空值的匹配条件。"
+    ]
+  },
+  "QueryBuilder.fromTuple": {
+    "purpose": [
+      "Create a MetricsQL tuple of scalar or string expressions.",
+      "构建由标量或字符串表达式组成的 MetricsQL 元组。"
+    ],
+    "params": {
+      "values": [
+        "One or more values of the same kind. Strings are literal data.",
+        "一个或多个同类型的值。字符串按字面量处理。"
+      ]
+    },
+    "notes": [
+      "Mixed types and empty tuples fail at compile time.",
+      "混合类型和空元组会在编译时被拒绝。"
+    ]
+  },
+  "QueryBuilder.function": {
+    "purpose": [
+      "Call a function from the Rust signature catalog.",
+      "调用 Rust 签名表中的查询函数。"
+    ],
+    "params": {
+      "name": [
+        "Function name such as increase or label_replace.",
+        "函数名，例如 increase 或 label_replace。"
+      ],
+      "args": [
+        "Arguments in query order. Pass expressions, numbers or unquoted string values. Use range() for explicit lookback windows.",
+        "按查询顺序传入表达式、数值或不带引号的字符串值。显式回看窗口使用 range()。"
+      ]
+    },
+    "notes": [
+      "Rust checks the name, argument count, types, dialect and feature requirements during compilation.",
+      "编译时由 Rust 检查函数名、参数数量、类型、方言和所需特性。"
+    ]
+  },
+  "QueryBuilder.aggregate": {
+    "purpose": [
+      "Build a named aggregation and optionally chain by() or without().",
+      "构建具名聚合，可继续调用 by() 或 without()。"
+    ],
+    "params": {
+      "name": [
+        "Aggregation name such as avg, topk or quantiles.",
+        "聚合名，例如 avg、topk 或 quantiles。"
+      ],
+      "args": [
+        "Arguments in query order. For topk pass the count first and the vector second. MetricsQL supports multiple vectors for some aggregations.",
+        "按查询顺序传参。topk 先传数量再传向量，MetricsQL 的部分聚合可以传多个向量。"
+      ]
+    },
+    "notes": [
+      "The active dialect, argument types and arity are checked at compile time.",
+      "编译时检查当前方言、参数类型和数量。"
+    ]
+  },
+  "QueryBuilder.range": {
+    "purpose": [
+      "Select a lookback window for a range function.",
+      "为区间函数选择回看窗口。"
+    ],
+    "params": {
+      "window": [
+        "Duration string such as 5m, without brackets.",
+        "时长字符串，例如 5m，无需方括号。"
+      ]
+    },
+    "notes": [
+      "PromQL requires a metric selector. MetricsQL can infer a subquery.",
+      "PromQL 要求输入为选择器，MetricsQL 可以推断子查询。"
+    ]
+  },
+  "QueryBuilder.by": {
+    "purpose": [
+      "Group an aggregation by the listed labels.",
+      "按指定标签分组聚合。"
+    ],
+    "params": {
+      "labels": [
+        "Zero or more distinct label names.",
+        "零个或多个互不重复的标签名。"
+      ]
+    },
+    "notes": [
+      "Call on an ungrouped aggregation. Duplicate labels or a second grouping fail at compile time.",
+      "请在未分组的聚合上调用。重复标签或再次分组会在编译时被拒绝。"
+    ]
+  },
+  "QueryBuilder.without": {
+    "purpose": [
+      "Group an aggregation by all remaining labels.",
+      "排除指定标签后，按其余标签分组聚合。"
+    ],
+    "params": {
+      "labels": [
+        "Zero or more distinct label names.",
+        "零个或多个互不重复的标签名。"
+      ]
+    },
+    "notes": [
+      "Call on an ungrouped aggregation. Duplicate labels or a second grouping fail at compile time.",
+      "请在未分组的聚合上调用。重复标签或再次分组会在编译时被拒绝。"
+    ]
   }
 }

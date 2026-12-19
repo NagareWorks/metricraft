@@ -7,6 +7,7 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 pub struct NativeSession {
     vm: bool,
+    options: String,
     last: u32,
     queries: BTreeMap<u32, NativeQuery>,
 }
@@ -31,30 +32,31 @@ impl NativeSession {
 #[wasm_bindgen]
 impl NativeSession {
     #[wasm_bindgen(constructor)]
-    pub fn new(vm: bool) -> Self {
+    pub fn new(vm: bool, options: String) -> Self {
         Self {
             vm,
+            options,
             last: 0,
             queries: BTreeMap::new(),
         }
     }
 
     pub fn parse(&mut self, text: &str) -> Result<u32, JsValue> {
-        let query = NativeQuery::parse(text, self.vm, false, "{}")?;
+        let query = NativeQuery::parse(text, self.vm, false, &self.options)?;
         Ok(self.keep(query)?)
     }
 
     /// Strict rendering validates the finished graph. Return the text with
     /// its handle so the first request needs no second render or FFI call.
     pub fn compile(&mut self, plan: &str) -> Result<Vec<JsValue>, JsError> {
-        let query = NativeQuery::from_plan(plan).map_err(|e| JsError::new(&e))?;
-        let text = query.build(self.vm, "{}")?;
+        let query = NativeQuery::from_plan(plan, self.vm).map_err(|e| JsError::new(&e))?;
+        let text = query.build(self.vm, &self.options)?;
         let id = self.keep(query)?;
         Ok(vec![id.into(), text.into()])
     }
 
     pub fn build(&self, id: u32) -> Result<String, JsError> {
-        self.get(id)?.build(self.vm, "{}")
+        self.get(id)?.build(self.vm, &self.options)
     }
 
     pub fn at_path(&mut self, id: u32, path: &[u32]) -> Result<u32, JsError> {
@@ -68,7 +70,7 @@ impl NativeSession {
     /// Each record is [replacement handle, path length, ...child indices].
     /// Borrow all inputs and allocate an output handle only after validation.
     pub fn replace_many(&mut self, root: u32, mut words: &[u32]) -> Result<u32, JsError> {
-        let mut edits = NativeEdits::create("{}")?;
+        let mut edits = NativeEdits::create(&self.options)?;
         while !words.is_empty() {
             let [id, depth, rest @ ..] = words else {
                 return Err(JsError::new("Missing edit header"));

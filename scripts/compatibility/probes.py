@@ -133,6 +133,7 @@ def topic_cases(row):
         "prom-operators/unary-operator": ["negate", "positive"],
         "prom-operators/arithmetic-binary-operators": ["arithmetic", "power"],
         "prom-operators/trigonometric-binary-operators": ["atan2"],
+        "prom-operators/bitwise-binary-operators": ["bitand", "bitor", "bitxor"],
         "prom-operators/comparison-binary-operators": ["comparison", "comparison_bool", "scalar_comparison"],
         "prom-operators/logicalset-binary-operators": ["set_and", "set_or", "set_unless"],
         "prom-operators/vector-matching-keywords": ["matching", "matching_bool", "empty_matching"],

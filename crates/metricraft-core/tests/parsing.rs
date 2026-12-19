@@ -269,7 +269,6 @@ fn review_regressions_preserve_grouping_and_reject_invalid_syntax() {
         r#"up{job=~`[^]]\Qa\E`}"#,
         r#"up{job=~`\Q\\E()`}"#,
         r#"up{job=~`\Q\\\E[ab]`}"#,
-        "info(up,{})",
     ] {
         let expr = Expr::parse_with_options(text, Mode::PromQl, options).unwrap();
         let rendered = expr
@@ -284,6 +283,7 @@ fn review_regressions_preserve_grouping_and_reject_invalid_syntax() {
         fuzz_support::exercise(text.as_bytes());
     }
     for text in [
+        "info(up,{})",
         "info(up,({}))",
         r#"info(up,({job="x"}))"#,
         "sum by(without)(up)",

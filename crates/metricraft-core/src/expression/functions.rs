@@ -191,9 +191,10 @@ pub(super) fn validate(
     }
     match name {
         "info" if args.len() == 2 => {
-            if !matches!(&args[1].0.kind, Kind::Selector(s) if s.name.is_empty()) {
+            if !matches!(&args[1].0.kind, Kind::Selector(s) if s.name.is_empty() && s.matchers.is_some())
+            {
                 return Err(
-                    "info second argument must be an unnamed label selector; use from_labels()"
+                    "info second argument must be an unnamed label selector with at least one matcher"
                         .into(),
                 );
             }

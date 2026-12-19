@@ -1153,6 +1153,13 @@ fn an_exact_metric_name_resolves_to_the_shared_symbol() {
 
 #[test]
 fn decoded_names_have_stable_escapes_and_exact_output_sizes() {
+    for mode in [Mode::MetricsQl, Mode::PromQl] {
+        let expr = Expr::parse("foo.bar", mode).unwrap();
+        let text = expr.build(mode).unwrap();
+        assert_eq!(expr.complexity_for(mode).output_bytes, text.len());
+        assert_eq!(Expr::parse(&text, mode).unwrap().build(mode).unwrap(), text);
+    }
+
     // The VM identifier decoder maps E9 to U+00E9. PromQL keeps one byte.
     let source = r#"up{"caf\xe9"="x"}"#;
     for (mode, expected) in [
@@ -1173,7 +1180,6 @@ fn decoded_names_have_stable_escapes_and_exact_output_sizes() {
         r#"WITH (f\,x={job="api"}) up{f\,x}"#,
         r#"WITH (标签={job="api"}) 温度{标签}"#,
         r#"WITH (on=up) down + (on[5m:])"#,
-        "foo.bar",
         r#"WITH (sum(x)=x) \sum(up)"#,
         r#"WITH (a\u200bb=up) a\u200bb"#,
         r#"WITH (s="a",x\-y="b") "p"+(s+x\-y)"#,

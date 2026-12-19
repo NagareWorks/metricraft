@@ -1,6 +1,6 @@
-//! Exact names in Go 1.27.3's unicode.Categories and unicode.Scripts
-//! (Unicode 17), plus the special RE2 class Any. Prometheus 3.16.0 uses
-//! these keys without case folding, aliases or property assignments.
+//! Go 1.27.4 Unicode 17 categories, category aliases and scripts, plus
+//! Any, Assigned and ASCII. Prometheus 3.17's grafana/regexp and Go's
+//! regexp/syntax ignore ASCII case, spaces, underscores and hyphens.
 
 pub(super) fn known(token: &str) -> bool {
     let name = token
@@ -8,7 +8,22 @@ pub(super) fn known(token: &str) -> bool {
         .and_then(|s| s.strip_suffix('}'))
         .unwrap_or(token);
     let name = name.strip_prefix('^').unwrap_or(name);
-    NAMES.binary_search(&name).is_ok()
+    // Check the spelling without allocating or changing the stored pattern.
+    let mut key = [0; 32];
+    let mut len = 0;
+    for byte in name.bytes() {
+        if matches!(byte, b' ' | b'_' | b'-') {
+            continue;
+        }
+        if len == key.len() {
+            return false;
+        }
+        key[len] = byte.to_ascii_lowercase();
+        len += 1;
+    }
+    NAMES
+        .binary_search_by(|entry| entry.as_bytes().cmp(&key[..len]))
+        .is_ok()
 }
 
 pub(super) fn posix(name: &str) -> bool {
@@ -21,39 +36,47 @@ pub(super) fn posix(name: &str) -> bool {
 
 #[rustfmt::skip]
 const NAMES: &[&str] = &[
-    "Adlam", "Ahom", "Anatolian_Hieroglyphs", "Any", "Arabic", "Armenian", "Avestan", "Balinese",
-    "Bamum", "Bassa_Vah", "Batak", "Bengali", "Beria_Erfe", "Bhaiksuki", "Bopomofo", "Brahmi",
-    "Braille", "Buginese", "Buhid", "C", "Canadian_Aboriginal", "Carian", "Caucasian_Albanian",
-    "Cc", "Cf", "Chakma", "Cham", "Cherokee", "Chorasmian", "Cn", "Co", "Common", "Coptic", "Cs",
-    "Cuneiform", "Cypriot", "Cypro_Minoan", "Cyrillic", "Deseret", "Devanagari", "Dives_Akuru",
-    "Dogra", "Duployan", "Egyptian_Hieroglyphs", "Elbasan", "Elymaic", "Ethiopic", "Garay",
-    "Georgian", "Glagolitic", "Gothic", "Grantha", "Greek", "Gujarati", "Gunjala_Gondi",
-    "Gurmukhi", "Gurung_Khema", "Han", "Hangul", "Hanifi_Rohingya", "Hanunoo", "Hatran",
-    "Hebrew", "Hiragana", "Imperial_Aramaic", "Inherited", "Inscriptional_Pahlavi",
-    "Inscriptional_Parthian", "Javanese", "Kaithi", "Kannada", "Katakana", "Kawi", "Kayah_Li",
-    "Kharoshthi", "Khitan_Small_Script", "Khmer", "Khojki", "Khudawadi", "Kirat_Rai", "L", "LC",
-    "Lao", "Latin", "Lepcha", "Limbu", "Linear_A", "Linear_B", "Lisu", "Ll", "Lm", "Lo", "Lt",
-    "Lu", "Lycian", "Lydian", "M", "Mahajani", "Makasar", "Malayalam", "Mandaic", "Manichaean",
-    "Marchen", "Masaram_Gondi", "Mc", "Me", "Medefaidrin", "Meetei_Mayek", "Mende_Kikakui",
-    "Meroitic_Cursive", "Meroitic_Hieroglyphs", "Miao", "Mn", "Modi", "Mongolian", "Mro",
-    "Multani", "Myanmar", "N", "Nabataean", "Nag_Mundari", "Nandinagari", "Nd", "New_Tai_Lue",
-    "Newa", "Nko", "Nl", "No", "Nushu", "Nyiakeng_Puachue_Hmong", "Ogham", "Ol_Chiki", "Ol_Onal",
-    "Old_Hungarian", "Old_Italic", "Old_North_Arabian", "Old_Permic", "Old_Persian",
-    "Old_Sogdian", "Old_South_Arabian", "Old_Turkic", "Old_Uyghur", "Oriya", "Osage", "Osmanya",
-    "P", "Pahawh_Hmong", "Palmyrene", "Pau_Cin_Hau", "Pc", "Pd", "Pe", "Pf", "Phags_Pa",
-    "Phoenician", "Pi", "Po", "Ps", "Psalter_Pahlavi", "Rejang", "Runic", "S", "Samaritan",
-    "Saurashtra", "Sc", "Sharada", "Shavian", "Siddham", "Sidetic", "SignWriting", "Sinhala",
-    "Sk", "Sm", "So", "Sogdian", "Sora_Sompeng", "Soyombo", "Sundanese", "Sunuwar",
-    "Syloti_Nagri", "Syriac", "Tagalog", "Tagbanwa", "Tai_Le", "Tai_Tham", "Tai_Viet", "Tai_Yo",
-    "Takri", "Tamil", "Tangsa", "Tangut", "Telugu", "Thaana", "Thai", "Tibetan", "Tifinagh",
-    "Tirhuta", "Todhri", "Tolong_Siki", "Toto", "Tulu_Tigalari", "Ugaritic", "Vai", "Vithkuqi",
-    "Wancho", "Warang_Citi", "Yezidi", "Yi", "Z", "Zanabazar_Square", "Zl", "Zp", "Zs",
+    "adlam", "ahom", "anatolianhieroglyphs", "any", "arabic", "armenian", "ascii", "assigned",
+    "avestan", "balinese", "bamum", "bassavah", "batak", "bengali", "beriaerfe", "bhaiksuki",
+    "bopomofo", "brahmi", "braille", "buginese", "buhid", "c", "canadianaboriginal", "carian",
+    "casedletter", "caucasianalbanian", "cc", "cf", "chakma", "cham", "cherokee", "chorasmian",
+    "closepunctuation", "cn", "cntrl", "co", "combiningmark", "common", "connectorpunctuation",
+    "control", "coptic", "cs", "cuneiform", "currencysymbol", "cypriot", "cyprominoan",
+    "cyrillic", "dashpunctuation", "decimalnumber", "deseret", "devanagari", "digit",
+    "divesakuru", "dogra", "duployan", "egyptianhieroglyphs", "elbasan", "elymaic",
+    "enclosingmark", "ethiopic", "finalpunctuation", "format", "garay", "georgian", "glagolitic",
+    "gothic", "grantha", "greek", "gujarati", "gunjalagondi", "gurmukhi", "gurungkhema", "han",
+    "hangul", "hanifirohingya", "hanunoo", "hatran", "hebrew", "hiragana", "imperialaramaic",
+    "inherited", "initialpunctuation", "inscriptionalpahlavi", "inscriptionalparthian",
+    "javanese", "kaithi", "kannada", "katakana", "kawi", "kayahli", "kharoshthi",
+    "khitansmallscript", "khmer", "khojki", "khudawadi", "kiratrai", "l", "lao", "latin", "lc",
+    "lepcha", "letter", "letternumber", "limbu", "lineara", "linearb", "lineseparator", "lisu",
+    "ll", "lm", "lo", "lowercaseletter", "lt", "lu", "lycian", "lydian", "m", "mahajani",
+    "makasar", "malayalam", "mandaic", "manichaean", "marchen", "mark", "masaramgondi",
+    "mathsymbol", "mc", "me", "medefaidrin", "meeteimayek", "mendekikakui", "meroiticcursive",
+    "meroitichieroglyphs", "miao", "mn", "modi", "modifierletter", "modifiersymbol", "mongolian",
+    "mro", "multani", "myanmar", "n", "nabataean", "nagmundari", "nandinagari", "nd", "newa",
+    "newtailue", "nko", "nl", "no", "nonspacingmark", "number", "nushu", "nyiakengpuachuehmong",
+    "ogham", "olchiki", "oldhungarian", "olditalic", "oldnortharabian", "oldpermic", "oldpersian",
+    "oldsogdian", "oldsoutharabian", "oldturkic", "olduyghur", "olonal", "openpunctuation",
+    "oriya", "osage", "osmanya", "other", "otherletter", "othernumber", "otherpunctuation",
+    "othersymbol", "p", "pahawhhmong", "palmyrene", "paragraphseparator", "paucinhau", "pc", "pd",
+    "pe", "pf", "phagspa", "phoenician", "pi", "po", "privateuse", "ps", "psalterpahlavi",
+    "punct", "punctuation", "rejang", "runic", "s", "samaritan", "saurashtra", "sc", "separator",
+    "sharada", "shavian", "siddham", "sidetic", "signwriting", "sinhala", "sk", "sm", "so",
+    "sogdian", "sorasompeng", "soyombo", "spaceseparator", "spacingmark", "sundanese", "sunuwar",
+    "surrogate", "sylotinagri", "symbol", "syriac", "tagalog", "tagbanwa", "taile", "taitham",
+    "taiviet", "taiyo", "takri", "tamil", "tangsa", "tangut", "telugu", "thaana", "thai",
+    "tibetan", "tifinagh", "tirhuta", "titlecaseletter", "todhri", "tolongsiki", "toto",
+    "tulutigalari", "ugaritic", "unassigned", "uppercaseletter", "vai", "vithkuqi", "wancho",
+    "warangciti", "yezidi", "yi", "z", "zanabazarsquare", "zl", "zp", "zs",
 ];
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn property_names_are_unique_and_sorted() {
+        assert!(super::NAMES.iter().all(|name| super::known(name)));
         assert!(super::NAMES.windows(2).all(|pair| pair[0] < pair[1]));
     }
 }

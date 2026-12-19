@@ -16,6 +16,9 @@ pub(super) fn is_name(op: &str) -> bool {
             | "%"
             | "^"
             | "atan2"
+            | "bitand"
+            | "bitor"
+            | "bitxor"
             | "default"
             | "if"
             | "ifnot"
@@ -122,8 +125,9 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
             Type::String,
             Some(Mode::MetricsQl),
         )),
-        "+" | "-" | "*" | "/" | "%" | "^" | "atan2" | "default" | "if" | "ifnot" | "==" | "!="
-        | ">" | "<" | ">=" | "<=" | "and" | "or" | "unless" | "</" | ">/" => {
+        "+" | "-" | "*" | "/" | "%" | "^" | "atan2" | "bitand" | "bitor" | "bitxor" | "default"
+        | "if" | "ifnot" | "==" | "!=" | ">" | "<" | ">=" | "<=" | "and" | "or" | "unless"
+        | "</" | ">/" => {
             arity(2)?;
             let tuple_match = scalar_tuple_match(op, &args[1]);
             if args
@@ -139,8 +143,12 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
                     .iter()
                     .any(|e| matches!(e.0.ty, Type::Range | Type::String | Type::Tuple))
                 || set_operator(op) && args.iter().any(|e| e.0.ty != Type::Instant);
-            let prom_only = matches!(op, "</" | ">/");
-            if prom_only && (args[0].0.ty != Type::Instant || vm_only) {
+            let bitwise = matches!(op, "bitand" | "bitor" | "bitxor");
+            if bitwise && vm_only {
+                return Err("bitwise operators require scalar or instant vector operands".into());
+            }
+            let trim = matches!(op, "</" | ">/");
+            if trim && (args[0].0.ty != Type::Instant || vm_only) {
                 return Err("histogram trim requires a vector on the left".into());
             }
             // VM folds a comparison between two strings to a number.
@@ -165,7 +173,7 @@ pub(super) fn apply(op: &str, a: &str, args: &[Expr], parsed: Option<Mode>) -> R
                 ty,
                 if vm_only {
                     Some(Mode::MetricsQl)
-                } else if prom_only {
+                } else if trim || bitwise {
                     Some(Mode::PromQl)
                 } else {
                     None

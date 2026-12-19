@@ -133,12 +133,7 @@ impl Expr {
         let mut parser = Parser {
             source,
             mode,
-            tokens: &lexer::lex(
-                source,
-                options.max_tokens,
-                mode == Mode::PromQl && options.build.syntax_features & names::FEATURE != 0,
-                mode,
-            )?,
+            tokens: &lexer::lex(source, options.max_tokens, mode)?,
             index: 0,
             options,
             validation,

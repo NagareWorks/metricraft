@@ -1,12 +1,12 @@
 # 语言支持
 
-稳定基线为 Prometheus **3.16.0**、VictoriaMetrics **1.156.0**，后者的 MetricsQL 解析器依赖为 **v0.87.6**。目录覆盖该基线全部 91 个 PromQL 函数和 14 个聚合，以及文档列出的全部 195 个 MetricsQL 函数和 37 个聚合。链式方法与 `Q.function(name, *args)` 共用原生签名校验。
+开发分支的测试基线为 Prometheus **3.17.0**、VictoriaMetrics **1.158.0**，后者的 MetricsQL 解析器依赖为 **v0.87.6**。目录覆盖该基线全部 91 个 PromQL 函数和 14 个聚合，以及文档列出的全部 195 个 MetricsQL 函数和 37 个聚合。链式方法与 `Q.function(name, *args)` 共用原生签名校验。
 
 方言支持会双向检查。API 参考用 `vm_only` 标注 MetricsQL 专有方法，用 `prom_only` 标注 PromQL 专有方法。例如，该基线中的 `histogram_count()`、`histogram_sum()` 要求 PromQL，在 MetricsQL 中会被拒绝，通过 `Q.function()` 调用或嵌套使用也一样。部分共享方法还存在方言专有的参数形式，因此没有专有标记并不保证所有调用形式都支持两种语言。
 
 这是查询构建器与 HTTP 客户端，不是查询求值器。后端计算、存储、陈旧数据处理和原生直方图数据处理由所选服务器负责。现成的查询字符串直接交给客户端。数字与时长输入会规范化，生成文本不包含注释或尾随逗号，也没有插入原始表达式的 API。
 
-For the 0.4.0rc0 parser, current version scope and Prometheus 3.16 changes, see the maintained [English language support](../language-support.md) and [query parsing](../query-parsing.md) pages.
+Prometheus 3.17 默认允许名称使用 Unicode 字母和点号。按位运算可用 `bitand()`、`bitor()` 和 `bitxor()`，Python 的 `&` 和 `|` 仍表示集合运算。查询所有数据标签时请用 `info(up)`，3.17 会拒绝 `info(up, {})`。详见[语言支持](../language-support.md)和[查询解析](../query-parsing.md)。
 
 ```mermaid
 flowchart TB

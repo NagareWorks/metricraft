@@ -8,10 +8,10 @@ from datetime import datetime, timezone
 
 SOURCES = {
     "prom-signatures": "https://raw.githubusercontent.com/prometheus/prometheus/main/promql/parser/functions.go",
-    "prom-baseline-signatures": "https://raw.githubusercontent.com/prometheus/prometheus/v3.16.0/promql/parser/functions.go",
+    "prom-baseline-signatures": "https://raw.githubusercontent.com/prometheus/prometheus/v3.17.0/promql/parser/functions.go",
     "prom-functions": "https://raw.githubusercontent.com/prometheus/prometheus/main/docs/querying/functions.md",
     "prom-operators": "https://raw.githubusercontent.com/prometheus/prometheus/main/docs/querying/operators.md",
-    "prom-baseline-operators": "https://raw.githubusercontent.com/prometheus/prometheus/v3.16.0/docs/querying/operators.md",
+    "prom-baseline-operators": "https://raw.githubusercontent.com/prometheus/prometheus/v3.17.0/docs/querying/operators.md",
     "prom-basics": "https://raw.githubusercontent.com/prometheus/prometheus/main/docs/querying/basics.md",
     "metricsql": "https://raw.githubusercontent.com/VictoriaMetrics/VictoriaMetrics/master/docs/victoriametrics/MetricsQL.md",
 }

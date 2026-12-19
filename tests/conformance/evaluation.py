@@ -62,6 +62,11 @@ def cases(start, index=10):
     limits = Q.from_metric("mc_limit")
     return [
         Case("sum_by", totals, jobs(3 * index, 10), range_check=True),
+        Case("unicode_alias", temperature.where_regex("job", r"\p{lowercase letter}+").sum().by("job"),
+             jobs(3 * index, 10)),
+        Case("bitand", totals.bitand(7), jobs((3 * index) & 7, 2), ("promql",), range_check=True),
+        Case("bitor", totals.bitor(1), jobs((3 * index) | 1, 11), ("promql",)),
+        Case("bitxor", totals.bitxor(2), jobs((3 * index) ^ 2, 8), ("promql",)),
         Case("sum_without", temperature.sum().without("instance"), jobs(3 * index, 10)),
         Case("ungrouped_sum", temperature.sum(), [({}, 3 * index + 10)]),
         Case("rate_by", rates, jobs(15, 3), range_check=True),

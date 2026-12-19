@@ -1,7 +1,7 @@
 # Language support
 
-MetriCraft **0.4.0rc0** targets Prometheus **3.16.0** and VictoriaMetrics
-**1.156.0**, whose MetricsQL parser dependency is **v0.87.6**. The catalog covers
+The development branch targets Prometheus **3.17.0** and VictoriaMetrics
+**1.158.0**, whose MetricsQL parser dependency is **v0.87.6**. The catalog covers
 all 91 PromQL functions and 14 aggregates, and all 195 documented MetricsQL
 functions and 37 aggregates in this baseline. Use fluent methods or
 `Q.function(name, *args)`; both use the same native signature checks.
@@ -15,10 +15,17 @@ the subset of calls available in their own version. In particular:
 | --- | --- |
 | `integral()` | Prometheus 3.16+, experimental functions |
 | `anchored` / `smoothed` | Stable in Prometheus 3.16; 3.15 needs the server's extended-range feature flag |
-| Unquoted Unicode/dotted input names | Prometheus 3.16+, `promql-unquoted-utf8-names` when parsing; generated names remain quoted |
+| Unquoted Unicode and dotted names | Prometheus 3.17 accepts these by default. MetriCraft still emits portable quoted names. |
+| `bitand`, `bitor`, `bitxor` | Prometheus 3.17. These have the same precedence as multiplication. Python `&` and `\|` keep their set semantics. |
 
-The 2026-11-11 audit found no function or aggregate catalog additions between
-VictoriaMetrics 1.153.0 and 1.156.0. Backend fixes remain the server's responsibility.
+Use `Q.from_metric("flags").bitand(4)` to mask a value. For the experimental
+`info()` function, omit the second argument to include every data label.
+Prometheus 3.17 rejects `info(up, {})`. Existing builder calls with an empty
+`Q.from_labels()` emit `info(up)`. A matcher such as `{job=""}` remains valid.
+
+VictoriaMetrics 1.156.0 and 1.158.0 both use MetricsQL 0.87.6.
+The server controls histogram conversion, numeric evaluation and HTTP filter
+parameters. MetriCraft passes query text to the selected backend.
 
 Support is checked in both directions. The API reference marks MetricsQL-only
 methods as `vm_only` and PromQL-only methods as `prom_only`. For example,
@@ -125,10 +132,7 @@ gaps, unmatched topics and rejected probes fail the workflow.
 
 Reports, upstream snapshots and hashes are generated Actions artifacts, outside
 the library and unit-test suite. New unreleased upstream-main functions and operators
-remain visible as `upstream_ahead`. The 2026-11-11 snapshot includes `bitand`,
-`bitor` and `bitxor`; these are absent from Prometheus 3.16.0 and are not yet
-supported. A baseline upgrade must add implementation and execution
-witnesses together. Passing witnesses do not prove every possible expression or
+remain visible as `upstream_ahead`. Passing witnesses do not prove every possible expression or
 numerical equivalence between PromQL and MetricsQL.
 
 Build limits bound emitted bytes and expanded AST occurrences. They do not cap

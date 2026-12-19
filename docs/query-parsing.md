@@ -8,8 +8,8 @@ uv add "metricraft==0.4.0rc0"
 ```
 
 The Python and C bindings use the same immutable Rust graph as the builder.
-The parser supports a subset of **Prometheus 3.16.0 PromQL** and
-**VictoriaMetrics 1.156.0 / MetricsQL 0.87.6**.
+The development branch supports a subset of **Prometheus 3.17.0 PromQL** and
+**VictoriaMetrics 1.158.0 / MetricsQL 0.87.6**.
 
 ## Python
 
@@ -265,20 +265,17 @@ automatically. Comments and source formatting are discarded; query evaluation
 and constant folding are not performed. The full input must be consumed.
 
 Prometheus 3.16's `anchored` and `smoothed` selectors parse without an opt-in.
-Pass `features=("promql-unquoted-utf8-names",)` to parse unquoted Unicode letters
-and non-leading dots in metric and label names. The rules also cover grouping
-and vector matching. Combining marks, non-ASCII digits and punctuation still
-require quoting; names retain their exact spelling without normalization.
-Letter classification uses Unicode 17, matching the pinned Prometheus binary.
-Under this opt-in, grouping and matching labels containing colons also require
-quotes; the legacy mode retains the upstream's older grouping-label behavior.
-The builder quotes these names, so this input-only flag need not be repeated
-when building the parsed query. Numeric `Inf`/`NaN` remain literals, while
+Prometheus 3.17 accepts Unicode letters and non-leading dots in metric,
+label, grouping and matching names by default. MetriCraft accepts the old
+`promql-unquoted-utf8-names` flag and emits quoted names for portability.
+Combining marks and non-ASCII digits need quoting. Names keep their original
+spelling without normalization. The parser uses Unicode 17 letter categories.
+Numeric `Inf`/`NaN` remain literals, while
 `Inf.total` and `NaN.total` are metric names.
 
 Computed durations in range windows, subquery windows/steps and `offset` accept
 `+`, `-`, `*`, `/`, `%`, `^`, parentheses, `step()`, `range()`, `min_of(a, b)` and
-`max_of(a, b)`, following the pinned Prometheus 3.16 grammar. Pass
+`max_of(a, b)`, following the pinned Prometheus 3.17 grammar. Pass
 `features=("promql-duration-expr",)` to both parsing and building; the server
 must enable the same feature. `@` still accepts a literal or `start()`/`end()`.
 For offsets, enclose the complete duration calculation in parentheses: `up offset 1h + 2` adds two to the
@@ -366,10 +363,11 @@ pattern in `^(?:…)$` before compilation, so the quote must close with `\E`.
 A template can supply the two ends separately. For example,
 `WITH (f(a,b)=up{job=~a+b}) f("\\Q", "api\\E")` matches the literal `api`.
 
-**Unreleased.** Use the exact Unicode 17 category and script names
-recognized by Prometheus 3.16.0, such as `\p{Greek}`, `\p{Old_Italic}`
-or `\P{Latin}`. RE2 also accepts `Any` and a leading `^` inside braces.
-Aliases such as `Grek` and assignments such as `sc=Greek` are invalid.
+**Unreleased.** The pinned servers accept Unicode 17 scripts, categories
+and category aliases. Names ignore ASCII case, spaces, hyphens and underscores.
+For example, `\p{Greek}`, `\p{old italic}`, `\p{Lowercase_Letter}` and `\P{ASCII}`
+are valid. RE2 also accepts `Any`, `Assigned` and a leading `^` inside braces.
+The script abbreviation `Grek` and the assignment `sc=Greek` are invalid.
 Inside a character class, `[a&&b]` matches `a`, `&` or `b`. A second
 opening bracket is literal unless it starts a POSIX class such as
 `[[:digit:]]`. The SDK checks syntax and empty-string matching. The

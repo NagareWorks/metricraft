@@ -81,7 +81,7 @@ register(en.PARAMETERS, {
 register(en.VALUE_OVERRIDES, {
     "from_string": "字符串字面量内容。引号、反斜杠和控制字符会被转义，绝不解析任意查询文本。",
     "from_duration": "时长字面量，如 '5m'。MetricsQL 支持小数和相对区间单位（如 '1.5i'），构建时检查方言。",
-    "from_numeric_literal": "数字表示，如 '1.25'、'2K' 或 '4Mi'。支持 K/M/G/T 与 Ki/Mi/Gi/Ti 后缀，区分大小写；移除下划线。值规范化为普通标量，可用于两种方言。拒绝多余查询词法元素及后缀溢出。",
+    "from_numeric_literal": "单个数值，例如 '1.25'、'0x10'、'0o10'、'0b10'、'2K' 或 '4MiB'。MetricsQL 大小单位支持大小写混用和可选 B。单独的小写 m 表示分钟，请用 from_duration。无前缀整数按十进制构建，'010' 是 10，而两种查询解析器将 '010' 读作八进制。结果可用于两种方言。非法进制数字、多余词元或大小溢出会被拒绝。",
     "from_scalar": "数字字面量，包括 IEEE NaN 和无穷。拒绝 bool，值使用原生浮点表示。",
     "count_values_over_time": "保存所统计样本值的非空输出标签名；该参数是标签名，不是数值阈值。",
     "duration_over_time": "允许的最大样本间隔，单位为秒，应使用正标量。",

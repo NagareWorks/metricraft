@@ -120,6 +120,38 @@ def test_stable_duration_functions_are_scoped_to_windows():
     assert Q.from_numeric_literal("1_000Ki").build() == "1024000"
 
 
+@pytest.mark.parametrize("text,mode,expected", [
+    ("0x10", "promql", "16"), ("0x_1f", "promql", "31"),
+    ("0XA", "metricsql", "10"), ("0b_1_0", "metricsql", "2"),
+    ("0o77", "metricsql", "63"), ("2mb", "metricsql", "2000000"),
+    ("2KiB", "metricsql", "2048"), ("2.5g", "metricsql", "2500000000"),
+    ("1_000MiB", "metricsql", "1048576000"),
+])
+def test_numeric_builder_normalizes_upstream_tokens(text, mode, expected):
+    assert Q.parse(text, mode).build(mode) == expected
+    q = Q.from_numeric_literal(text)
+    assert q.build("promql") == q.build("metricsql") == expected
+
+
+def test_numeric_builder_preserves_decimal_contract():
+    assert Q.from_numeric_literal("-0x10").build() == "-16"
+    assert Q.from_numeric_literal("+0o77").build() == "63"
+    assert Q.from_numeric_literal("-1kiB").build() == "-1024"
+    assert Q.from_numeric_literal("010").build() == "10"
+    assert Q.parse("010", "promql").build("promql") == "8"
+    assert Q.from_numeric_literal("1e2Ki").build() == "102400"
+
+
+@pytest.mark.parametrize("text", [
+    "0x", "0x+1", "0o8", "0b_0_", "0x8000000000000000", "0b-10", "2m",
+    "0x10 or up", "1GiB+2", "0x1e+2", "1__0kiB", "KiB", "1e2KiB",
+    "0x-1", "+-0x10", "0x_+1", "1MBx", "9" * 305 + "TiB",
+])
+def test_numeric_builder_rejects_invalid_extended_tokens(text):
+    with pytest.raises(ValueError):
+        Q.from_numeric_literal(text)
+
+
 @pytest.mark.parametrize("duration", [lambda: Q.time(), lambda: Q.from_scalar(float("inf")),
                                       lambda: Q.from_scalar(1).eq(2).bool(), lambda: Q.step() / 0])
 def test_duration_expression_rejects_unsupported_nodes(duration):

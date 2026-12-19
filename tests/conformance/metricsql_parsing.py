@@ -1017,6 +1017,8 @@ UNARY_TRANSFORMS = (
     'rad sin sinh sqrt tan tanh sgn scalar'
 ).split()
 SCOPED = WITH_EXPRESSIONS + KEEP_NAMES + FILLS + TIMESTAMPS + INTERVALS + [
+    'AVG by(job)(a, b, c,)', 'avg(a, b, c) without(job)',
+    'sum(a, b + c, rate(d[5m]))', 'max(min(a, b), c)', 'sum2(a, b)',
     'sum("s",up) by(job) limit 2',
     'sum("s")',
     'WITH(s="s") sum(up,s,down)',
@@ -1362,6 +1364,7 @@ FILL_NAMES = tuple(name for word in ('fill', 'fill_left', 'fill_right')
                    for name in (word, word.upper()))
 POSITIVE += ['up {} ({})'.format(op, name) for op in SET_OPERATORS for name in FILL_NAMES]
 NEGATIVE = [
+    'sum(a,,b)', 'avg by(job)(a,b) without(zone)', 'avg(a,b) by(job) by(zone)',
     'WITH(f(x)=up{job=x},g(y)=f(y)) g("s")+g(up)',
     'WITH(f(x)=x+1,g(y)=f(y)) g(2)+g(2,up)',
     'WITH(f(x)=up[x],g(y)=f(y)) g(1m)+g(up)',
@@ -1865,6 +1868,9 @@ UNUSED = {
 # The Go parser accepts the syntax. Check each reason on VM itself below.
 EXECUTION_ERRORS = {
     'topk(3,up,down)': 'unexpected number of args; got 3; want 2',
+    'quantile(0.5,up,down)': 'unexpected number of args; got 3; want 2',
+    'count_values("v",up,down)': 'unexpected number of args; got 3; want 2',
+    'outliers_iqr(up,down)': 'unexpected number of args; got 2; want 1',
     'up @ "1"': 'modifier must return a non-NaN value',
     'up @ ("1")': 'modifier must return a non-NaN value',
     'count_values(1,mc_temperature)': 'arg #1 must be a string',
@@ -2068,6 +2074,10 @@ def check_results(client, start, report, compare):
     from metricraft import QueryBuilder as Q
     check_execution_errors(client, start + 600, report)
     cases = [
+        ('avg(mc_temperature, mc_temperature * 2) by(job)',
+         [({'job': 'api'}, 22.5), ({'job': 'worker'}, 15)]),
+        ('sum without(instance)(mc_temperature{instance="a"}, mc_temperature{instance="b"})',
+         [({'job': 'api'}, 30)]),
         ('WITH (s="a",b=s+"pi" keep_metric_names) sum(mc_temperature{job=b})', [({}, 30)]),
         ('WITH(f(x)=x,s=f("api") keep_metric_names) sum(mc_temperature{job=~s})', [({}, 30)]),
         ('("a" + ("b")) keep_metric_names == "ab"', [({}, 1)]),

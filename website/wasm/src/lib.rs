@@ -1,6 +1,6 @@
-//! The documentation's deliberately small UI contract, backed by the real SDK core.
-//! This is not a published JavaScript SDK or a query execution engine.
+//! Browser demo and saved-query SDK bindings for the same Rust core.
 mod query;
+mod session;
 
 use metricraft_core::{Expr, Mode};
 use serde::Deserialize;

@@ -201,3 +201,4 @@ node_modules/
 website/.astro/
 website/.generated/
 website/public/playground-wasm/
+/typescript/*.tgz

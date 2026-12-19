@@ -155,7 +155,14 @@ jobs:
           python-version: '3.12'
       - uses: ./.github/actions/documentation-tools
       - run: npm ci
+      - name: Check installed TypeScript package in Node and Chrome
+        working-directory: typescript
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          npm run test:pack
       - run: npm run check
+      - run: node scripts/generate-sdk.mjs --check-dist
       - run: npm run build
       - run: python scripts/check-native.py
       - uses: actions/upload-artifact@v4

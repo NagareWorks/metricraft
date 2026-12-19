@@ -98,6 +98,15 @@ export const groups = [
         description:
           "Search by method name or choose a category to check parameters, defaults and return values.",
       },
+      {
+        slug: "reference/typescript",
+        source: "docs/typescript.md",
+        title: "TypeScript API",
+        description:
+          "Open saved queries, edit the original tree and query a backend in Node or the browser.",
+        parent: "reference/api",
+        apiCategory: "typescript",
+      },
       ...apiCategories.map((category) => ({
         slug: `reference/api/${category.id}`,
         source: `docs/reference/${category.id}.md`,
@@ -200,8 +209,18 @@ export const guidePages = pages.filter(
 export function sectionGroups(current = "", locale = "en") {
   const section = sectionFor(current);
   if (section === "api") {
+    const typescript = "reference/typescript";
+    if (current === typescript)
+      return [
+        {
+          title: "TypeScript",
+          pages: pages
+            .filter((p) => p.slug === typescript)
+            .map((p) => localizedPage(p, locale)),
+        },
+      ];
     const reference = pages
-      .filter((p) => isApiPage(p.slug))
+      .filter((p) => isApiPage(p.slug) && p.slug !== typescript)
       .map((p) => localizedPage(p, locale));
     const connection = [
       "reference/api/client",

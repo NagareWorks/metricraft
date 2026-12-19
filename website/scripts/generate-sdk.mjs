@@ -1,0 +1,114 @@
+// Read the public TypeScript surface without requiring a Rust build for docs development.
+import { readFileSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import ts from "typescript";
+import descriptions from "./sdk-descriptions.json" with { type: "json" };
+
+const source = "typescript/src/index.ts";
+const read = (file) =>
+  readFileSync(new URL("../../" + file, import.meta.url), "utf8");
+const { outputText, diagnostics } = ts.transpileDeclaration(read(source), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022 },
+});
+assert.deepEqual(
+  diagnostics.map((d) => d.messageText),
+  [],
+);
+if (process.argv.includes("--check-dist")) {
+  assert.equal(
+    outputText,
+    read("typescript/dist/index.d.ts").replaceAll("\r\n", "\n"),
+  );
+}
+const file = ts.createSourceFile(
+  "index.d.ts",
+  outputText,
+  ts.ScriptTarget.Latest,
+  true,
+);
+const text = (node) => node.getText(file);
+const names = new Set();
+
+function generate(locale) {
+  const groups = new Map();
+  const local = (pair) => {
+    const value = pair?.[locale === "en" ? 0 : 1];
+    assert.ok(value, "Missing SDK translation: " + pair);
+    return value;
+  };
+  function add(group, name, signature, members, result, fields = false) {
+    const key = group === "SDK" ? name : group + "." + name;
+    const doc = descriptions[key];
+    assert.ok(doc, "Missing API entry: " + key);
+    names.add(key);
+    const parameters = members.map((p) => {
+      const name = text(p.name);
+      return {
+        name,
+        display: name + (p.questionToken ? "?" : ""),
+        type: text(p.type),
+        default: p.questionToken ? local(doc.defaults[name]) : null,
+        description: local(doc.params[name]),
+      };
+    });
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push({
+      name,
+      signature,
+      parameters,
+      fields,
+      id: "ts-" + key.toLowerCase().replace(".", "-"),
+      purpose: local(doc.purpose),
+      notes: doc.notes ? local(doc.notes) : "",
+      returns: result,
+      badges: [],
+      example: "",
+      source,
+    });
+  }
+  for (const node of file.statements) {
+    const name = text(node.name);
+    const call = (parent, fn, method, result) => {
+      const prefix =
+        parent === "SDK" ? (fn === "ParseError" ? "new " : "") : parent + ".";
+      const signature =
+        prefix +
+        fn +
+        "(" +
+        method.parameters.map(text).join(", ") +
+        "): " +
+        result;
+      add(parent, fn, signature, method.parameters, result);
+    };
+    if (ts.isFunctionDeclaration(node))
+      call("SDK", name, node, text(node.type));
+    else if (ts.isClassDeclaration(node)) {
+      const constructor = node.members.find(ts.isConstructorDeclaration);
+      call("SDK", name, constructor, name);
+      assert.deepEqual(
+        node.members.filter(ts.isPropertyDeclaration).map((m) => text(m.name)),
+        ["kind", "start", "end"],
+      );
+    } else if (ts.isTypeAliasDeclaration(node)) {
+      add("SDK", name, text(node).replace(/^export |;$/g, ""), [], "", true);
+    } else {
+      assert.ok(ts.isInterfaceDeclaration(node));
+      const fields = node.members.filter(ts.isPropertySignature);
+      add("SDK", name, text(node).replace(/^export /, ""), fields, "", true);
+      for (const method of node.members.filter(ts.isMethodSignature))
+        call(name, text(method.name), method, text(method.type));
+    }
+  }
+  return [...groups].map(([name, methods]) => ({ name, methods }));
+}
+for (const locale of ["en", "zh"]) {
+  const data = generate(locale);
+  writeFileSync(
+    new URL("../.generated/sdk." + locale + ".json", import.meta.url),
+    JSON.stringify(data),
+  );
+}
+assert.deepEqual([...names].sort(), Object.keys(descriptions).sort());
+console.log(
+  "Checked " + names.size + " TypeScript API entries in both languages.",
+);

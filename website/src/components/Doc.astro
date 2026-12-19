@@ -60,10 +60,30 @@ const next =
     }
     <main id="content" class="doc-main" data-pagefind-body>
       {
-        section !== "playground" && page.slug !== "reference/api" && (
-          <div class="eyebrow">
-            {section === "api" ? "Python API" : page.group}
-          </div>
+        section === "api" ? (
+          <label class="sdk-picker">
+            {t("SDK language")}
+            <select id="sdk-language">
+              <>
+                <option
+                  data-sdk="python"
+                  value={href("reference/api")}
+                  selected={page.slug !== "reference/typescript"}
+                >
+                  Python
+                </option>
+                <option
+                  data-sdk="typescript"
+                  value={href("reference/typescript")}
+                  selected={page.slug === "reference/typescript"}
+                >
+                  TypeScript
+                </option>
+              </>
+            </select>
+          </label>
+        ) : (
+          section !== "playground" && <div class="eyebrow">{page.group}</div>
         )
       }
       <h1 data-pagefind-meta="title">{page.title}</h1>

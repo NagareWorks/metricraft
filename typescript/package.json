@@ -1,0 +1,45 @@
+{
+  "name": "@metricraft/sdk",
+  "version": "0.0.0-dev",
+  "private": true,
+  "description": "Edit saved PromQL and MetricsQL queries with the MetriCraft Rust AST.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NagareWorks/metricraft.git",
+    "directory": "typescript"
+  },
+  "bugs": {
+    "url": "https://github.com/NagareWorks/metricraft/issues"
+  },
+  "homepage": "https://nagareworks.github.io/metricraft/",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "README.md",
+    "dist/LICENSE",
+    "dist/index.js",
+    "dist/index.d.ts",
+    "dist/builder.js",
+    "dist/_bindings.js",
+    "dist/builder_bg.wasm"
+  ],
+  "scripts": {
+    "build": "python ../website/scripts/build-wasm.py --sdk && tsc",
+    "test": "python tests/fixtures.py",
+    "test:pack": "node tests/pack.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.30",
+    "playwright-core": "1.56.1",
+    "typescript": "5.9.3"
+  }
+}

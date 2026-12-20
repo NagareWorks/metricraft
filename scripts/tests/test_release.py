@@ -172,6 +172,93 @@ class ReleaseTests(unittest.TestCase):
             ["gh", "release", "upload", self.tag, file],
         ])
 
+    def test_push_builds_only_and_live_dispatch_requires_a_tag_build(self):
+        tag = "v0.4.0"
+        ref = "refs/tags/" + tag
+        push = release.plan("push", ref, True, "", "npm")
+        self.assertEqual((push["live"], push["target"], push["channel"]), ("false", "both", "latest"))
+        self.assertEqual(release.plan("workflow_dispatch", ref, True, "", "github")["live"], "true")
+        with self.assertRaises(ValueError):
+            release.plan("workflow_dispatch", ref, False, "", "github")
+        run = dict(id=42, run_attempt=1, event="push", path=".github/workflows/release.yml", head_branch=tag,
+                   head_sha=self.sha, status="completed", conclusion="success")
+        with patch("release.check_tag") as check, patch("release.subprocess.check_output") as gh:
+            for invalid in ("", "0", "42/attempts/1"):
+                with self.assertRaises(ValueError):
+                    release.check_build_run(invalid, tag, self.sha)
+            gh.assert_not_called()
+            for key, bad in (("id", 43), ("event", "workflow_dispatch"), ("event", "pull_request"),
+                             ("path", "other.yml"), ("head_branch", self.tag), ("head_sha", "0" * 40),
+                             ("status", "in_progress"), ("conclusion", "failure")):
+                gh.return_value = json.dumps(dict(run, **{key: bad}))
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    release.check_build_run("42", tag, self.sha)
+            gh.return_value = json.dumps(run)
+            self.assertEqual(release.check_build_run("42", tag, self.sha), "1")
+            check.assert_called_with(tag, self.sha)
+
+    def test_live_jobs_pin_artifact_ids_and_reject_a_different_attempt(self):
+        files = [dict(name=f"metricraft-dist-{i}", id=i, expired=False) for i in range(1, 6)]
+        files.append(dict(name="metricraft-sdk", id=6, expired=False))
+        with patch("release.check_build_run", return_value="1") as check, \
+                patch("release.subprocess.check_output") as gh:
+            gh.return_value = json.dumps(dict(artifacts=files))
+            inputs = release.build_inputs("42", self.tag, self.sha, "both")
+            self.assertEqual(inputs, dict(build_run="42", attempt="1", python_ids="1,2,3,4,5", npm_id=6))
+            for i in (0, 5):
+                gh.return_value = json.dumps(dict(artifacts=files[:i] + files[i + 1:]))
+                missing, remaining = ("python", "npm") if i == 0 else ("npm", "python")
+                for target in ("both", "github", missing):
+                    with self.subTest(target=target), self.assertRaises(ValueError):
+                        release.build_inputs("42", self.tag, self.sha, target)
+                chosen = release.build_inputs("42", self.tag, self.sha, remaining)
+                key = "npm_id" if remaining == "npm" else "python_ids"
+                self.assertEqual(chosen, {"build_run": "42", "attempt": "1", key: inputs[key]})
+            check.return_value = "2"
+            for action in ("pending", "github"):
+                with patch.dict(os.environ, BUILD_RUN="42", BUILD_ATTEMPT="1",
+                                RELEASE_TAG=self.tag, SOURCE_SHA=self.sha), \
+                        patch.object(sys, "argv", ["release.py", action, "python", "dist"]), \
+                        self.assertRaisesRegex(ValueError, "attempt changed"):
+                    release.main()
+                check.assert_called_with("42", self.tag, self.sha)
+
+    @patch("release.check_tag")
+    @patch("release.github_release")
+    @patch("release.subprocess.run")
+    def test_publish_one_release_only_after_both_registries_match(self, run, lookup, check):
+        info = release.versions("v0.4.0")
+        files = [self.dir / name for name in ("a.whl", "b.whl", "c.whl", "d.whl", "s.tar.gz", "sdk.tgz")]
+        for file in files:
+            file.write_bytes(file.name.encode())
+        pypi = {"urls": [{"filename": f.name, "digests": {"sha256": release.digest(f)}} for f in files[:-1]]}
+        integrity = "sha512-" + base64.b64encode(hashlib.sha512(files[-1].read_bytes()).digest()).decode()
+        npm = {"versions": {"0.4.0": {"dist": {"integrity": integrity}}}, "dist-tags": {"latest": "0.4.0"}}
+        assets = [dict(name=p.name, state="uploaded", digest="sha256:" + release.digest(p)) for p in files]
+        draft = dict(assets=assets, draft=True, prerelease=False, published_at=None)
+        complete = dict(draft, draft=False, published_at="2026-12-20")
+        with patch("release.python_files", return_value=files[:-1]), \
+                patch("release.npm_file", return_value=files[-1]), patch("release.registry") as registry:
+            for responses in ([None], [pypi, None], [pypi, dict(npm, **{"dist-tags": {}})],
+                              [pypi, dict(npm, versions={"0.4.0": {"dist": {"integrity": "bad"}}})]):
+                registry.side_effect = responses
+                with self.assertRaises(ValueError):
+                    release.finalize(self.dir, self.dir, info, self.sha)
+                run.assert_not_called()
+                lookup.assert_not_called()
+            # A manual npm upload has the exact integrity. Finalize twice without publishing again.
+            registry.side_effect = [pypi, npm, pypi, npm]
+            lookup.side_effect = [None, dict(draft, assets=[]), draft, complete, complete]
+            for _ in range(2):
+                release.finalize(self.dir, self.dir, info, self.sha)
+            calls = [call.args[0] for call in run.call_args_list]
+            self.assertEqual([cmd[2] for cmd in calls], ["create", "upload", "edit"])
+            self.assertNotIn("--prerelease", calls[0])
+            self.assertIn("npm install @metricraft/sdk@0.4.0", calls[0][-1])
+            self.assertEqual(calls[1][4:], files)
+            self.assertIn("--draft=false", calls[2])
+            check.assert_called_with(info["tag"], self.sha)
+
     def test_lookup_failures_are_not_absence(self):
         for status in (401, 403, 429, 500):
             with patch("release.urlopen", side_effect=HTTPError("url", status, "error", {}, None)):
@@ -190,8 +277,12 @@ class ReleaseTests(unittest.TestCase):
         for job in ("publish", "publish-npm", "github-release"):
             block = workflow.split("\n  " + job + ":\n")[1].split("\n\n")[0]
             self.assertIn("github.ref_type == 'tag'", block)
-            self.assertIn("github.event_name != 'pull_request'", block)
+            self.assertIn("github.event_name == 'workflow_dispatch'", block)
             self.assertIn("needs.plan.outputs.live == 'true'", block)
+        self.assertEqual(workflow.count("run-id: ${{ needs.plan.outputs.build-run }}"), 2)
+        self.assertEqual(workflow.count("artifact-ids: ${{ needs.plan.outputs."), 2)
+        self.assertIn("needs.publish-npm.result == 'success'", workflow)
+        self.assertIn("scripts/release.py github dist sdk", workflow)
         self.assertIn('npm publish ./sdk/*.tgz', workflow)
         self.assertIn('--tag "$CHANNEL"', workflow)
         self.assertNotIn("npm stage", workflow)

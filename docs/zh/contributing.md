@@ -115,13 +115,19 @@ PyPI 和 npm 分别使用 `release` 与 `npm` 环境保护发布。管理员应�
 | `v0.4.0-rc.2` | `0.4.0rc2` | `0.4.0-rc.2` | `next` |
 | `v0.4.0` | `0.4.0` | `0.4.0` | `latest` |
 
-演练时，在 **Release → Run workflow** 中选择分支，保持 **publish** 关闭，按上表填写 **rehearsal-tag**。修改发布入口或相关契约测试的 PR 会针对最新提交自动演练 RC。两种演练都不会创建标签、生成 GitHub Release 或上传到软件仓库。不要选择历史标签手动运行，它们使用当时的旧工作流。
+在 **Release → Run workflow** 中选择分支，保持 **publish** 关闭，按上表填写 **rehearsal-tag** 就能只做演练。修改发布工作流或契约测试的 PR 会用最新提交演练正式版。不要手动运行历史标签，它们仍使用当时的工作流。
 
-Python 侧在四个平台安装 wheel，从 sdist 重新构建，并用 Linux wheel 自带的原生库查询两个后端。npm 侧用同一份压缩包验证六个运行时。推送新版本标签会启动两侧流程，Python 发布还需通过完整 CI。发布后，四个平台分别回装 PyPI 上的 wheel 并核对 SHA-256。GitHub Release 附上 Python 产物。npm 侧核对压缩包摘要和分发标签。
+1. 只推送一次共用标签。这一步只构建和验收两个 SDK。等待完整 CI、四个平台的 wheel 安装、sdist 重建、两个真实后端的查询和同一 npm 包的六运行时测试通过。记下这次推送触发的运行 ID，产物保留 14 天。
+2. 首次发布 npm 包时，维护者可以从这次标签构建下载已验收的 `.tgz`，按上表选择分发标签并公开发布。不要重新打包或使用演练产物。自动上传使用 `NagareWorks/metricraft` 的 `release.yml` 配置可信发布。PyPI 使用 `release` 环境，npm 使用 `npm` 环境并允许直接发布。
+3. 在 **Run workflow** 中选择同一个标签，把推送触发的运行 ID 填入 **build-run**，勾选 **publish** 并选择 **target**。所有目标都复用原始文件。工作流核对标签和提交，跳过摘要相同的文件。摘要冲突或 npm 分发标签将回退时，工作流会停止。
 
-如果只上传了部分文件，在原运行记录中选择 **Re-run failed jobs**，复用已经验证的产物。上传前会核对远端标签和已有文件，内容相同则跳过，摘要不符就停止。若某一侧完全缺失，可以手动选择原标签，把 **target** 设为 **python** 或 **npm**，再启用 **publish**。不要移动标签，也不要重新构建后覆盖已上传的文件。同一 npm 分发标签的上传会依次执行。排队时不要重复提交恢复任务，以免替换尚未启动的任务。若恢复会让标签指向旧版本，任务会停止。GitHub Release 中断后，工作流会按 ID 复查空占位项，只补传缺失的附件，再确认发布状态。
+| 目标 | 执行内容 |
+| --- | --- |
+| `both` | 分别补传两端缺失的文件，最后发布一个 GitHub Release。 |
+| `python` 或 `npm` | 仅上传或恢复指定一端。 |
+| `github` | 两端分别上传后完成 GitHub Release，不写入 PyPI 或 npm。 |
 
-可信发布使用 GitHub 托管的运行器和 `NagareWorks/metricraft` 的 `release.yml`。PyPI 项目 `metricraft` 使用 `release` 环境。首次发布 npm 包前，为 `@metricraft/sdk` 单独配置 `npm` 环境并允许直接发布。演练无需发布凭据。
+发布 GitHub Release 前，工作流会在四个平台从 PyPI 回装，核对五个 Python 文件的摘要、npm 包完整性和分发标签。全部通过后，才会在同一个草稿中挂齐六个文件并公开。中断后先等待运行中的任务结束，再用原来的 **build-run** 重试缺失的目标。恢复草稿时只补缺失的附件。
 
 自由线程 Python 3.14t 和 3.15t 通过 `PYTHON_GIL=0` 和 `METRICRAFT_REQUIRE_FREE_THREADED=1` 运行完整 Python 测试。会话检查会拒绝非自由线程解释器或启用了 GIL 的进程。wheel 安装矩阵也覆盖这两种运行时，子进程即使使用 Python 隔离模式也会显式保持 GIL 关闭。
 

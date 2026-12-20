@@ -228,35 +228,36 @@ into separate build directories and fills in the version metadata there.
 | `v0.4.0-rc.2` | `0.4.0rc2` | `0.4.0-rc.2` | `next` |
 | `v0.4.0` | `0.4.0` | `0.4.0` | `latest` |
 
-To rehearse, select **Release → Run workflow**, choose a branch and leave
-**publish** off. Set **rehearsal-tag** to either format. A PR changing the
-release entry point or its contract tests also runs a read-only RC rehearsal
-on its head commit. Neither path creates tags, releases or registry uploads.
-Do not dispatch historical tags. They run their own older workflow definitions.
+For a read-only rehearsal, select a branch in **Release → Run workflow**.
+Leave **publish** off and set **rehearsal-tag** to either format. PRs touching
+the release workflow or its contract tests rehearse the stable version on the
+PR head. Never dispatch a historical tag. It uses its original workflow.
 
-The Python path installs all four native wheels, rebuilds the sdist and checks
-the bundled Linux wheel against both servers. The npm path installs one archive
-in six consumers. Both use the same source SHA. A real tag push runs both paths.
-Python publication also requires full CI. After upload, all four platforms
-verify the PyPI downloads against their original hashes. The GitHub release
-carries the Python artifacts. npm verifies the tarball integrity and dist-tag.
+1. Push the shared tag once. This only builds and tests both SDKs. Wait for
+   full CI, installs on all four wheel platforms, the sdist rebuild, checks
+   against both database servers and six runtimes using the same npm archive.
+   Keep the successful tag push run ID. Its artifacts expire after 14 days.
+2. For the first npm upload, a maintainer can publish the tested `.tgz` from
+   that tag run with public access and the dist-tag above. Never repack it
+   or substitute a rehearsal artifact. For automated uploads, configure
+   trusted publishing for `NagareWorks/metricraft`, workflow `release.yml`.
+   PyPI uses environment `release`, npm uses `npm` and direct publishing.
+3. Select that same tag in **Run workflow**, enter the push run ID in
+   **build-run**, enable **publish** and choose a **target**. All targets
+   reuse the original files. The workflow checks the tag and commit, skips
+   identical uploads and stops on conflicting bytes or npm channel rollback.
 
-For a partial failure, use **Re-run failed jobs** on the original run to reuse
-successful builds. Each upload checks the live tag and registry first.
-Matching files are skipped. Different bytes for an existing version stop
-the job. For a missing side, select the same existing tag, choose **python**
-or **npm** as **target**, and enable **publish**. Never move the tag or
-rebuild over a partially uploaded set. Resume the original run for that case.
-Each npm channel serializes its uploads. Wait for a queued job to finish
-before scheduling another recovery. A newer pending job can replace it.
-Recovery stops if it would move a channel backwards. GitHub recovery rechecks
-empty upload placeholders by ID, restores missing files and verifies publication.
+| Target | Effect |
+| --- | --- |
+| `both` | Publish missing files independently, then finalize one GitHub Release. |
+| `python` or `npm` | Upload or recover only that registry. |
+| `github` | Finalize after separate uploads, without writing to either registry. |
 
-Trusted publishing uses GitHub-hosted runners and `release.yml` in
-`NagareWorks/metricraft`. The PyPI project `metricraft` uses the `release`
-environment. Configure `@metricraft/sdk` separately for the `npm` environment
-with direct publishing enabled before using the npm path. Neither rehearsal
-needs release credentials.
+Finalization checks public PyPI installs on all four platforms, the five
+Python file hashes, npm integrity and the dist-tag. Only then does it attach
+all six files to one draft and make it public. If interrupted, wait for active
+jobs to finish and retry the missing target with the original **build-run**.
+GitHub recovery reuses matching assets and fills gaps in the same draft.
 
 ## Submit a change
 

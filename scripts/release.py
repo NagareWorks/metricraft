@@ -35,15 +35,49 @@ def versions(tag):
 def plan(event, ref, publish, rehearsal, target):
     if event not in ("push", "workflow_dispatch", "pull_request"):
         raise ValueError("Unexpected release event")
-    live = event == "push" or (event == "workflow_dispatch" and publish)
-    if live and not ref.startswith("refs/tags/"):
+    live = event == "workflow_dispatch" and publish
+    if (live or event == "push") and not ref.startswith("refs/tags/"):
         raise ValueError("Publication requires an existing release tag")
     if event != "workflow_dispatch":
         target = "both"
-    if target not in ("both", "python", "npm"):
+    if target not in ("both", "python", "npm", "github") or (target == "github" and not live):
         raise ValueError("Unknown release target")
     tag = ref[len("refs/tags/"):] if ref.startswith("refs/tags/") else rehearsal
     return dict(versions(tag), live=str(live).lower(), target=target)
+
+
+def check_build_run(run_id, tag, sha):
+    """Only a successful push to this exact tag may supply release bytes."""
+    if not re.fullmatch("[1-9][0-9]*", run_id):
+        raise ValueError("Select the build-run ID from the release tag push")
+    check_tag(tag, sha)
+    run = json.loads(subprocess.check_output([
+        "gh", "api", f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}"]))
+    if (run["id"] != int(run_id) or run["event"] != "push" or
+            run["path"] != ".github/workflows/release.yml" or
+            run["head_branch"] != tag or run["head_sha"] != sha or
+            run["status"] != "completed" or run["conclusion"] != "success"):
+        raise ValueError("Expected a successful release tag build at the selected SHA")
+    return str(run["run_attempt"])
+
+
+def build_inputs(run_id, tag, sha, target):
+    attempt = check_build_run(run_id, tag, sha)
+    data = json.loads(subprocess.check_output([
+        "gh", "api", f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/artifacts?per_page=100"]))
+    files = [a for a in data["artifacts"] if not a["expired"]]
+    python = [a["id"] for a in files if a["name"].startswith("metricraft-dist-")]
+    npm = [a["id"] for a in files if a["name"] == "metricraft-sdk"]
+    inputs = dict(build_run=run_id, attempt=attempt)
+    if target != "npm":
+        if len(python) != 5:
+            raise ValueError("Expected five Python artifacts from the tag build")
+        inputs["python_ids"] = ",".join(map(str, python))
+    if target != "python":
+        if len(npm) != 1:
+            raise ValueError("Expected one npm archive from the tag build")
+        inputs["npm_id"] = npm[0]
+    return inputs
 
 
 def export_source(release, sha, side, dest):
@@ -199,7 +233,8 @@ def reconcile_github(files, release, sha):
 
     item = github_release(tag)
     if not item:
-        args = ["gh", "release", "create", tag, "--verify-tag", "--draft", "--generate-notes"]
+        args = ["gh", "release", "create", tag, "--verify-tag", "--draft", "--generate-notes",
+                "--notes", release_notes(release)]
         if rc:
             args.append("--prerelease")
         subprocess.run(args, check=True)
@@ -258,6 +293,32 @@ def check_tag(tag, sha):
         raise ValueError("Release tag missing or moved")
 
 
+def pending_files(side, files, release):
+    if side == "python":
+        return missing_python(files, registry(
+            "https://pypi.org/pypi/metricraft/" + release["python"] + "/json"))
+    return missing_npm(files[0], release, registry("https://registry.npmjs.org/@metricraft%2fsdk"))
+
+
+def finalize(dist, sdk, release, sha):
+    python = python_files(dist, release, sha)
+    npm = npm_file(sdk, release, sha)
+    check_tag(release["tag"], sha)
+    for side, files in (("python", python), ("npm", [npm])):
+        if pending_files(side, files, release):
+            raise ValueError(f"{side} publication incomplete. Resume that side before finalizing.")
+    reconcile_github([*python, npm], release, sha)
+
+
+def release_notes(release):
+    return (f"Install Python with `uv add metricraft=={release['python']}` or TypeScript with "
+            f"`npm install @metricraft/sdk@{release['npm']}`.\n\n"
+            "Both SDKs use the same Rust core to parse PromQL and MetricsQL, edit saved queries "
+            "without modifying the original tree, and run instant and range queries. "
+            "The attachments include four native Python wheels, a source distribution "
+            "and the TypeScript package with WebAssembly.\n\n")
+
+
 def output(**values):
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
         for name, value in values.items():
@@ -268,15 +329,27 @@ def main():
     action = sys.argv[1]
     env = os.environ
     if action == "plan":
-        output(**plan(env["GITHUB_EVENT_NAME"], env["GITHUB_REF"], env["PUBLISH"] == "true",
-                      env["REHEARSAL_TAG"], env["TARGET"]))
+        result = plan(env["GITHUB_EVENT_NAME"], env["GITHUB_REF"], env["PUBLISH"] == "true",
+                      env["REHEARSAL_TAG"], env["TARGET"])
+        if result["live"] == "true":
+            result.update(build_inputs(env["BUILD_RUN"], result["tag"], env["GITHUB_SHA"], result["target"]))
+        output(**result)
         return
     release = versions(env["RELEASE_TAG"])
     sha = env["SOURCE_SHA"]
     if not re.fullmatch("[0-9a-f]{40}", sha):
         raise ValueError("Expected a full source SHA")
+    if action in ("pending", "github"):
+        # A rerun keeps the run ID. Revalidate after downloading the pinned artifact IDs.
+        if check_build_run(env["BUILD_RUN"], release["tag"], sha) != env["BUILD_ATTEMPT"]:
+            raise ValueError("Build attempt changed since planning. Inspect the original artifacts.")
     if action == "export":
         export_source(release, sha, sys.argv[2], Path(sys.argv[3]))
+        return
+    if action == "github":
+        if env.get("GITHUB_REF") != "refs/tags/" + release["tag"]:
+            raise ValueError("GitHub release requires the selected tag")
+        finalize(Path(sys.argv[2]), Path(sys.argv[3]), release, sha)
         return
     side, dist = sys.argv[2], Path(sys.argv[3])
     if side == "python":
@@ -289,18 +362,12 @@ def main():
         print(sha, digest(path), path.name)
     if action == "check":
         return
-    if action == "github" and (side != "python" or env.get("GITHUB_REF") != "refs/tags/" + release["tag"]):
-        raise ValueError("GitHub release requires the selected tag and Python artifacts")
-    if action not in ("pending", "published", "github"):
+    if action not in ("pending", "published"):
         raise ValueError("Unexpected release operation")
     check_tag(release["tag"], sha)
     for delay in ([0] if action == "pending" else [0, 10, 20, 30]):
         time.sleep(delay)
-        if side == "python":
-            pending = missing_python(files, registry(
-                "https://pypi.org/pypi/metricraft/" + release["python"] + "/json"))
-        else:
-            pending = missing_npm(files[0], release, registry("https://registry.npmjs.org/@metricraft%2fsdk"))
+        pending = pending_files(side, files, release)
         if action == "pending":
             if pending and side == "python":
                 folder = Path("missing")
@@ -310,8 +377,6 @@ def main():
             output(count=len(pending))
             return
         if not pending:
-            if action == "github":
-                reconcile_github(files, release, sha)
             return
     raise SystemExit("Published artifacts not visible. Verify registry state before retrying.")
 

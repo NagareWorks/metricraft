@@ -11,18 +11,21 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the selected existing tag
+        description: Use verified tag artifacts to publish the selected target
         type: boolean
         default: false
+      build-run:
+        description: Successful tag push run ID (required for publication)
+        type: string
       target:
-        description: Choose one side to recover it independently
+        description: Both registries and GitHub, one registry, or GitHub only
         type: choice
-        options: [both, python, npm]
+        options: [both, python, npm, github]
         default: both
       rehearsal-tag:
         description: Simulated version on a branch (ignored for tags)
         type: string
-        default: v0.4.0-rc.2
+        default: v0.4.0
 
 permissions:
   contents: read
@@ -35,6 +38,9 @@ jobs:
   plan:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       sha: ${{ github.event.pull_request.head.sha || github.sha }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -42,6 +48,10 @@ jobs:
       channel: ${{ steps.plan.outputs.channel }}
       live: ${{ steps.plan.outputs.live }}
       target: ${{ steps.plan.outputs.target }}
+      build-run: ${{ steps.plan.outputs.build_run }}
+      attempt: ${{ steps.plan.outputs.attempt }}
+      python-ids: ${{ steps.plan.outputs.python_ids }}
+      npm-id: ${{ steps.plan.outputs.npm_id }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -51,7 +61,9 @@ jobs:
         env:
           PUBLISH: ${{ inputs.publish || false }}
           TARGET: ${{ inputs.target || 'both' }}
-          REHEARSAL_TAG: ${{ inputs.rehearsal-tag || 'v0.4.0-rc.2' }}
+          REHEARSAL_TAG: ${{ inputs.rehearsal-tag || 'v0.4.0' }}
+          BUILD_RUN: ${{ inputs.build-run }}
+          GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.token || '' }}
         run: python3 scripts/release.py plan
 
   # Ordinary PR CI already runs independently on the merge ref. Rehearse
@@ -66,14 +78,14 @@ jobs:
 
   ci:
     needs: plan
-    if: github.event_name != 'pull_request' && needs.plan.outputs.target != 'npm'
+    if: github.event_name != 'pull_request' && needs.plan.outputs.live == 'false' && needs.plan.outputs.target != 'npm'
     uses: ./.github/workflows/ci.yml
     with:
       release-tag: ${{ needs.plan.outputs.tag }}
 
   macos:
     needs: plan
-    if: needs.plan.outputs.target != 'npm'
+    if: needs.plan.outputs.live == 'false' && needs.plan.outputs.target != 'npm'
     uses: ./.github/workflows/packages.yml
     with:
       macos-only: true
@@ -91,6 +103,8 @@ jobs:
     env: &identity
       RELEASE_TAG: ${{ needs.plan.outputs.tag }}
       SOURCE_SHA: ${{ needs.plan.outputs.sha }}
+      BUILD_RUN: ${{ needs.plan.outputs.build-run }}
+      BUILD_ATTEMPT: ${{ needs.plan.outputs.attempt }}
     steps:
       - &checkout
         uses: actions/checkout@v5
@@ -101,8 +115,7 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: '3.11'
-      - &distributions
-        uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v7
         with:
           pattern: metricraft-dist-*
           path: dist
@@ -116,7 +129,7 @@ jobs:
 
   sdk:
     needs: plan
-    if: needs.plan.outputs.target != 'python'
+    if: needs.plan.outputs.live == 'false' && needs.plan.outputs.target != 'python'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     env: *identity
@@ -152,24 +165,35 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Publication is unreachable from a pull request or a branch rehearsal.
+  # Only explicit dispatches at the original tag can consume its successful push run.
   publish:
-    needs: [plan, ci, python]
+    needs: plan
     if: >-
-      !cancelled() && needs.ci.result == 'success' && needs.python.result == 'success' &&
-      github.ref_type == 'tag' && github.event_name != 'pull_request' && needs.plan.outputs.live == 'true'
+      github.ref_type == 'tag' && github.event_name == 'workflow_dispatch' &&
+      needs.plan.outputs.live == 'true' &&
+      (needs.plan.outputs.target == 'both' || needs.plan.outputs.target == 'python')
     environment: release
     runs-on: ubuntu-22.04
     timeout-minutes: 15
-    permissions:
+    permissions: &publisher
       contents: read
+      actions: read
       id-token: write
     env: *identity
     steps:
       - *checkout
       - *python
-      - *distributions
+      - &python-files
+        uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.build-run }}
+          artifact-ids: ${{ needs.plan.outputs.python-ids }}
+          path: dist
+          merge-multiple: true
       - id: pending
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python scripts/release.py pending python dist
       - uses: pypa/gh-action-pypi-publish@release/v1
         if: steps.pending.outputs.count != '0'
@@ -178,26 +202,33 @@ jobs:
       - run: python scripts/release.py published python dist
 
   publish-npm:
-    needs: [plan, sdk]
-    if: github.ref_type == 'tag' && github.event_name != 'pull_request' && needs.plan.outputs.live == 'true'
+    needs: plan
+    if: >-
+      github.ref_type == 'tag' && github.event_name == 'workflow_dispatch' &&
+      needs.plan.outputs.live == 'true' &&
+      (needs.plan.outputs.target == 'both' || needs.plan.outputs.target == 'npm')
     environment: npm
     concurrency:
       group: metricraft-npm-${{ needs.plan.outputs.channel }}
       cancel-in-progress: false
     runs-on: ubuntu-22.04
     timeout-minutes: 10
-    permissions:
-      contents: read
-      id-token: write
+    permissions: *publisher
     env: *identity
     steps:
       - *checkout
       - *node
-      - uses: actions/download-artifact@v7
+      - &npm-file
+        uses: actions/download-artifact@v7
         with:
-          name: metricraft-sdk
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.build-run }}
+          artifact-ids: ${{ needs.plan.outputs.npm-id }}
+          merge-multiple: true
           path: sdk
       - id: pending
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 scripts/release.py pending npm sdk
       - name: Publish the checked tarball via npm trusted publishing
         if: steps.pending.outputs.count != '0'
@@ -209,7 +240,11 @@ jobs:
   verify-published:
     needs: [plan, publish]
     if: >-
-      !cancelled() && needs.publish.result == 'success'
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.live == 'true' &&
+      (needs.publish.result == 'success' || needs.plan.outputs.target == 'github')
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -219,7 +254,7 @@ jobs:
     steps:
       - *checkout
       - *python
-      - *distributions
+      - *python-files
       - name: Install the exact validated wheel from public PyPI
         shell: bash
         env:
@@ -230,19 +265,24 @@ jobs:
           --expected dist --output downloaded
 
   github-release:
-    needs: [plan, verify-published]
+    needs: [plan, verify-published, publish-npm]
     if: >-
       !cancelled() && needs.verify-published.result == 'success' &&
-      github.ref_type == 'tag' && github.event_name != 'pull_request' && needs.plan.outputs.live == 'true'
+      github.ref_type == 'tag' && github.event_name == 'workflow_dispatch' &&
+      needs.plan.outputs.live == 'true' &&
+      (needs.plan.outputs.target == 'github' ||
+       (needs.plan.outputs.target == 'both' && needs.publish-npm.result == 'success'))
     runs-on: ubuntu-22.04
     environment: release
     permissions:
       contents: write
+      actions: read
     env: *identity
     steps:
       - *checkout
-      - *distributions
-      - name: Reconcile the verified Python assets on the existing tag
+      - *python-files
+      - *npm-file
+      - name: Verify both registries before publishing one release with six assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release.py github python dist
+        run: python3 scripts/release.py github dist sdk

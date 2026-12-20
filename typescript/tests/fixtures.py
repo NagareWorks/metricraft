@@ -34,6 +34,12 @@ with TemporaryDirectory() as tmp:
                      "timestamps": [start + i * 60 for i in range(66)]})
     samples = [labels_text(row["metric"]) + f" {value} {timestamp}"
                for row in rows for timestamp, value in zip(row["timestamps"], row["values"])]
+    special = {"http/request": "slash", "U__http_2f_request": "literal",
+               "l_雪": "unicode", "..": "dots"}
+    quoted = ",".join(f'{json.dumps(k, ensure_ascii=False)}="{v}"' for k, v in special.items())
+    samples.append(f"mc_label_values{{{quoted}}} 1 {end}")
+    rows.append({"metric": {"__name__": "mc_label_values", **special},
+                 "values": [1], "timestamps": [end]})
     fixture = work / "data.om"
     fixture.write_bytes(("\n".join(samples) + "\n# EOF\n").encode())
     storage = work / "storage"
@@ -53,6 +59,6 @@ with TemporaryDirectory() as tmp:
                 json.dumps(dict(row, timestamps=[t * 1000 for t in row["timestamps"]]))
                 for row in rows).encode())
             request(f"http://{vm}/internal/force_flush", b"")
-            subprocess.run(["node", "tests/pack.mjs", *(["--matrix"] if args.matrix else []),
+            subprocess.run(["node", "tests/pack.mjs", "--isolated-fixtures", *(["--matrix"] if args.matrix else []),
                             f"http://{prom}/api/v1/query",
                             f"http://{vm}/api/v1/query", str(end)], check=True)

@@ -43,7 +43,7 @@ try {
   await switchTo(page, "TypeScript");
   await page.reload();
   assert.equal(await selected(page), "TypeScript");
-  assert.equal(await page.locator("[data-api-entry]").count(), 120);
+  assert.equal(await page.locator("[data-api-entry]").count(), 130);
   await screenshot(page, "sdk");
   for (const [id, count] of [
     ["querybuilder-sum", 1],
@@ -53,7 +53,9 @@ try {
     ["queryrange", 5],
     ["series", 2],
     ["databaseclient-query", 3],
-    ["clientconfig", 8],
+    ["clientconfig", 9],
+    ["databaseclient-labelvalues", 3],
+    ["insertdata", 3],
     ["querybuilder-function", 2],
     ["querybuilder-aggregate", 2],
     ["sessionoptions", 7],

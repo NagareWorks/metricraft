@@ -6,6 +6,7 @@ export type Timestamp = number | Date | string;
 export interface ClientConfig {
   readonly dialect: Dialect;
   readonly url: string | URL;
+  readonly insertUrl?: string | URL;
   readonly accountId?: number;
   readonly defaultStep?: number | string;
   readonly timeoutMs?: number;
@@ -68,7 +69,50 @@ export interface QueryResult {
   readonly trace?: unknown;
 }
 
+export type SelectorInput = Query | string | readonly (Query | string)[];
+export interface MetadataOptions {
+  readonly start?: Timestamp;
+  readonly end?: Timestamp;
+  readonly limit?: number;
+  readonly accountId?: number;
+  readonly signal?: AbortSignal;
+  readonly customParams?: Readonly<Record<string, string | readonly string[]>>;
+}
+export interface MetadataResult<T> {
+  readonly status: "success";
+  readonly data: readonly T[];
+  readonly warnings?: readonly string[];
+  readonly isPartial?: boolean;
+}
+export interface InsertData {
+  readonly query: string;
+  readonly times: readonly (Timestamp | null)[];
+  readonly values: readonly (number | string)[];
+}
+export interface InsertOptions {
+  readonly accountId?: number;
+  readonly signal?: AbortSignal;
+  readonly customParams?: Readonly<Record<string, string | readonly string[]>>;
+}
 export interface DatabaseClient {
+  labels(
+    match?: SelectorInput,
+    options?: MetadataOptions,
+  ): Promise<MetadataResult<string>>;
+  labelValues(
+    label: string,
+    match?: SelectorInput,
+    options?: MetadataOptions,
+  ): Promise<MetadataResult<string>>;
+  series(
+    match: SelectorInput,
+    options?: MetadataOptions,
+  ): Promise<MetadataResult<Record<string, string>>>;
+  health(): Promise<boolean>;
+  insert(
+    data: InsertData | readonly InsertData[],
+    options?: InsertOptions,
+  ): Promise<void>;
   query(
     query: Query | string,
     time?: Timestamp,
@@ -297,6 +341,101 @@ function endpoint(value: string | URL) {
   return url.href.replace(/\/+$/, "");
 }
 
+// Both label-values APIs decode Prometheus value escaping after URL routing.
+// A literal U__ prefix must itself be escaped, even for legacy names.
+function labelSegment(label: string) {
+  if (typeof label !== "string" || !label)
+    throw new TypeError("Expected a label name");
+  if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(label) && !label.startsWith("U__"))
+    return label;
+  let encoded = "U__";
+  for (const char of label) {
+    const code = char.codePointAt(0)!;
+    if (char === "_") encoded += "__";
+    // Six-digit code points exceed the upstream unescaper's hex limit.
+    else if (
+      code >= 0x100000 ||
+      /[a-zA-Z]/.test(char) ||
+      (encoded.length > 3 && /[0-9]/.test(char))
+    )
+      encoded += char;
+    else if (code >= 0xd800 && code <= 0xdfff)
+      throw new TypeError("Invalid Unicode label name");
+    else encoded += "_" + code.toString(16) + "_";
+  }
+  return encodeURIComponent(encoded);
+}
+
+function milliseconds(value: Timestamp) {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value !== "number" && typeof value !== "string")
+    throw new TypeError("Expected a timestamp");
+  const text = String(value).trim();
+  if (isFloat(text) && Number.isFinite(Number(text))) {
+    // Move the decimal point before truncating. Converting the input to a
+    // double first can round a sub-millisecond fraction into the next sample.
+    const [mantissa, exponent = "0"] = text.replace(/^[+-]/, "").split(/e/i);
+    const [whole, fraction = ""] = mantissa.split(".");
+    const digits = (whole + fraction).replace(/^0+/, "");
+    if (!digits) return 0;
+    const point = digits.length - fraction.length + Number(exponent);
+    // Python treats magnitudes strictly greater than 10^10 as milliseconds.
+    const seconds = point < 11 || (point === 11 && /^10*$/.test(digits));
+    const end = point + (seconds ? 3 : 0);
+    if (end <= 0) return 0;
+    if (end > 16) throw new RangeError("Unsafe millisecond timestamp");
+    const ms = Number(digits.slice(0, end).padEnd(end, "0"));
+    return text.startsWith("-") ? -ms : ms;
+  }
+
+  // Date.parse also accepts local formats and normalizes invalid days.
+  const iso =
+    /^(\d{4}-\d{2}-\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+  const date = iso.exec(text)?.[1];
+  if (date) {
+    const day = new Date(date);
+    if (Number.isFinite(day.getTime()) && day.toISOString().startsWith(date))
+      return Date.parse(text);
+  }
+  throw new RangeError("Expected epoch time, ISO date or zoned ISO timestamp");
+}
+
+function exposition(data: InsertData | readonly InsertData[]) {
+  const batch: readonly InsertData[] = Array.isArray(data)
+    ? data
+    : [data as InsertData];
+  if (!batch.length) throw new RangeError("Expected one or more datasets");
+  const lines: string[] = [];
+  for (const { query, times, values } of batch) {
+    if (typeof query !== "string" || !query.trim() || /[\r\n]/.test(query))
+      throw new TypeError("Expected one metric with labels");
+    if (
+      !Array.isArray(times) ||
+      !Array.isArray(values) ||
+      !times.length ||
+      times.length !== values.length
+    )
+      throw new RangeError(
+        "Expected matching nonempty timestamp and value arrays",
+      );
+    for (let i = 0; i < times.length; i++) {
+      const value = values[i],
+        time = times[i];
+      if (typeof value === "number" ? !Number.isFinite(value) : !isFloat(value))
+        throw new TypeError("Invalid insert value");
+      let line = query + " " + value;
+      if (time !== null) {
+        const ms = milliseconds(time);
+        if (!Number.isSafeInteger(ms))
+          throw new RangeError("Expected an absolute timestamp");
+        line += " " + ms;
+      }
+      lines.push(line);
+    }
+  }
+  return lines.join("\n") + "\n";
+}
+
 async function readBody(
   response: Response,
   limit: number,
@@ -342,6 +481,10 @@ export function createClient(config: ClientConfig): DatabaseClient {
   if (dialect !== "metricsql" && dialect !== "promql")
     throw new TypeError("Unknown dialect");
   const base = endpoint(config.url);
+  if (config.insertUrl !== undefined && accountId === undefined)
+    throw new TypeError("insertUrl requires a VM cluster account");
+  const insertBase =
+    config.insertUrl === undefined ? undefined : endpoint(config.insertUrl);
   if (typeof transport !== "function") throw new TypeError("Expected fetch");
   const headers = new Headers(config.headers);
   const defaultStep = step(config.defaultStep ?? "1m");
@@ -356,17 +499,17 @@ export function createClient(config: ClientConfig): DatabaseClient {
     throw new RangeError("Invalid maxResponseBytes");
   const pending = new Set<AbortController>();
   let closed = false;
-  function route(id?: number) {
+  function route(id?: number, writing = false) {
     if (id !== undefined && accountId === undefined)
       throw new TypeError("Expected a cluster configuration");
     return accountId === undefined
       ? base
-      : base +
-          "/select/" +
+      : (writing ? insertBase : base) +
+          (writing ? "/insert/" : "/select/") +
           natural(id === undefined ? accountId : id) +
           "/prometheus";
   }
-  async function request(url: URL, signal?: AbortSignal) {
+  async function exchange(url: URL, signal?: AbortSignal, payload?: string) {
     if (closed) throw new Error("Client closed");
     signal?.throwIfAborted();
     const ctrl = new AbortController();
@@ -378,46 +521,55 @@ export function createClient(config: ClientConfig): DatabaseClient {
     );
     pending.add(ctrl);
     try {
+      const outgoing = new Headers(headers);
+      if (payload !== undefined) outgoing.set("Content-Type", "text/plain");
       const response = await transport(url, {
-        headers: new Headers(headers),
+        ...(payload === undefined
+          ? {}
+          : { method: "POST", body: payload, redirect: "error" as const }),
+        headers: outgoing,
         signal: ctrl.signal,
       });
       const text = await readBody(response, maxResponseBytes, ctrl.signal);
       ctrl.signal.throwIfAborted();
-      let body: unknown;
-      try {
-        body = JSON.parse(text);
-      } catch {
-        if (response.ok) throw new TypeError("Expected a JSON response");
-      }
-      if (!response.ok || (object(body) && body.status === "error")) {
-        const error = object(body) ? body : {};
-        throw new BackendError(
-          typeof error.error === "string"
-            ? error.error
-            : "HTTP " + response.status,
-          response.status,
-          typeof error.errorType === "string" ? error.errorType : undefined,
-        );
-      }
-      if (
-        !object(body) ||
-        body.status !== "success" ||
-        [body.infos, body.warnings].some(
-          (a) =>
-            a !== undefined &&
-            (!Array.isArray(a) || a.some((v) => typeof v !== "string")),
-        ) ||
-        (body.isPartial !== undefined && typeof body.isPartial !== "boolean") ||
-        (body.stats !== undefined && !object(body.stats))
-      )
-        throw new TypeError("Invalid backend response");
-      return body;
+      return { text, response };
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", cancel);
       pending.delete(ctrl);
     }
+  }
+  async function request(url: URL, signal?: AbortSignal) {
+    const { response, text } = await exchange(url, signal);
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      if (response.ok) throw new TypeError("Expected a JSON response");
+    }
+    if (!response.ok || (object(body) && body.status === "error")) {
+      const error = object(body) ? body : {};
+      throw new BackendError(
+        typeof error.error === "string"
+          ? error.error
+          : "HTTP " + response.status,
+        response.status,
+        typeof error.errorType === "string" ? error.errorType : undefined,
+      );
+    }
+    if (
+      !object(body) ||
+      body.status !== "success" ||
+      [body.infos, body.warnings].some(
+        (a) =>
+          a !== undefined &&
+          (!Array.isArray(a) || a.some((v) => typeof v !== "string")),
+      ) ||
+      (body.isPartial !== undefined && typeof body.isPartial !== "boolean") ||
+      (body.stats !== undefined && !object(body.stats))
+    )
+      throw new TypeError("Invalid backend response");
+    return body;
   }
   async function read(
     query: Query | string,
@@ -444,7 +596,88 @@ export function createClient(config: ClientConfig): DatabaseClient {
       throw new TypeError("Invalid query result");
     return reply as unknown as QueryResult;
   }
+  async function metadata<T>(
+    path: string,
+    match: SelectorInput | undefined,
+    options: MetadataOptions,
+    verify: (item: unknown) => boolean,
+  ) {
+    const url = new URL(route(options.accountId) + "/api/v1/" + path);
+    if (match !== undefined) {
+      const filters = Array.isArray(match) ? match : [match];
+      if (!filters.length)
+        throw new RangeError("Expected at least one selector");
+      for (const query of filters) {
+        const text = typeof query === "string" ? query : query.build();
+        if (!text.trim()) throw new TypeError("Empty selector");
+        url.searchParams.append("match[]", text);
+      }
+    }
+    for (const key of ["start", "end"] as const) {
+      const value = options[key];
+      if (value !== undefined)
+        url.searchParams.set(key, wireTime(value, dialect));
+    }
+    parameters(url, options);
+    const reply = await request(url, options.signal);
+    if (!Array.isArray(reply.data) || !reply.data.every(verify))
+      throw new TypeError("Invalid metadata");
+    return reply as unknown as MetadataResult<T>;
+  }
   return {
+    async labels(match, options = {}) {
+      return metadata<string>(
+        "labels",
+        match,
+        options,
+        (v) => typeof v === "string",
+      );
+    },
+    async labelValues(label, match, options = {}) {
+      return metadata<string>(
+        "label/" + labelSegment(label) + "/values",
+        match,
+        options,
+        (v) => typeof v === "string",
+      );
+    },
+    async series(match, options = {}) {
+      if (match === undefined) throw new TypeError("Expected a selector");
+      return metadata<Record<string, string>>("series", match, options, labels);
+    },
+    async health() {
+      try {
+        const { text, response } = await exchange(
+          new URL(base + (dialect === "promql" ? "/-/healthy" : "/health")),
+        );
+        if (!response.ok) return false;
+        if (["OK", "Prometheus Server is Healthy."].includes(text.trim()))
+          return true;
+        return JSON.parse(text)?.status === "ok";
+      } catch {
+        return false;
+      }
+    },
+    async insert(data, options = {}) {
+      if (dialect !== "metricsql")
+        throw new TypeError("Insertion requires VictoriaMetrics");
+      if (accountId !== undefined && !insertBase)
+        throw new TypeError("A cluster requires insertUrl");
+      const url = new URL(
+        route(options.accountId, true) + "/api/v1/import/prometheus",
+      );
+      parameters(url, options);
+      const { response, text } = await exchange(
+        url,
+        options.signal,
+        exposition(data),
+      );
+      if (!response.ok)
+        throw new BackendError(
+          text || "HTTP " + response.status,
+          response.status,
+        );
+    },
     async query(query, time, options = {}) {
       return read(
         query,

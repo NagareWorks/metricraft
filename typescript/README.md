@@ -86,8 +86,43 @@ try {
 For MetricsQL use `open("metricsql")`. With
 `WITH (factor=2, floor=50) sum by (job) (mc_temperature{job="api"}) * factor > floor`
 the two binding values are at `[0]` and `[1]`. Paths are zero-based and sorted
-lexicographically against the original tree. The SDK accepts a complete query
-in the default grammar. The clients read float vectors and matrices. Native histograms are unsupported.
+lexicographically against the original tree. The shorthand functions `instantQuery` and `queryRange` accept float vectors and
+float matrices respectively.
+
+## Find matching nodes and query the result
+
+Use `find` to inspect every matching path. If the replacement is the same at
+each location, `rewrite` does the search and edit in one Rust call. Pass
+`true` to replace all outermost matches. Use `replaceMany` for distinct
+replacements. Unchanged branches retain their original Rust allocations.
+
+```ts
+import { createClient, open } from "@metricraft/sdk";
+
+const session = await open("promql");
+const client = createClient({ dialect: "promql", url: "http://127.0.0.1:9090" });
+try {
+  const original = session.parse("sum(up) + count(up)");
+  const filter = { kind: "selector", name: "up" };
+  console.log(original.find(filter)); // [[0, 0], [1, 0]]
+  const updated = original.rewrite(filter, session.parse('up{job="api"}'), true);
+  console.log(updated.build(), original.build());
+  const { data } = await client.query(updated);
+  console.log(data.resultType, data.result);
+} finally {
+  client.close();
+  session.close();
+}
+```
+
+The async client accepts a live handle or saved text. It preserves scalar,
+string, vector and matrix results, including native histogram samples. Use
+`queryRange(query, start, end, { step: "1m" })` for a matrix. With no bounds,
+it requests the past hour. For a relative or server-local end string, specify
+the start as well. Inspect `isPartial` and `warnings` on the response.
+
+The client sends saved query text
+unchanged. Only use trusted text or construct expressions through the SDK.
 
 Keep each session short. All handles stay live until you call `free()` on them
 or `close()` on the session. Handles belong to one session. A failed batch

@@ -115,6 +115,16 @@ impl NativeSession {
             .map_err(|e| JsError::new(&e))
     }
 
+    pub fn validate(&self, id: u32) -> Result<String, JsError> {
+        let options = Options::read(&self.options)?.build();
+        Ok(self
+            .get(id)?
+            .0
+            .build_with_options(mode(self.vm), options)
+            .err()
+            .unwrap_or_default())
+    }
+
     pub fn positions(&self, id: u32) -> Result<String, JsError> {
         self.get(id)?
             .0

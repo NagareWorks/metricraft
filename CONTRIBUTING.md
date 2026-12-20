@@ -125,8 +125,7 @@ Native wheel publication requires the bundled library and an installed-wheel tes
 Build distributions from the repository root with `python -m build`. The Python
 metadata lives beside the Rust workspace so source archives can be built on their
 own. The C ABI is independent of CPython, so wheels use `py3-none` with a platform
-tag. Python package versions are explicit in `pyproject.toml`; release tags must
-match them exactly.
+tag. Local builds use the development version in `pyproject.toml`.
 After building distributions, run `python scripts/check_python_package.py <dist>`
 to verify client-only use of the installed SDK without source imports or native code.
 Use `--require-bundled-native` to additionally verify the packaged Rust builder.
@@ -170,7 +169,7 @@ contributors**. A maintainer with write access must review and approve workflows
 from contributors without a prior merged contribution. Opening a second pull
 request does not by itself remove that requirement.
 
-The `release` environment separately protects package publication. Repository
+The `release` and `npm` environments protect PyPI and npm publication separately. Repository
 administrators must keep its reviewers limited to current maintainers with write
 access; adding a collaborator does not automatically add a release reviewer.
 
@@ -219,16 +218,46 @@ lockfile. CI rebuilds and installs it outside the checkout with a fresh native
 build directory. Source installations require Rust and a platform C linker;
 missing toolchains fail installation instead of installing an unusable builder.
 
-`Release` reuses the complete CI workflow at the selected commit, then publishes
-the already-tested artifacts without rebuilding them. A pushed `v*` tag triggers
-publication after version/source checks pass. Manual dispatch defaults to build
-only; publication requires selecting an existing version tag and setting `publish`.
-Configure PyPI Trusted Publishing for `NagareWorks/metricraft`, `release.yml`,
-environment `release`. Publication uses GitHub OIDC, with no long-lived PyPI token.
-Regular CI uses read-only permissions and does not need publication credentials.
-After publication, all four platforms download their wheel from public PyPI,
-compare its SHA-256 with the tested artifact and run the isolated installation
-checks again. A successful upload alone is not release completion.
+### Rehearse and recover a release
+
+Use one Git tag for both SDKs. The release workflow exports the exact commit
+into separate build directories and fills in the version metadata there.
+
+| Git tag | Python | npm | npm dist-tag |
+| --- | --- | --- | --- |
+| `v0.4.0-rc.2` | `0.4.0rc2` | `0.4.0-rc.2` | `next` |
+| `v0.4.0` | `0.4.0` | `0.4.0` | `latest` |
+
+For a read-only rehearsal, select a branch in **Release → Run workflow**.
+Leave **publish** off and set **rehearsal-tag** to either format. PRs touching
+the release workflow or its contract tests rehearse the stable version on the
+PR head. Never dispatch a historical tag. It uses its original workflow.
+
+1. Push the shared tag once. This only builds and tests both SDKs. Wait for
+   full CI, installs on all four wheel platforms, the sdist rebuild, checks
+   against both database servers and six runtimes using the same npm archive.
+   Keep the successful tag push run ID. Its artifacts expire after 14 days.
+2. For the first npm upload, a maintainer can publish the tested `.tgz` from
+   that tag run with public access and the dist-tag above. Never repack it
+   or substitute a rehearsal artifact. For automated uploads, configure
+   trusted publishing for `NagareWorks/metricraft`, workflow `release.yml`.
+   PyPI uses environment `release`, npm uses `npm` and direct publishing.
+3. Select that same tag in **Run workflow**, enter the push run ID in
+   **build-run**, enable **publish** and choose a **target**. All targets
+   reuse the original files. The workflow checks the tag and commit, skips
+   identical uploads and stops on conflicting bytes or npm channel rollback.
+
+| Target | Effect |
+| --- | --- |
+| `both` | Publish missing files independently, then finalize one GitHub Release. |
+| `python` or `npm` | Upload or recover only that registry. |
+| `github` | Finalize after separate uploads, without writing to either registry. |
+
+Finalization checks public PyPI installs on all four platforms, the five
+Python file hashes, npm integrity and the dist-tag. Only then does it attach
+all six files to one draft and make it public. If interrupted, wait for active
+jobs to finish and retry the missing target with the original **build-run**.
+GitHub recovery reuses matching assets and fills gaps in the same draft.
 
 ## Submit a change
 

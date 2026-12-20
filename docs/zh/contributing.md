@@ -64,7 +64,7 @@ CI 还会通过 SDK 客户端，对隔离的 Prometheus 3.17.0 与 VictoriaMetri
 
 行为变更应增加有针对性的回归测试。性能改动应将构建、渲染与 HTTP I/O 分开测量，记录修订号、构建模式和负载，不能仅因使用 Rust 就推断加速。
 
-原生 wheel 发布要求包含原生库并通过安装包测试。在仓库根目录运行 `python -m build` 构建发行包。Python 元数据与 Rust 工作区并列，使源码归档可独立构建。C ABI 独立于 CPython，因此 wheel 使用带平台标签的 `py3-none`。`pyproject.toml` 中包版本显式维护，发布 tag 必须完全匹配。
+原生 wheel 发布要求包含原生库并通过安装包测试。在仓库根目录运行 `python -m build` 构建发行包。Python 元数据与 Rust 工作区并列，使源码归档可独立构建。C ABI 独立于 CPython，因此 wheel 使用带平台标签的 `py3-none`。本地构建使用 `pyproject.toml` 中的开发版本。
 
 构建后运行 `python scripts/check_python_package.py <dist>`，验证已安装 SDK 的无源码导入、无原生代码使用路径。加上 `--require-bundled-native` 验证包内 Rust 构建器；加上 `--typing` 用 mypy 检查安装包消费者约定（该检查需要 Python 3.11+）。检查在仓库之外运行，覆盖链式返回类型、装饰方法、运算符、客户端与错误参数。
 
@@ -92,7 +92,7 @@ python scripts/check_python_typing.py /path/to/metricraft.whl
 
 具有写权限的维护者，以及已有提交或 PR 合入的贡献者，其 CI 自动运行。fork 工作流策略应设为 **Require approval for first-time contributors**。没有先前合入贡献的用户，其工作流需由有写权限的维护者审阅并批准；仅再开一个 PR 不会取消该要求。
 
-`release` 环境单独保护包发布。管理员应将审批人限制为当前有写权限的维护者；添加协作者不会自动添加发布审批人。
+PyPI 和 npm 分别使用 `release` 与 `npm` 环境保护发布。管理员应将审批人限制为当前有写权限的维护者；添加协作者不会自动添加发布审批人。
 
 `Benchmarks` 在 Linux/Windows 的相关 PR、分支推送与手动运行中使用 `python scripts/run_benchmarks.py --output <external-directory>`。先测纯 Rust 和当前 Python/ctypes 外观，再运行合成应用负载和内存/生命周期探针。计时供审阅，正确性或释放检查失败会使任务失败。复现及产物细节见[基准指南](benchmarks.md)。
 
@@ -104,9 +104,30 @@ python scripts/check_python_typing.py /path/to/metricraft.whl
 
 产物名为 `metricraft-dist-<platform>` 与 `metricraft-dist-sdist`，保留 14 天。sdist 包含 Python SDK、Rust 源码和 Cargo 锁文件。CI 在仓库之外用新的原生构建目录重新构建、安装它。源码安装需要 Rust 和平台 C 链接器，工具链缺失会使安装失败，而不是安装无法使用的构建器。
 
-`Release` 针对选定提交复用完整 CI，然后直接发布已测试产物，不重新构建。推送 `v*` tag 后，通过版本与源码检查才会发布。手动触发默认只构建；发布时需选择已有版本 tag 并设置 `publish`。PyPI Trusted Publishing 配置使用 `NagareWorks/metricraft`、`release.yml`、`release` 环境；发布使用 GitHub OIDC，不用长期 PyPI token。常规 CI 只读且不需要发布凭据。
+<a id="rehearse-and-recover-a-release"></a>
 
-发布后四个平台都会从公共 PyPI 下载 wheel，比较其 SHA-256 与已测试产物，并再次运行隔离安装检查。上传成功本身不代表发布完成。
+### 演练发布和恢复失败的任务
+
+两个 SDK 共用一个 Git 标签。工作流从同一提交导出两份源码，只在各自的构建目录中写入版本号。
+
+| Git 标签 | Python | npm | npm 分发标签 |
+| --- | --- | --- | --- |
+| `v0.4.0-rc.2` | `0.4.0rc2` | `0.4.0-rc.2` | `next` |
+| `v0.4.0` | `0.4.0` | `0.4.0` | `latest` |
+
+在 **Release → Run workflow** 中选择分支，保持 **publish** 关闭，按上表填写 **rehearsal-tag** 就能只做演练。修改发布工作流或契约测试的 PR 会用最新提交演练正式版。不要手动运行历史标签，它们仍使用当时的工作流。
+
+1. 只推送一次共用标签。这一步只构建和验收两个 SDK。等待完整 CI、四个平台的 wheel 安装、sdist 重建、两个真实后端的查询和同一 npm 包的六运行时测试通过。记下这次推送触发的运行 ID，产物保留 14 天。
+2. 首次发布 npm 包时，维护者可以从这次标签构建下载已验收的 `.tgz`，按上表选择分发标签并公开发布。不要重新打包或使用演练产物。自动上传使用 `NagareWorks/metricraft` 的 `release.yml` 配置可信发布。PyPI 使用 `release` 环境，npm 使用 `npm` 环境并允许直接发布。
+3. 在 **Run workflow** 中选择同一个标签，把推送触发的运行 ID 填入 **build-run**，勾选 **publish** 并选择 **target**。所有目标都复用原始文件。工作流核对标签和提交，跳过摘要相同的文件。摘要冲突或 npm 分发标签将回退时，工作流会停止。
+
+| 目标 | 执行内容 |
+| --- | --- |
+| `both` | 分别补传两端缺失的文件，最后发布一个 GitHub Release。 |
+| `python` 或 `npm` | 仅上传或恢复指定一端。 |
+| `github` | 两端分别上传后完成 GitHub Release，不写入 PyPI 或 npm。 |
+
+发布 GitHub Release 前，工作流会在四个平台从 PyPI 回装，核对五个 Python 文件的摘要、npm 包完整性和分发标签。全部通过后，才会在同一个草稿中挂齐六个文件并公开。中断后先等待运行中的任务结束，再用原来的 **build-run** 重试缺失的目标。恢复草稿时只补缺失的附件。
 
 自由线程 Python 3.14t 和 3.15t 通过 `PYTHON_GIL=0` 和 `METRICRAFT_REQUIRE_FREE_THREADED=1` 运行完整 Python 测试。会话检查会拒绝非自由线程解释器或启用了 GIL 的进程。wheel 安装矩阵也覆盖这两种运行时，子进程即使使用 Python 隔离模式也会显式保持 GIL 关闭。
 

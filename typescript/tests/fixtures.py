@@ -7,6 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
+import venv
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from check_backend_results import backend, labels_text, port, request, series
@@ -14,6 +15,7 @@ from check_backend_results import backend, labels_text, port, request, series
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--matrix", action="store_true")
+parser.add_argument("--wheel", type=Path, help="Check a clean Python wheel installation instead of npm")
 args = parser.parse_args()
 
 with TemporaryDirectory() as tmp:
@@ -35,7 +37,8 @@ with TemporaryDirectory() as tmp:
     samples = [labels_text(row["metric"]) + f" {value} {timestamp}"
                for row in rows for timestamp, value in zip(row["timestamps"], row["values"])]
     special = {"http/request": "slash", "U__http_2f_request": "literal",
-               "l_雪": "unicode", "..": "dots"}
+               "l_雪": "unicode", "..": "dots", "job": "api", "U__key": "prefix",
+               ".": "dot", "0a": "digit", "🚀": "rocket", "\U00100000": "high"}
     quoted = ",".join(f'{json.dumps(k, ensure_ascii=False)}="{v}"' for k, v in special.items())
     samples.append(f"mc_label_values{{{quoted}}} 1 {end}")
     rows.append({"metric": {"__name__": "mc_label_values", **special},
@@ -59,6 +62,18 @@ with TemporaryDirectory() as tmp:
                 json.dumps(dict(row, timestamps=[t * 1000 for t in row["timestamps"]]))
                 for row in rows).encode())
             request(f"http://{vm}/internal/force_flush", b"")
-            subprocess.run(["node", "tests/pack.mjs", "--isolated-fixtures", *(["--matrix"] if args.matrix else []),
-                            f"http://{prom}/api/v1/query",
-                            f"http://{vm}/api/v1/query", str(end)], check=True)
+            if args.wheel:
+                env = os.environ.copy()
+                for key in ("PYTHONPATH", "METRICRAFT_NATIVE_LIB", "CARGO_TARGET_DIR"):
+                    env.pop(key, None)
+                venv.EnvBuilder(with_pip=True).create(work / "venv")
+                python = work / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+                subprocess.run([python, "-I", "-m", "pip", "install", "--no-index", "--no-deps",
+                                args.wheel.resolve()], cwd=work, env=env, check=True)
+                check = Path(__file__).resolve().parents[2] / "scripts/check_wheel_queries.py"
+                subprocess.run([python, "-I", check, prom, vm, str(end), json.dumps(special)],
+                               cwd=work, env=env, check=True)
+            else:
+                subprocess.run(["node", "tests/pack.mjs", "--isolated-fixtures", *(["--matrix"] if args.matrix else []),
+                                f"http://{prom}/api/v1/query",
+                                f"http://{vm}/api/v1/query", str(end)], check=True)

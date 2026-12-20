@@ -3,12 +3,29 @@ name: Release
 on:
   push:
     tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'scripts/release.py'
+      - 'scripts/tests/test_release.py'
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish validated artifacts (requires selecting an existing v tag)
+        description: Use verified tag artifacts to publish the selected target
         type: boolean
         default: false
+      build-run:
+        description: Successful tag push run ID (required for publication)
+        type: string
+      target:
+        description: Both registries and GitHub, one registry, or GitHub only
+        type: choice
+        options: [both, python, npm, github]
+        default: both
+      rehearsal-tag:
+        description: Simulated version on a branch (ignored for tags)
+        type: string
+        default: v0.4.0
 
 permissions:
   contents: read
@@ -18,44 +35,84 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  validate-source:
+  plan:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
-    steps:
-      - name: Require a tag for publication
-        if: github.event_name == 'push' || inputs.publish
-        env:
-          RELEASE_REF: ${{ github.ref }}
-        run: |
-          case "$RELEASE_REF" in
-            refs/tags/v*) ;;
-            *) echo 'Select an existing v tag before publishing.'; exit 1 ;;
-          esac
-
-  ci:
-    needs: validate-source
-    uses: ./.github/workflows/ci.yml
-
-  macos:
-    needs: validate-source
-    uses: ./.github/workflows/packages.yml
-    with:
-      macos-only: true
-
-  publish:
-    environment: release
-    needs: [ci, macos]
-    if: github.event_name == 'push' || inputs.publish
-    runs-on: ubuntu-22.04
-    timeout-minutes: 15
     permissions:
-      contents: write
-      id-token: write
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ github.event.pull_request.head.sha || github.sha }}
+      tag: ${{ steps.plan.outputs.tag }}
+      python: ${{ steps.plan.outputs.python }}
+      channel: ${{ steps.plan.outputs.channel }}
+      live: ${{ steps.plan.outputs.live }}
+      target: ${{ steps.plan.outputs.target }}
+      build-run: ${{ steps.plan.outputs.build_run }}
+      attempt: ${{ steps.plan.outputs.attempt }}
+      python-ids: ${{ steps.plan.outputs.python_ids }}
+      npm-id: ${{ steps.plan.outputs.npm_id }}
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - id: plan
+        env:
+          PUBLISH: ${{ inputs.publish || false }}
+          TARGET: ${{ inputs.target || 'both' }}
+          REHEARSAL_TAG: ${{ inputs.rehearsal-tag || 'v0.4.0' }}
+          BUILD_RUN: ${{ inputs.build-run }}
+          GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.token || '' }}
+        run: python3 scripts/release.py plan
+
+  # Ordinary PR CI already runs independently on the merge ref. Rehearse
+  # the versioned artifacts on the exact PR head without repeating that CI.
+  rehearsal-wheels:
+    needs: plan
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/packages.yml
+    with:
+      source-sha: ${{ needs.plan.outputs.sha }}
+      release-tag: ${{ needs.plan.outputs.tag }}
+
+  ci:
+    needs: plan
+    if: github.event_name != 'pull_request' && needs.plan.outputs.live == 'false' && needs.plan.outputs.target != 'npm'
+    uses: ./.github/workflows/ci.yml
+    with:
+      release-tag: ${{ needs.plan.outputs.tag }}
+
+  macos:
+    needs: plan
+    if: needs.plan.outputs.live == 'false' && needs.plan.outputs.target != 'npm'
+    uses: ./.github/workflows/packages.yml
+    with:
+      macos-only: true
+      source-sha: ${{ needs.plan.outputs.sha }}
+      release-tag: ${{ needs.plan.outputs.tag }}
+
+  python:
+    needs: [plan, ci, rehearsal-wheels, macos]
+    if: >-
+      !cancelled() && needs.macos.result == 'success' &&
+      ((github.event_name == 'pull_request' && needs.rehearsal-wheels.result == 'success') ||
+       (github.event_name != 'pull_request' && needs.ci.result == 'success'))
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env: &identity
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      SOURCE_SHA: ${{ needs.plan.outputs.sha }}
+      BUILD_RUN: ${{ needs.plan.outputs.build-run }}
+      BUILD_ATTEMPT: ${{ needs.plan.outputs.attempt }}
+    steps:
+      - &checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - &python
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - uses: actions/download-artifact@v7
@@ -63,39 +120,131 @@ jobs:
           pattern: metricraft-dist-*
           path: dist
           merge-multiple: true
+      - run: python scripts/release.py check python dist
       - run: python -m pip install twine
-      - name: Recheck validated artifacts before publication
-        run: |
-          python scripts/check_native_wheel.py dist --source-commit ${{ github.sha }}
-          python -m twine check --strict dist/*
-      - name: Validate package version against release tag
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          python - <<'PY'
-          import os, pathlib
-          from packaging.utils import parse_wheel_filename, parse_sdist_filename
-          from packaging.version import Version
-          expected = Version(os.environ['RELEASE_TAG'].removeprefix('v'))
-          for path in pathlib.Path('dist').iterdir():
-              info = parse_wheel_filename(path.name) if path.suffix == '.whl' else parse_sdist_filename(path.name)
-              if info[1] != expected:
-                  raise SystemExit(f'{path.name}: version does not match release tag')
-          PY
-      - name: Publish the validated distributions to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
-      - name: Publish GitHub release artifacts
-        uses: softprops/action-gh-release@v2
+      - run: python -m twine check --strict dist/*
+      - uses: ./.github/actions/backends
+      - name: Exercise the installed Linux wheel with both servers
+        run: python typescript/tests/fixtures.py --wheel dist/*manylinux*.whl
+
+  sdk:
+    needs: plan
+    if: needs.plan.outputs.live == 'false' && needs.plan.outputs.target != 'python'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env: *identity
+    steps:
+      - *checkout
+      - *python
+      - &node
+        uses: actions/setup-node@v6
         with:
-          fail_on_unmatched_files: true
-          prerelease: ${{ contains(github.ref_name, 'a') || contains(github.ref_name, 'b') || contains(github.ref_name, 'rc') || contains(github.ref_name, 'dev') }}
-          generate_release_notes: true
-          files: |
-            dist/*.whl
-            dist/*.tar.gz
+          node-version: '24'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: 'v2.7.14'
+      - uses: ./.github/actions/documentation-tools
+      - uses: ./.github/actions/backends
+      - run: python scripts/release.py export npm artifacts/source
+      - name: Pack once and install the same archive in six consumers
+        working-directory: artifacts/source/typescript
+        run: |
+          npm ci --ignore-scripts
+          node node_modules/playwright-core/cli.js install --with-deps firefox webkit
+          npm run build
+          npm run test:matrix
+      - run: python scripts/release.py check npm artifacts/source/typescript
+      - uses: actions/upload-artifact@v6
+        with:
+          name: metricraft-sdk
+          path: artifacts/source/typescript/*.tgz
+          if-no-files-found: error
+          retention-days: 14
+
+  # Only explicit dispatches at the original tag can consume its successful push run.
+  publish:
+    needs: plan
+    if: >-
+      github.ref_type == 'tag' && github.event_name == 'workflow_dispatch' &&
+      needs.plan.outputs.live == 'true' &&
+      (needs.plan.outputs.target == 'both' || needs.plan.outputs.target == 'python')
+    environment: release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions: &publisher
+      contents: read
+      actions: read
+      id-token: write
+    env: *identity
+    steps:
+      - *checkout
+      - *python
+      - &python-files
+        uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.build-run }}
+          artifact-ids: ${{ needs.plan.outputs.python-ids }}
+          path: dist
+          merge-multiple: true
+      - id: pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/release.py pending python dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        if: steps.pending.outputs.count != '0'
+        with:
+          packages-dir: missing/
+      - run: python scripts/release.py published python dist
+
+  publish-npm:
+    needs: plan
+    if: >-
+      github.ref_type == 'tag' && github.event_name == 'workflow_dispatch' &&
+      needs.plan.outputs.live == 'true' &&
+      (needs.plan.outputs.target == 'both' || needs.plan.outputs.target == 'npm')
+    environment: npm
+    concurrency:
+      group: metricraft-npm-${{ needs.plan.outputs.channel }}
+      cancel-in-progress: false
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions: *publisher
+    env: *identity
+    steps:
+      - *checkout
+      - *node
+      - &npm-file
+        uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.build-run }}
+          artifact-ids: ${{ needs.plan.outputs.npm-id }}
+          merge-multiple: true
+          path: sdk
+      - id: pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py pending npm sdk
+      - name: Publish the checked tarball via npm trusted publishing
+        if: steps.pending.outputs.count != '0'
+        env:
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+        run: npm publish ./sdk/*.tgz --ignore-scripts --access public --provenance --tag "$CHANNEL"
+      - run: python3 scripts/release.py published npm sdk
 
   verify-published:
-    needs: publish
+    needs: [plan, publish]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.live == 'true' &&
+      (needs.publish.result == 'success' || needs.plan.outputs.target == 'github')
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -103,23 +252,37 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: metricraft-dist-*
-          path: expected
-          merge-multiple: true
+      - *checkout
+      - *python
+      - *python-files
       - name: Install the exact validated wheel from public PyPI
         shell: bash
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.plan.outputs.python }}
         run: >-
-          python scripts/check_published.py
-          --version "${RELEASE_TAG#v}"
-          --source-commit ${{ github.sha }}
-          --expected expected --output downloaded
+          python scripts/check_published.py --version "$VERSION"
+          --source-commit ${{ needs.plan.outputs.sha }}
+          --expected dist --output downloaded
+
+  github-release:
+    needs: [plan, verify-published, publish-npm]
+    if: >-
+      !cancelled() && needs.verify-published.result == 'success' &&
+      github.ref_type == 'tag' && github.event_name == 'workflow_dispatch' &&
+      needs.plan.outputs.live == 'true' &&
+      (needs.plan.outputs.target == 'github' ||
+       (needs.plan.outputs.target == 'both' && needs.publish-npm.result == 'success'))
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: write
+      actions: read
+    env: *identity
+    steps:
+      - *checkout
+      - *python-files
+      - *npm-file
+      - name: Verify both registries before publishing one release with six assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py github dist sdk

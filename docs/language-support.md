@@ -1,15 +1,12 @@
 # Language support
 
-MetriCraft **0.4.0rc1** targets Prometheus **3.17.0** and VictoriaMetrics
+MetriCraft **0.4.0** targets Prometheus **3.17.0** and VictoriaMetrics
 **1.158.0**, whose MetricsQL parser dependency is **v0.87.6**. The catalog covers
 all 91 PromQL functions and 14 aggregates, and all 195 documented MetricsQL
 functions and 37 aggregates in this baseline. Use fluent methods or
 `Q.function(name, *args)`; both use the same native signature checks.
 
-These are the pinned verification targets, not an unrestricted `>=` version
-promise. The published **0.3.0** package targets Prometheus 3.15.0 /
-VictoriaMetrics 1.153.0. Older servers support
-the subset of calls available in their own version. In particular:
+We test against these versions. Older servers support the calls available in their own version.
 
 | Capability | Server version and opt-in |
 | --- | --- |
@@ -92,8 +89,7 @@ metric setter, mutable AST, global symbol registry or Python AST copy.
 
 Enable experimental functions with `experimental_functions=True` and binary fill
 with `promql-binop-fill-modifiers` on both the client and server. Prometheus 3.17
-accepts duration expressions by default. The example keeps the legacy duration
-option so it also works with Python 0.4.0rc1.
+accepts duration expressions by default.
 
 ```python
 from metricraft import QueryBuilder as Q
@@ -108,10 +104,9 @@ text = a.range(Q.step().max_of(60) * 2).rate().build(
 text = a.range("5m").anchored().rate().build("promql")
 ```
 
-On the development branch, `(a + b).fill(0, mode="metricsql").build("metricsql")`
+`(a + b).fill(0, mode="metricsql").build("metricsql")`
 fills missing matches on VictoriaMetrics without a server flag. The same
-keyword applies to `fill_left` and `fill_right`. Omit it to retain the PromQL
-behavior of Python 0.4.0rc1.
+keyword applies to `fill_left` and `fill_right`. Omit it for PromQL.
 
 Duration expressions allow numbers, arithmetic, `step()`, `range()` (the
 `Q.query_range()` factory), `min_of()` and `max_of()`. Instant queries have zero
@@ -152,5 +147,4 @@ numerical equivalence between PromQL and MetricsQL.
 
 Build limits bound emitted bytes and expanded AST occurrences. They do not cap
 live application roots, backend cost or the server's expansion of WITH templates.
-See [memory](memory.md), [backend validation](backend-validation.md), and the
-[runnable example](examples/03_language_extensions/README.md).
+See [memory](memory.md) and [backend validation](backend-validation.md).

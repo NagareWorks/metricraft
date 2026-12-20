@@ -63,7 +63,7 @@ export function connectSource(
       status.textContent =
         mode === "metricsql"
           ? t(
-              "MetricsQL parsed. You can edit and copy the text here. The sample data runs PromQL from the form below.",
+              "MetricsQL parsed. You can edit and copy the text here. The simulator runs the PromQL from the builder.",
             )
           : t(
               "This PromQL parsed, but the form can’t represent every part. Edit and copy the text here. The form is unchanged.",
@@ -71,8 +71,6 @@ export function connectSource(
       return;
     }
     apply(next);
-    status.textContent = t(
-      "Loaded. Edit the form below, then run the query. Your original text stays here.",
-    );
+    status.textContent = t("Loaded. The original query is still here.");
   });
 }

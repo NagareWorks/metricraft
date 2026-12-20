@@ -1,15 +1,29 @@
 # TypeScript API
 
-**本地预览。** 这个 SDK 尚未发布到 npm。先在仓库里构建包含 WASM 的安装包。
+在[获取 SDK](install.md) 里选择 TypeScript / JavaScript。两种语言都使用 `@metricraft/sdk`。
 
-```sh
-cd typescript
-npm ci
-npm run build
-npm pack
-```
+<a id="which-entry-point-do-i-need"></a>
 
-回到应用目录，运行 `npm install /path/to/metricraft-sdk-0.0.0-dev.tgz`。所需的 Rust 和 Node 工具见[构建说明](../../typescript/README.md)。请使用 ESM。浏览器端请将包内的 JS 和 WASM 文件放在同一个目录下，通过 HTTP 提供。
+## 该用哪个入口？
+
+| 入口 | 用途 |
+| --- | --- |
+| `QueryBuilder`（导入为 `Q`） | 组合查询表达式。每次调用都返回新的构建器。 |
+| `open("promql")` 或 `open("metricsql")` | 加载 WebAssembly，选择查询语言。用完后在 `finally` 里关闭会话。 |
+| `session.compile()` 和 `session.parse()` | 分别把构建器和已保存的查询字符串转成可编辑的 `Query`。 |
+| `Query` | 查找节点，替换子树，再用 `build()` 取出查询字符串。用 `free()` 释放单个句柄，或关闭整个会话。 |
+| `instantQuery()` 和 `queryRange()` | 向指定接口发起一次请求。 |
+| `createClient()` | 复用连接配置，查询数据、读取元数据或写入样本。用完后关闭客户端。 |
+
+<a id="how-to-read-a-call"></a>
+
+## 怎么看调用方式？
+
+`.rate("5m")` 可以直接链式调用。要用 `increase` 这样的查询函数，写 `Q.function("increase", metric.range("5m"))`。要取前五条，写 `Q.aggregate("topk", 5, metric)`。每个条目的参数表都按调用顺序排列，`?` 表示可选，`...` 表示逐个传入多个参数。会话编译时会检查参数类型、方言和启用的特性。详见[语言支持](language-support.md)。
+
+<a id="run-a-range-query"></a>
+
+## 执行区间查询
 
 查看过去一小时生产环境的请求速率。每分钟先用过去五分钟的样本算出各实例每秒的请求量，再按 job 求和。运行前把 URL 换成你的区间查询地址。
 

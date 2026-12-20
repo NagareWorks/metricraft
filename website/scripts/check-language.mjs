@@ -14,7 +14,10 @@ const ids = (html) =>
 const examples = (html) =>
   [...html.matchAll(/<pre\b([^>]*)>([\s\S]*?)<\/pre>/g)]
     .filter(
-      (m) => !/id="(?:python|promql)-output"|data-diagram-source/.test(m[1]),
+      (m) =>
+        !/id="(?:python|typescript|promql)-output"|data-diagram-source/.test(
+          m[1],
+        ),
     )
     .map((m) => m[2]);
 
@@ -69,13 +72,11 @@ function checkSection(html, path, locale) {
         : "guide";
   const links = (s) =>
     [...s.matchAll(/<a\b[^>]*href="([^"]+)"/g)].map((m) => m[1]);
-  const base = html.match(/<a\b[^>]*href="([^"]*\/)getting-started\/"/)?.[1];
+  const base = html.match(/<a\b[^>]*href="([^"]*\/)install\/"/)?.[1];
   assert.ok(base?.endsWith("/" + locale + "/"), path);
-  const destinations = [
-    "getting-started/",
-    "reference/api/",
-    "playground/",
-  ].map((p) => base + p);
+  const destinations = ["install/", "reference/api/", "playground/"].map(
+    (p) => base + p,
+  );
   for (const nav of ["header-nav", "mobile-sections"]) {
     const menu =
       html.match(
@@ -197,6 +198,7 @@ assert.equal(
   "/metricraft/en/404/?source=test#compose-a-query",
 );
 for (const path of [
+  "examples/language-extensions/index.html",
   "reference/migration/index.html",
   "internals/rust-migration/index.html",
 ]) {
@@ -211,6 +213,36 @@ const api = (name) =>
   JSON.parse(
     readFileSync(new URL(`../.generated/${name}`, import.meta.url), "utf8"),
   );
+for (const locale of ["en", "zh"]) {
+  const groups = api("sdk." + locale + ".json");
+  const directory = read(locale + "/reference/typescript/index.html");
+  const categories = new Map();
+  for (const group of groups)
+    for (const method of group.methods) {
+      const { id, category, parameters } = method;
+      if (!categories.has(category))
+        categories.set(
+          category,
+          read(locale + "/reference/typescript/" + category + "/index.html"),
+        );
+      const page = categories.get(category);
+      assert.ok(
+        directory.includes(
+          "/reference/typescript/" + category + "/#" + id + '"',
+        ),
+        id,
+      );
+      const start = page.indexOf('id="' + id + '"');
+      assert.ok(start >= 0, id);
+      const entry = page.slice(start, page.indexOf("</details>", start));
+      assert.equal(
+        (entry.match(/scope="row"/g) ?? []).length,
+        parameters.length,
+        id,
+      );
+    }
+  assert.equal(categories.size, 15);
+}
 const englishApi = api("api.json"),
   chineseApi = api("api.zh.json");
 assert.equal(chineseApi.length, englishApi.length);

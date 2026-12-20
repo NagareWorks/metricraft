@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <b>Turn dashboard filters and alert settings into PromQL or MetricsQL queries in Python.</b>
+  <b>Turn dashboard filters and alert settings into PromQL or MetricsQL queries in Python, TypeScript or JavaScript.</b>
 </p>
 
 <p align="center">
@@ -63,6 +63,8 @@ Client-only use requires no native library.
 
 ## Start here
 
+### Python
+
 Requires Python 3.8+. We recommend [uv](https://docs.astral.sh/uv/) to manage
 your project's dependencies and environment:
 
@@ -76,13 +78,20 @@ Or use pip:
 python -m pip install metricraft
 ```
 
-To try [parsing and editing saved alerts](docs/query-parsing.md), opt in to the
-release candidate with `uv add "metricraft==0.4.0rc1"`.
+You can [parse and edit saved alerts](docs/query-parsing.md) with the same package.
 
 Matching wheels include the Rust core, so no Rust
 toolchain or source checkout is needed on supported platforms.
 See [getting started](https://nagareworks.github.io/metricraft/getting-started/)
 for examples and [contributing](CONTRIBUTING.md) for source setup.
+
+### TypeScript and JavaScript
+
+```sh
+npm install @metricraft/sdk
+```
+
+The [ES module](docs/typescript.md) includes WebAssembly and TypeScript declarations.
 
 ## One builder, two dialects
 
@@ -90,8 +99,7 @@ Select the dialect at build time. The builder checks nested expressions and
 dialect-specific features such as MetricsQL `WITH` templates. Both dialects
 use the same API for vector matching, grouping and subqueries.
 
-**0.4.0rc1** targets Prometheus 3.17.0 and VictoriaMetrics 1.158.0.
-Stable **0.3.0** targets Prometheus 3.15.0 and VictoriaMetrics 1.153.0.
+**0.4.0** targets Prometheus 3.17.0 and VictoriaMetrics 1.158.0.
 [Language support](docs/language-support.md) explains feature flags and limits.
 Actions generates upstream compatibility reports and validates real backend
 results; benchmark and sanitizer reports are separate artifacts.
@@ -100,7 +108,6 @@ results; benchmark and sanitizer reports are separate artifacts.
 
 - [Build queries from UI selections](docs/examples/01_configurable_query/README.md)
 - [Save query text and execute it later](docs/examples/02_saved_query/README.md)
-- [Use language extensions and scoped templates](docs/examples/03_language_extensions/README.md)
 - [Architecture and responsibility boundaries](docs/architecture.md)
 - [Benchmarks and memory behavior](benchmarks/README.md)
 - [Comparison with Grafana's query builder](docs/api-comparison.md)

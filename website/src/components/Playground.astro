@@ -8,240 +8,223 @@ interface Props {
 const { locale = "en" } = Astro.props;
 const t = translator(locale);
 const href = (slug = "") => localizedHref(slug, locale);
+const tools = [
+  ["import", "Open a saved query", "M3 6h6l2 2h10v11H3z M3 10h18"],
+  [
+    "dataset",
+    "Sample data",
+    "M4 6a8 3 0 1 0 16 0a8 3 0 1 0 -16 0 M4 6v12c0 4 16 4 16 0V6 M4 12c0 4 16 4 16 0",
+  ],
+  ["guide", "Tutorial", "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"],
+];
+const panes = [
+  ["builder", "Builder"],
+  ["preview", "Preview"],
+  ["results", "Results"],
+];
 ---
 
-<div class="playground" data-pagefind-ignore>
-  <details class="lab-import">
-    <summary>{t("Open a saved query")}</summary>
-    <p class="lab-hint" id="source-help">
-      {
-        t(
-          "Paste up to 16 KiB. If the form can reproduce the whole PromQL query, it will load the settings below. You can also check and edit MetricsQL here.",
-        )
-      }
-    </p>
-    <label for="query-source">{t("Query text")}</label>
-    <textarea
-      id="query-source"
-      aria-describedby="source-help"
-      rows="3"
-      spellcheck="false"
-      autocapitalize="off"
-      placeholder={'sum by (service) (rate(http_requests_total{environment="production"}[5m])) > 2'}
-    ></textarea>
-    <div class="source-actions">
-      <label class="sr-only" for="source-dialect">{t("Query language")}</label>
-      <select id="source-dialect"
-        ><option value="promql">PromQL</option><option value="metricsql"
-          >MetricsQL</option
-        ></select
-      >
-      <button type="button" id="load-source" class="lab-primary" disabled
-        >{t("Load into form")}</button
-      >
-      <button type="button" class="text-button" data-copy-lab="query-source"
-        >{t("Copy text")}</button
-      >
-    </div>
-    <p id="source-status" role="status"></p>
-  </details>
-  <div class="lab-grid">
-    <form id="query-controls" class="lab-panel">
-      <div class="lab-panel-heading">
-        <span class="lab-number">01</span><h2>
-          {t("Choose filters and calculations")}
-        </h2>
-      </div>
-      <label for="lab-metric">{t("Metric")}</label><input
-        id="lab-metric"
-        value="http_requests_total"
-        list="lab-metrics"
-        required
-        maxlength="256"
-      /><datalist id="lab-metrics"></datalist>
-      <div class="lab-section-heading">
-        <h3>{t("Label filters")}</h3><button
+<div class="playground" data-pane="builder">
+  <header class="lab-toolbar">
+    <h1 data-pagefind-meta="title">{t("Query playground")}</h1>
+    <span class="lab-local">{t("Local simulation")}</span>
+    {
+      tools.map(([id, title, path]) => (
+        <button
           type="button"
-          id="add-filter"
-          class="text-button">{t("+ Add filter")}</button
+          data-open-dialog={"lab-" + id}
+          aria-haspopup="dialog"
+          aria-label={t(title)}
+          title={t(title)}
         >
-      </div>
-      <div id="filter-rows"></div>
-      <p class="lab-hint">
-        {t("Use")}
-        <code>=~</code>
-        {t("to match a regex or")}
-        <code>!~</code>
-        {t("to exclude it. Patterns match the whole label: try")}
-        <code>api-.*</code>
-        {t("on")}
-        <code>instance</code>{locale === "zh" ? "。" : "."}
-      </p>
-      <button type="button" id="try-regex" class="text-button"
-        >{t("Try regex filters")}</button
-      >
-      <datalist id="lab-labels"></datalist><datalist id="lab-values"></datalist>
-      <div class="lab-pair">
-        <div>
-          <label for="lab-rollup">{t("Over time")}</label><select
-            id="lab-rollup"
-            ><option value="none">{t("Latest sample")}</option><option
-              value="rate"
-              selected>{t("Counter rate / second")}</option
-            ><option value="increase">{t("Counter increase")}</option><option
-              value="avg_over_time">{t("Average")}</option
-            ><option value="min_over_time">{t("Minimum")}</option><option
-              value="max_over_time">{t("Maximum")}</option
-            ><option value="sum_over_time">{t("Sum of samples")}</option
-            ></select
+          <svg
+            viewBox="0 0 24 24"
+            width="17"
+            height="17"
+            stroke="currentColor"
+            stroke-linejoin="round"
+            stroke-width="1.7"
+            fill="none"
+            aria-hidden="true"
           >
-        </div>
-        <div>
-          <label for="lab-window">{t("Window (seconds)")}</label><input
-            id="lab-window"
-            type="number"
-            min="1"
-            max="3600"
-            step="1"
-            value="300"
-            required
-          />
-        </div>
-      </div>
-      <label for="lab-aggregate">{t("Across series")}</label><select
-        id="lab-aggregate"
-        ><option value="none">{t("Keep individual series")}</option><option
-          value="sum"
-          selected>{t("Sum")}</option
-        ><option value="avg">{t("Average")}</option><option value="min"
-          >{t("Minimum")}</option
-        ><option value="max">{t("Maximum")}</option><option value="count"
-          >{t("Count series")}</option
-        ></select
-      >
-      <div class="lab-pair">
-        <div>
-          <label for="lab-grouping">{t("Grouping")}</label><select
-            id="lab-grouping"
-            ><option value="none">{t("All series together")}</option><option
-              value="by"
-              selected>{t("By labels")}</option
-            ><option value="without">{t("Without labels")}</option></select
-          >
-        </div><div>
-          <label for="lab-group-labels">{t("Labels (comma separated)")}</label
-          ><input
-            id="lab-group-labels"
-            value="service"
-            placeholder="service, environment"
-            maxlength="256"
-            list="lab-labels"
-          />
-        </div>
-      </div>
-      <div class="lab-pair">
-        <div>
-          <label for="lab-arithmetic">{t("Arithmetic")}</label><select
-            id="lab-arithmetic"
-          >
-            <option value="none">{t("Keep values")}</option>
-            <option value="+">{t("+ Add")}</option><option value="-"
-              >{t("− Subtract")}</option
-            >
-            <option value="*">{t("× Multiply")}</option><option value="/"
-              >{t("÷ Divide")}</option
-            >
-            <option value="%">{t("% Remainder")}</option><option value="**"
-              >{t("** Power")}</option
-            >
-            <option value="negate">{t("− Negate")}</option><option
-              value="positive">{t("+ Unary plus")}</option
-            >
-          </select>
-        </div><div>
-          <label for="lab-operand">{t("Scalar value")}</label><input
-            id="lab-operand"
-            type="number"
-            step="any"
-            value="100"
-            required
-          />
-        </div>
-      </div>
-      <label for="lab-scalar-side">{t("Operand order")}</label><select
-        id="lab-scalar-side"
-      >
-        <option value="right">{t("Expression first")}</option><option
-          value="left">{t("Scalar first")}</option
+            <path d={path} />
+          </svg>
+          <span>{t(title)}</span>
+        </button>
+      ))
+    }
+    <button
+      id="run-query"
+      form="query-controls"
+      class="lab-primary"
+      type="submit"
+      disabled>{t("Loading Rust builder…")}</button
+    >
+  </header>
+  <nav class="lab-mobile" aria-label={t("Query playground")}>
+    {
+      panes.map(([id, title]) => (
+        <button
+          type="button"
+          data-pane-target={id}
+          aria-pressed={id === "builder"}
         >
-      </select>
-      <p class="lab-hint">
-        {t("Python operators build a new expression. For example,")}
-        <code>expression * 100</code>
-        {t("or")}
-        <code>expression &gt; 5</code>{t(". Python")}
-        <code>**</code>
-        {t("becomes PromQL")}
-        <code>^</code>{locale === "zh" ? "。" : "."}
-      </p>
-      <div class="lab-pair">
-        <div>
-          <label for="lab-comparison">{t("Value filter")}</label><select
-            id="lab-comparison"
-            ><option value="none">{t("No threshold")}</option><option value=">"
-              >{t("Greater than")}</option
-            ><option value=">=">{t("At least")}</option><option value="<"
-              >{t("Less than")}</option
-            ><option value="<=">{t("At most")}</option><option value="=="
-              >{t("Equal to")}</option
-            ><option value="!=">{t("Not equal to")}</option></select
+          {t(title)}
+        </button>
+      ))
+    }
+  </nav>
+  <p id="lab-error" class="lab-error" role="alert"></p>
+  <div class="lab-grid" data-pagefind-ignore>
+    <form id="query-controls" class="lab-builder" aria-label={t("Builder")}>
+      <div class="lab-section">
+        <label for="lab-metric">{t("Metric")}</label><input
+          id="lab-metric"
+          value="http_requests_total"
+          list="lab-metrics"
+          required
+          maxlength="256"
+        /><datalist id="lab-metrics"></datalist>
+        <div class="lab-section-heading">
+          <h3>{t("Label filters")}</h3><button
+            type="button"
+            id="add-filter"
+            class="text-button">{t("+ Add filter")}</button
           >
-        </div><div>
-          <label for="lab-threshold">{t("Threshold")}</label><input
-            id="lab-threshold"
-            type="number"
-            step="any"
-            value="1"
-            required
-          />
+        </div>
+        <div id="filter-rows"></div>
+        <button type="button" id="try-regex" class="text-button"
+          >{t("Try regex filters")}</button
+        >
+        <datalist id="lab-labels"></datalist><datalist id="lab-values"
+        ></datalist>
+      </div>
+      <div class="lab-section">
+        <div class="lab-pair">
+          <div>
+            <label for="lab-rollup">{t("Over time")}</label><select
+              id="lab-rollup"
+              ><option value="none">{t("Latest sample")}</option><option
+                value="rate"
+                selected>{t("Counter rate / second")}</option
+              ><option value="increase">{t("Counter increase")}</option><option
+                value="avg_over_time">{t("Average")}</option
+              ><option value="min_over_time">{t("Minimum")}</option><option
+                value="max_over_time">{t("Maximum")}</option
+              ><option value="sum_over_time">{t("Sum of samples")}</option
+              ></select
+            >
+          </div>
+          <div>
+            <label for="lab-window">{t("Window (seconds)")}</label><input
+              id="lab-window"
+              type="number"
+              min="1"
+              max="3600"
+              step="1"
+              value="300"
+              required
+            />
+          </div>
+        </div>
+        <label for="lab-aggregate">{t("Across series")}</label><select
+          id="lab-aggregate"
+          ><option value="none">{t("Keep individual series")}</option><option
+            value="sum"
+            selected>{t("Sum")}</option
+          ><option value="avg">{t("Average")}</option><option value="min"
+            >{t("Minimum")}</option
+          ><option value="max">{t("Maximum")}</option><option value="count"
+            >{t("Count series")}</option
+          ></select
+        >
+        <div class="lab-pair">
+          <div>
+            <label for="lab-grouping">{t("Grouping")}</label><select
+              id="lab-grouping"
+              ><option value="none">{t("All series together")}</option><option
+                value="by"
+                selected>{t("By labels")}</option
+              ><option value="without">{t("Without labels")}</option></select
+            >
+          </div><div>
+            <label for="lab-group-labels">{t("Labels (comma separated)")}</label
+            ><input
+              id="lab-group-labels"
+              value="service"
+              placeholder="service, environment"
+              maxlength="256"
+              list="lab-labels"
+            />
+          </div>
         </div>
       </div>
-      <p id="lab-error" class="lab-error" role="alert"></p>
-      <button id="run-query" class="lab-primary" type="submit" disabled
-        >{t("Loading Rust builder…")}</button
-      >
-      <p class="lab-hint">
-        {
-          t(
-            "Run the form against the local samples. No request is sent to a monitoring server.",
-          )
-        }
-      </p>
+      <div class="lab-section">
+        <div class="lab-pair">
+          <div>
+            <label for="lab-arithmetic">{t("Arithmetic")}</label><select
+              id="lab-arithmetic"
+            >
+              <option value="none">{t("Keep values")}</option>
+              <option value="+">{t("+ Add")}</option><option value="-"
+                >{t("− Subtract")}</option
+              >
+              <option value="*">{t("× Multiply")}</option><option value="/"
+                >{t("÷ Divide")}</option
+              >
+              <option value="%">{t("% Remainder")}</option><option value="**"
+                >{t("** Power")}</option
+              >
+              <option value="negate">{t("− Negate")}</option><option
+                value="positive">{t("+ Unary plus")}</option
+              >
+            </select>
+          </div><div>
+            <label for="lab-operand">{t("Scalar value")}</label><input
+              id="lab-operand"
+              type="number"
+              step="any"
+              value="100"
+              required
+            />
+          </div>
+        </div>
+        <label for="lab-scalar-side">{t("Operand order")}</label><select
+          id="lab-scalar-side"
+        >
+          <option value="right">{t("Expression first")}</option><option
+            value="left">{t("Scalar first")}</option
+          >
+        </select>
+        <div class="lab-pair">
+          <div>
+            <label for="lab-comparison">{t("Value filter")}</label><select
+              id="lab-comparison"
+              ><option value="none">{t("No threshold")}</option><option
+                value=">">{t("Greater than")}</option
+              ><option value=">=">{t("At least")}</option><option value="<"
+                >{t("Less than")}</option
+              ><option value="<=">{t("At most")}</option><option value="=="
+                >{t("Equal to")}</option
+              ><option value="!=">{t("Not equal to")}</option></select
+            >
+          </div><div>
+            <label for="lab-threshold">{t("Threshold")}</label><input
+              id="lab-threshold"
+              type="number"
+              step="any"
+              value="1"
+              required
+            />
+          </div>
+        </div>
+      </div>
     </form>
-    <section class="lab-panel lab-code-panel" aria-label={t("Generated code")}>
-      <div class="lab-panel-heading">
-        <span class="lab-number">02</span><h2>
-          {t("Python and PromQL")}
-        </h2><span class="lab-live">{t("Live")}</span>
-      </div>
-      <div class="lab-code-heading">
-        <h3>MetriCraft · Python</h3><button
-          type="button"
-          class="text-button"
-          data-copy-lab="python-output">{t("Copy Python")}</button
-        >
-      </div>
-      <pre
-        class="lab-code"
-        data-no-copy
-        id="python-output"
-        set:text={t("Loading…")}
-      />
-      <div class="lab-code-heading">
-        <h3>{t("Generated · PromQL")}</h3><button
-          type="button"
-          class="text-button"
-          data-copy-lab="promql-output">{t("Copy PromQL")}</button
+    <section class="lab-preview" aria-label={t("Generated code")}>
+      <div class="lab-bar">
+        <h2>PromQL</h2>
+        <button type="button" class="text-button" data-copy-lab="promql-output"
+          >{t("Copy PromQL")}</button
         >
       </div>
       <pre
@@ -250,160 +233,238 @@ const href = (slug = "") => localizedHref(slug, locale);
         id="promql-output"
         set:text={t("Loading…")}
       />
-      <p class="lab-hint">
-        {
-          t(
-            "Copy the Python to build this query in your app. If you only need the query text, use Copy PromQL.",
-          )
-        }
-      </p>
+      <div class="lab-bar lab-files">
+        <button type="button" aria-pressed="true" aria-controls="python-output"
+          >Python</button
+        >
+        <button
+          type="button"
+          aria-pressed="false"
+          aria-controls="typescript-output">TypeScript / JS</button
+        >
+        <button type="button" class="text-button" data-copy-lab="python-output"
+          >{t("Copy code")}</button
+        >
+      </div>
+      <pre
+        class="lab-code"
+        data-no-copy
+        id="python-output"
+        set:text={t("Loading…")}
+      />
+      <pre
+        class="lab-code"
+        data-no-copy
+        id="typescript-output"
+        hidden
+        set:text={t("Loading…")}
+      />
+    </section>
+    <section class="lab-results" aria-label={t("Results")}>
+      <div class="lab-bar">
+        <h2>{t("Results")}</h2>
+        <label for="lab-time">{t("Time (s)")}</label>
+        <input
+          id="lab-time"
+          type="number"
+          min="0"
+          max="3600"
+          step="1"
+          value="600"
+        />
+      </div>
+      <p id="result-status" role="status"></p>
+      <div class="lab-output">
+        <div id="result-chart" aria-label={t("Query result chart")}></div>
+        <div class="lab-table-scroll">
+          <table class="lab-result-table">
+            <caption>{t("Values at the selected time")}</caption><thead
+              ><tr
+                ><th scope="col">{t("Labels")}</th><th scope="col"
+                  >{t("Value")}</th
+                ></tr
+              ></thead
+            ><tbody id="result-rows"></tbody>
+          </table>
+        </div>
+        <p id="result-empty" hidden>
+          {
+            t(
+              "No matching samples. Try removing a label filter or threshold, or choose a metric from the dataset.",
+            )
+          }
+        </p>
+      </div>
     </section>
   </div>
-  <section class="lab-panel lab-results">
-    <div class="lab-panel-heading">
-      <span class="lab-number">03</span><h2>{t("Results")}</h2><span
-        id="result-status"
-        role="status">{t("Run the query to see results here.")}</span
-      >
-    </div>
-    <div class="lab-evaluation">
-      <label for="lab-time">{t("Evaluate at (seconds)")}</label><input
-        id="lab-time"
-        type="number"
-        min="0"
-        max="3600"
-        step="1"
-        value="600"
-      /><span>{t("The chart shows one point every 30 seconds.")}</span>
-    </div>
-    <div id="result-chart" aria-label={t("Query result chart")}></div>
-    <div class="lab-table-scroll">
-      <table class="lab-result-table">
-        <caption>{t("Values at the selected time")}</caption><thead
-          ><tr
-            ><th scope="col">{t("Labels")}</th><th scope="col">{t("Value")}</th
-            ></tr
-          ></thead
-        ><tbody id="result-rows"></tbody>
-      </table>
-    </div>
-    <p id="result-empty" hidden>
-      {
-        t(
-          "No matching samples. Try removing a label filter or threshold, or choose a metric from the dataset.",
-        )
-      }
-    </p>
-  </section>
-  <section class="lab-panel lab-dataset">
-    <div class="lab-panel-heading">
-      <h2>{t("Sample data")}</h2><div class="lab-presets">
-        <button type="button" data-fixture="counter"
-          >{t("Request counter")}</button
-        ><button type="button" data-fixture="gauge">{t("Queue depth")}</button
-        ><button type="button" id="add-series">{t("+ Add series")}</button>
-      </div>
-    </div>
-    <p>
-      {
-        t(
-          "Each sample is a pair of numbers. The first is the time in seconds and the second is the value.",
-        )
-      }
-      {t("For example,")}
-      <code>[30, 42]</code>
-      {t("means the value was 42 at 30 seconds.")}
-    </p>
-    <p>
-      {
-        t(
-          "You can enter up to 64 series with 241 samples each. Use increasing times from 0 to 3600 seconds with at most three decimal places. Values must be finite and between −1e12 and 1e12.",
-        )
-      }
-    </p>
-    <label for="sample-data">{t("Edit samples (JSON)")}</label><textarea
-      id="sample-data"
-      spellcheck="false"
-      rows="14"></textarea>
-    <p id="dataset-status" role="status"></p>
-  </section>
-  <details class="lab-scope">
-    <summary>{t("Regex and Python operators")}</summary>
-    <p>
-      {
-        t(
-          "A regex matches the entire label. Missing and empty labels both match the empty string.",
-        )
-      }
-    </p>
-    <p>
-      <code>api-.*</code>
-      {t("matches both")}
-      <code>api-1</code>
-      {t("and")}
-      <code>api-2</code>{locale === "zh" ? "。" : ". "}{
-        t(
-          "The simulator uses RE2JS. Lookarounds and backreferences are unsupported.",
-        )
-      }
-    </p>
-    <p>
-      <a href="https://github.com/le0pard/re2js">RE2JS</a> · <a
-        href="https://prometheus.io/docs/prometheus/latest/querying/basics/#instant-vector-selectors"
-        >{t("Prometheus matching semantics")}</a
-      >
-    </p>
-    <p>
-      {t("In Python,")}
-      <code>expression &gt; 5</code>
-      {
-        t(
-          "builds a filter. It leaves the original query intact. For two vectors, use",
-        )
-      }
-      <code>.and_()</code>
-      {t("for an intersection and")}
-      <code>.or_()</code>
-      {t("for a union. Avoid Python’s")}
-      <code>and</code>
-      {t("or")}
-      <code>or</code>
-      {
-        t(
-          "for query logic. Avoid chained comparisons and testing an expression in an if statement.",
-        )
-      }
-    </p>
-    <p>
-      {t("For modulo and exponentiation, put the number on the right.")}
-      <code>expression % 2</code> · <code>expression ** 2</code>
-    </p>
-    <a href={href("reference/api/operators")}>{t("Operators & matching")}</a>
-  </details>
-  <details class="lab-scope">
-    <summary>{t("How the sample data works")}</summary>
-    <p>
-      {
-        t(
-          "The chart and table use the form above. They can filter labels, group series, compare values and calculate rates across counter resets. The table includes non-finite results such as division by zero. The chart skips them.",
-        )
-      }
-    </p>
-    <p>
-      {
-        t(
-          "Latest sample looks back five minutes. A range includes the sample at the end of the window and excludes the one exactly at the start. Rate and increase estimate the values at the edges of that window.",
-        )
-      }
-    </p>
-    <p>
-      {
-        t(
-          "For histograms, stale markers, vector joins and MetricsQL queries, use a real server. Always test an alert against the server that will run it.",
-        )
-      }
-    </p>
-  </details>
+  {
+    tools.map(([id, title]) => (
+      <dialog class="lab-dialog" id={"lab-" + id} aria-label={t(title)}>
+        <div class="dialog-top">
+          <h2>{t(title)}</h2>
+          <button
+            type="button"
+            class="icon-button"
+            data-close-dialog
+            aria-label={t("Close")}
+          >
+            ✕
+          </button>
+        </div>
+        {id === "import" ? (
+          <>
+            <p class="lab-hint" id="source-help">
+              {t(
+                "Paste up to 16 KiB. Load supported PromQL into the builder, or check and copy MetricsQL here.",
+              )}
+            </p>
+            <label for="query-source">{t("Query text")}</label>
+            <textarea
+              id="query-source"
+              aria-describedby="source-help"
+              rows="3"
+              spellcheck="false"
+              autocapitalize="off"
+              placeholder={
+                'sum by (service) (rate(http_requests_total{environment="production"}[5m])) > 2'
+              }
+            />
+            <div class="source-actions">
+              <label class="sr-only" for="source-dialect">
+                {t("Query language")}
+              </label>
+              <select id="source-dialect">
+                <option value="promql">PromQL</option>
+                <option value="metricsql">MetricsQL</option>
+              </select>
+              <button
+                type="button"
+                id="load-source"
+                class="lab-primary"
+                disabled
+              >
+                {t("Load into form")}
+              </button>
+              <button
+                type="button"
+                class="text-button"
+                data-copy-lab="query-source"
+              >
+                {t("Copy text")}
+              </button>
+            </div>
+            <p id="source-status" role="status" />
+          </>
+        ) : id === "dataset" ? (
+          <>
+            <div class="lab-presets">
+              <button type="button" data-fixture="counter">
+                {t("Request counter")}
+              </button>
+              <button type="button" data-fixture="gauge">
+                {t("Queue depth")}
+              </button>
+              <button type="button" id="add-series">
+                {t("+ Add series")}
+              </button>
+            </div>
+            <label for="sample-data">{t("Edit samples (JSON)")}</label>
+            <textarea id="sample-data" spellcheck="false" rows="14" />
+            <p id="dataset-status" role="status" />
+            <details>
+              <summary>{t("Sample format")}</summary>
+              <p>
+                {t(
+                  "Each sample is a pair of numbers. The first is the time in seconds and the second is the value.",
+                )}
+                {t("For example,")}
+                <code>[30, 42]</code>
+                {t("means the value was 42 at 30 seconds.")}
+              </p>
+              <p>
+                {t(
+                  "You can enter up to 64 series with 241 samples each. Use increasing times from 0 to 3600 seconds with at most three decimal places. Values must be finite and between −1e12 and 1e12.",
+                )}
+              </p>
+            </details>
+          </>
+        ) : (
+          <div class="prose">
+            <slot />
+            <details class="lab-scope">
+              <summary>{t("Regex and Python operators")}</summary>
+              <p>
+                {t(
+                  "A regex matches the entire label. Missing and empty labels both match the empty string.",
+                )}
+              </p>
+              <p>
+                <code>api-.*</code>
+                {t("matches both")}
+                <code>api-1</code>
+                {t("and")}
+                <code>api-2</code>
+                {locale === "zh" ? "。" : ". "}
+                {t(
+                  "The simulator uses RE2JS. Lookarounds and backreferences are unsupported.",
+                )}
+              </p>
+              <p>
+                <a href="https://github.com/le0pard/re2js">RE2JS</a> ·{" "}
+                <a href="https://prometheus.io/docs/prometheus/latest/querying/basics/#instant-vector-selectors">
+                  {t("Prometheus matching semantics")}
+                </a>
+              </p>
+              <p>
+                {t("In Python,")}
+                <code>expression &gt; 5</code>
+                {t(
+                  "builds a filter. It leaves the original query intact. For two vectors, use",
+                )}
+                <code>.and_()</code>
+                {t("for an intersection and")}
+                <code>.or_()</code>
+                {t("for a union. Avoid Python’s")}
+                <code>and</code>
+                {t("or")}
+                <code>or</code>
+                {t(
+                  "for query logic. Avoid chained comparisons and testing an expression in an if statement.",
+                )}
+              </p>
+              <p>
+                {t(
+                  "For modulo and exponentiation, put the number on the right.",
+                )}
+                <code>expression % 2</code> · <code>expression ** 2</code>
+              </p>
+              <a href={href("reference/api/operators")}>
+                {t("Operators & matching")}
+              </a>
+            </details>
+            <details class="lab-scope">
+              <summary>{t("How the sample data works")}</summary>
+              <p>
+                {t(
+                  "The chart and table use the form above. They can filter labels, group series, compare values and calculate rates across counter resets. The table includes non-finite results such as division by zero. The chart skips them.",
+                )}
+              </p>
+              <p>
+                {t(
+                  "Latest sample looks back five minutes. A range includes the sample at the end of the window and excludes the one exactly at the start. Rate and increase estimate the values at the edges of that window.",
+                )}
+              </p>
+              <p>
+                {t(
+                  "For histograms, stale markers, vector joins and MetricsQL queries, use a real server. Always test an alert against the server that will run it.",
+                )}
+              </p>
+            </details>
+          </div>
+        )}
+      </dialog>
+    ))
+  }
   <noscript
     >{
       t(

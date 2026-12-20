@@ -1,32 +1,45 @@
 ---
-import api from "../../.generated/api.json";
-import categories from "../data/api-categories.json";
+import sdk from "../../.generated/sdk.en.json";
+import python from "../../.generated/api.json";
+
 import {
   href as localizedHref,
   localizedPage,
   pages,
+  pythonRoot,
+  typescriptRoot,
 } from "../data/navigation.mjs";
 import { translator, type Locale } from "../data/translate";
 interface Props {
   locale?: Locale;
+  ts?: boolean;
 }
-const { locale = "en" } = Astro.props;
+const { locale = "en", ts = false } = Astro.props;
 const t = translator(locale);
 const href = (slug = "") => localizedHref(slug, locale);
-const localizedCategories = categories.map((category) => ({
-  ...category,
-  ...localizedPage(
-    pages.find((page) => page.slug === `reference/api/${category.id}`),
-    locale,
-  ),
-}));
+const api = ts ? sdk : python;
+const root = ts ? typescriptRoot : pythonRoot;
+const localizedCategories = pages
+  .filter((page) => page.slug.startsWith(root + "/"))
+  .map((page) => ({
+    ...localizedPage(page, locale),
+    id: page.slug.split("/")[2],
+  }));
 ---
 
 <section id="signature-index">
-  <details class="api-directory">
-    <summary>{t("Find a method across all categories")}</summary>
+  <details class="api-directory" id="api-methods">
+    <summary
+      >{
+        t(
+          ts
+            ? "Find a type, method or function"
+            : "Find a method across all categories",
+        )
+      }</summary
+    >
     <div class="api-filter">
-      <label for="api-filter">{t("Method name")}</label><input
+      <label for="api-filter">{t(ts ? "Name" : "Method name")}</label><input
         type="search"
         id="api-filter"
         placeholder={t("For example: count_gt_over_time")}
@@ -47,7 +60,7 @@ const localizedCategories = categories.map((category) => ({
                     <a
                       id={method.id}
                       data-api-redirect
-                      href={`${href(`reference/api/${method.category}`)}#${method.id}`}
+                      href={`${href(`${root}/${method.category}`)}#${method.id}`}
                     >
                       <code>{method.name}</code>
                       <span>
@@ -71,19 +84,20 @@ const localizedCategories = categories.map((category) => ({
   <div class="api-category-grid">
     {
       localizedCategories.map((category) => (
-        <a href={href(`reference/api/${category.id}`)}>
+        <a href={href(`${root}/${category.id}`)}>
           <>
             <strong>
               {category.title} <span>↗</span>
             </strong>
             <p>{category.description}</p>
             <small>
-              {
-                api
-                  .flatMap((cls) => cls.methods)
-                  .filter((m) => m.category === category.id).length
-              }{" "}
-              {t("methods")}
+              {api.reduce(
+                (count, cls) =>
+                  count +
+                  cls.methods.filter((m) => m.category === category.id).length,
+                0,
+              )}{" "}
+              {t(ts ? "entries" : "methods")}
             </small>
           </>
         </a>

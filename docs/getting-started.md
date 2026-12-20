@@ -4,18 +4,13 @@ How many requests per second does each production service handle? Build the
 query locally, then try it on sample data in the [playground](playground.md).
 You can do both without a running Prometheus server.
 
-## Install from PyPI
+<a id="install-from-pypi"></a>
 
-Use [uv](https://docs.astral.sh/uv/) in a Python 3.8+ project. If you're
-starting in an empty directory, run `uv init` first.
-
-```sh
-uv add metricraft
-```
-
-Already using pip in a virtual environment? Run `python -m pip install metricraft`.
+[Get the SDK](install.md) before you start.
 
 ## Compose a query
+
+### Python
 
 Save this as `first_query.py`.
 
@@ -29,7 +24,28 @@ print(text)
 ```
 
 Run `uv run python first_query.py`. If you used pip, run `python first_query.py`.
-You should see this line.
+
+<a id="typescript-javascript"></a>
+
+### TypeScript / JavaScript
+
+Save this as `first_query.mjs` and run `node first_query.mjs`. The same code works in a TypeScript project.
+
+```ts
+import { open, QueryBuilder as Q } from "@metricraft/sdk";
+
+const session = await open("promql");
+try {
+  const requests = Q.fromMetric("http_requests_total")
+    .whereEq("environment", "production");
+  const perService = requests.rate("5m").sum({ by: ["service"] });
+  console.log(session.compile(perService).build());
+} finally {
+  session.close();
+}
+```
+
+### Output
 
 ```promql
 sum by (service) (rate(http_requests_total{environment="production"}[5m]))
@@ -37,10 +53,10 @@ sum by (service) (rate(http_requests_total{environment="production"}[5m]))
 
 `rate("5m")` calculates a per-second rate for each counter over five minutes.
 `sum().by("service")` adds up the rates of instances that belong to the same
-service. The order matters because counters on different instances can reset
+service. In TypeScript, `.sum({ by: ["service"] })` performs the same grouping. The order matters because counters on different instances can reset
 at different times.
 
-`build("promql")` checks the expression for Prometheus and returns a string.
+In Python, `build("promql")` checks the expression for Prometheus and returns a string.
 For VictoriaMetrics, use `build("metricsql")`. Calling `build()` without a
 mode selects MetricsQL.
 
@@ -52,22 +68,24 @@ Copy the printed query into **Open a saved query** in the [playground](playgroun
 Click **Load into form**, then **Run query**. With the default samples at
 600 seconds, `api` handles about 4.78 requests per second and `worker` handles 1.
 
-To show only services above 2 requests per second, add this line to the script.
+To show only services above 2 requests per second, add this line to the Python script. In JS or TS, replace `session.compile(perService)` with `session.compile(perService.gt(2))`.
 
 ```python
 print((per_service > 2).build("promql"))
 ```
 
-Load the second line of output into the form and run it. Only `api` remains.
+Load the filtered query into the form and run it. Only `api` remains.
 
 ```promql
 (sum by (service) (rate(http_requests_total{environment="production"}[5m])) > 2)
 ```
 
-The original `per_service` still includes both services. You can use it for a
+The original `per_service` (or `perService`) still includes both services. You can use it for a
 chart and keep the filtered expression for an alert.
 
 ## Execute with the client
+
+For JavaScript and TypeScript, see [a range query with the SDK](typescript.md).
 
 If Prometheus is running at `http://localhost:9090`, append this code to
 `first_query.py` to run the original query against your own data.

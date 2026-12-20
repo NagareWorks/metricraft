@@ -90,33 +90,6 @@
   background: var(--soft);
   border-color: var(--accent);
 }
-.install-line {
-  display: inline-block;
-  color: var(--muted);
-  margin-top: 24px;
-}
-.install-line pre {
-  margin: 0;
-  padding: 0 90px 0 0;
-  font-size: 14px;
-}
-.install-line pre::before {
-  content: "$ ";
-  color: var(--accent);
-}
-.install-line code {
-  font-size: inherit;
-}
-.install-line .copy-code {
-  top: 50%;
-  transform: translateY(-50%);
-  left: calc(100% - 76px);
-  right: auto;
-  opacity: 1;
-  white-space: nowrap;
-  background: transparent;
-  padding: 3px 8px;
-}
 .hero-example {
   position: relative;
   min-width: 0;
@@ -245,9 +218,6 @@
     font-size: 13px;
     gap: 6px;
   }
-  .install-line {
-    margin-top: 20px;
-  }
   .code-window {
     --gutter: 15px;
     border-radius: 12px;
@@ -283,9 +253,6 @@
   }
   .sample-trace {
     font-size: 10px;
-  }
-  .install-line pre {
-    font-size: 13px;
   }
 }
 .workflow-section {
@@ -433,10 +400,4 @@
   margin-left: auto;
   white-space: nowrap;
   border-color: var(--accent);
-}
-
-.ts-preview {
-  color: var(--accent);
-  font-size: 14px;
-  font-weight: 700;
 }

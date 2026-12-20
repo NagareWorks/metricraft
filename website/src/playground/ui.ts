@@ -8,6 +8,7 @@ import {
 } from "./model.ts";
 import { connectSource } from "./source.ts";
 import { evaluate } from "./evaluate.ts";
+import { typescriptCode } from "./typescript.ts";
 import { pythonCode } from "./python.ts";
 import { compileMatchers, type LabelPredicate } from "./matchers.ts";
 import { translator } from "../data/translate";
@@ -26,6 +27,63 @@ let currentPlan: Plan | undefined;
 let data: Series[] | undefined;
 const error = el("lab-error");
 const rows = el("filter-rows");
+
+const workspace = document.querySelector<HTMLElement>(".playground")!;
+const panes =
+  workspace.querySelectorAll<HTMLButtonElement>("[data-pane-target]");
+function showPane(name: string) {
+  workspace.dataset.pane = name;
+  for (const button of panes)
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.paneTarget === name),
+    );
+}
+for (const button of panes)
+  button.addEventListener("click", () => showPane(button.dataset.paneTarget!));
+const files = workspace.querySelectorAll<HTMLButtonElement>(
+  ".lab-files [aria-controls]",
+);
+for (const button of files)
+  button.addEventListener("click", () => {
+    for (const tab of files) {
+      tab.setAttribute("aria-pressed", String(tab === button));
+      el(tab.getAttribute("aria-controls")!).hidden = tab !== button;
+    }
+    workspace.querySelector<HTMLElement>(
+      ".lab-files [data-copy-lab]",
+    )!.dataset.copyLab = button.getAttribute("aria-controls")!;
+  });
+
+// Keep untrusted literals as text. The gutter and colours never enter copied source.
+function preview(id: string, code: string) {
+  const output = el(id);
+  const fragment = document.createDocumentFragment();
+  for (const [index, line] of code.split("\n").entries()) {
+    if (index) fragment.append("\n");
+    const row = document.createElement("span");
+    if (id !== "promql-output") row.className = "code-line";
+    let start = 0;
+    for (const token of line.matchAll(
+      /"(?:[^"\\]|\\.)*"|\b(?:from|import|as|const|try|finally|await|by|without)\b|\b\w+(?=\()/g,
+    )) {
+      const word = token[0];
+      row.append(line.slice(start, token.index));
+      start = token.index! + word.length;
+      const part = document.createElement("span");
+      part.className = word.startsWith('"')
+        ? "string"
+        : line[start] === "("
+          ? "method"
+          : "keyword";
+      part.textContent = word;
+      row.append(part);
+    }
+    row.append(line.slice(start));
+    fragment.append(row);
+  }
+  output.replaceChildren(fragment);
+}
 
 function addFilter(label = "", op = "=", value = "") {
   if (rows.children.length >= maxFilters) return;
@@ -181,12 +239,16 @@ function update() {
     const next = plan();
     compileMatchers(next.matchers);
     const query = build(JSON.stringify(next));
-    el("python-output").textContent = pythonCode(next);
-    el("promql-output").textContent = query;
+    preview("python-output", pythonCode(next));
+    preview("typescript-output", typescriptCode(next));
+    preview("promql-output", query);
     currentPlan = next;
     error.textContent = "";
   } catch (e) {
     error.textContent = String(e);
+    el("typescript-output").textContent = t(
+      "Fix the configuration to generate code.",
+    );
     el("python-output").textContent = t(
       "Fix the configuration to generate Python.",
     );
@@ -194,6 +256,8 @@ function update() {
       "Fix the configuration to generate PromQL.",
     );
   }
+  if (!data && currentPlan)
+    error.textContent = t("Check the JSON in Sample data.");
   runButton.disabled = !currentPlan || !data;
 }
 function datasetChanged() {
@@ -270,21 +334,25 @@ function drawChart(
   // Resize the plot without re-evaluating the query or scaling down labels.
   const container = el("result-chart");
   chartObserver?.disconnect();
-  let lastWidth = 0;
+  let lastWidth = 0,
+    lastHeight = 0;
   const draw = () => {
     const width = Math.max(226, container.clientWidth);
-    if (width === lastWidth) return;
+    const height = Math.max(125, container.clientHeight - 30);
+    if (width === lastWidth && height === lastHeight) return;
+    lastHeight = height;
     lastWidth = width;
     const right = width - 24;
     const x = (t: number) => left + (t / Math.max(end, 1)) * (right - left);
-    const y = (v: number) => 205 - ((v - minimum) / (maximum - minimum)) * 180;
+    const y = (v: number) =>
+      height - 30 - ((v - minimum) / (maximum - minimum)) * (height - 44);
     const svg = svgNode("svg", {
-      viewBox: `0 0 ${width} 240`,
+      viewBox: `0 0 ${width} ${height}`,
       role: "img",
       "aria-label":
         locale === "zh"
-          ? `从 0 到 ${end} 秒的模拟查询结果。即时值见下方表格。`
-          : `Simulated query results from 0 to ${end} seconds. Instant values are in the table below.`,
+          ? `从 0 到 ${end} 秒的模拟查询结果。即时值见表格。`
+          : `Simulated query results from 0 to ${end} seconds. Instant values are in the table.`,
     });
     for (const { value, label } of ticks) {
       svg.append(
@@ -312,7 +380,7 @@ function drawChart(
       svg.append(
         svgNode(
           "text",
-          { x: String(x(t)), y: "229", "text-anchor": "middle" },
+          { x: String(x(t)), y: String(height - 7), "text-anchor": "middle" },
           `${t}s`,
         ),
       );
@@ -401,6 +469,7 @@ form.addEventListener("input", update);
 form.addEventListener("change", update);
 form.addEventListener("submit", (event) => {
   event.preventDefault();
+  showPane("results");
   execute();
 });
 el("add-filter").addEventListener("click", () => {
@@ -454,9 +523,10 @@ el("add-series").addEventListener("click", () => {
 });
 document
   .querySelectorAll<HTMLButtonElement>("[data-copy-lab]")
-  .forEach((button) =>
+  .forEach((button) => {
+    const original = button.textContent;
+    let reset: number;
     button.addEventListener("click", async () => {
-      const original = button.textContent;
       try {
         const target = el(button.dataset.copyLab!);
         await navigator.clipboard.writeText(
@@ -468,9 +538,10 @@ document
       } catch {
         button.textContent = t("Select code to copy");
       }
-      setTimeout(() => (button.textContent = original), 1500);
-    }),
-  );
+      clearTimeout(reset);
+      reset = window.setTimeout(() => (button.textContent = original), 1500);
+    });
+  });
 addFilter(initialPlan.matchers[0].label, "=", initialPlan.matchers[0].value);
 dataEditor.value = JSON.stringify(fixture(), null, 2);
 datasetChanged();
@@ -482,7 +553,7 @@ async function initialize() {
     );
     await module.default();
     build = module.build_query;
-    runButton.textContent = t("Run query →");
+    runButton.textContent = t("Run query");
     update();
     execute();
   } catch (e) {
@@ -495,7 +566,13 @@ async function initialize() {
     const { Query } = await import(
       /* @vite-ignore */ `${base}/playground-wasm/query.js`
     );
-    if (build) connectSource(locale, Query.parse, build, loadPlan);
+    if (build)
+      connectSource(locale, Query.parse, build, (next) => {
+        loadPlan(next);
+        el<HTMLDialogElement>("lab-import").close();
+        showPane("builder");
+        form.scrollTop = 0;
+      });
   } catch {
     el("source-status").textContent = t(
       "Can’t load the query editor. Reload the page to try again.",

@@ -33,7 +33,7 @@
     ],
     "playground": [
       "查询体验区",
-      "粘贴已有查询，或从表单开始。对照生成的 Python 和 PromQL，再用示例数据试跑。"
+      "调整筛选和计算条件，预览 PromQL 和 SDK 代码，用本地样本验证结果。"
     ],
     "examples/structured-selections": [
       "从表单到 Python",
@@ -42,10 +42,6 @@
     "examples/saved-queries": [
       "保存和读取查询",
       "把查询保存到 SQLite，需要时再读出来。"
-    ],
-    "examples/language-extensions": [
-      "使用语言扩展",
-      "试用实验功能、修改标签，或用 WITH 复用一段 MetricsQL。"
     ],
     "reference/typescript": [
       "TypeScript API",
@@ -132,6 +128,18 @@
     "reference/api/configuration": [
       "连接与传输配置",
       "设置服务器地址、选择租户或调整 HTTP 超时。"
+    ],
+    "install": [
+      "获取 SDK",
+      "选择开发语言和包管理器，在项目里安装 MetriCraft。"
+    ],
+    "reference/typescript/configuration": [
+      "连接与会话配置",
+      "设置会话、服务器地址、超时时间和请求选项。"
+    ],
+    "reference/typescript/models": [
+      "模型与共享类型",
+      "查看采样点、时间序列、响应元数据和后端错误类型。"
     ]
   }
 }

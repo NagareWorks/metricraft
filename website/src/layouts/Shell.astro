@@ -37,7 +37,7 @@ const href = (slug = "") => localizedHref(slug, locale);
 const t = translator(locale);
 const section = sectionFor(current);
 const sections = [
-  { id: "guide", slug: "getting-started", name: t("Guide") },
+  { id: "guide", slug: "install", name: t("Guide") },
   { id: "api", slug: "reference/api", name: t("API Reference") },
   { id: "playground", slug: "playground", name: t("Playground") },
 ];
@@ -217,15 +217,25 @@ const alternative = locale === "zh" ? "en" : "zh";
       </div>
     </header>
     <slot />
-    <footer class="site-footer">
-      <a class="footer-brand" href={href()}>MetriCraft</a><span
-        >{t("Made for the way queries change.")}</span
-      ><div>
-        <a href={`${repository}/blob/main/LICENSE`}>Apache 2.0</a><a
-          href={href("contributing")}>{t("Contribute")}</a
-        ><a href={repository}>NagareWorks ↗</a>
-      </div>
-    </footer>
+    {
+      section !== "playground" && (
+        <footer class="site-footer">
+          <>
+            <a class="footer-brand" href={href()}>
+              MetriCraft
+            </a>
+            <span>{t("Made for the way queries change.")}</span>
+            <div>
+              <>
+                <a href={`${repository}/blob/main/LICENSE`}>Apache 2.0</a>
+                <a href={href("contributing")}>{t("Contribute")}</a>
+                <a href={repository}>NagareWorks ↗</a>
+              </>
+            </div>
+          </>
+        </footer>
+      )
+    }
     <dialog id="mobile-navigation" aria-label={t("Documentation navigation")}>
       <div class="dialog-top">
         <strong>{t("Explore the docs")}</strong><button

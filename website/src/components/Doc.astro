@@ -4,9 +4,11 @@ import Shell from "../layouts/Shell.astro";
 import Navigation from "../components/Navigation.astro";
 import ApiIndex from "../components/ApiIndex.astro";
 import ApiDirectory from "../components/ApiDirectory.astro";
+import Installer from "./Installer.astro";
 import Playground from "../components/Playground.astro";
 import {
   guidePages,
+  sdkPage,
   sectionFor,
   localizedPage,
   href as localizedHref,
@@ -16,6 +18,8 @@ import { translator, type Locale } from "../data/translate";
 const { page, legacy = false } = Astro.props;
 const locale = Astro.props.locale as Locale;
 const t = translator(locale);
+const ts = page.sdk === "typescript";
+const generated = ts && !!page.apiCategory;
 const href = (slug = "") => localizedHref(slug, locale);
 const entry = await getEntry("docs", page.source.replace(/\.md$/, ""));
 if (!entry) throw new Error(`Missing documentation: ${page.source}`);
@@ -58,86 +62,91 @@ const next =
         </aside>
       )
     }
-    <main id="content" class="doc-main" data-pagefind-body>
-      {
-        section === "api" ? (
-          <label class="sdk-picker">
-            {t("SDK language")}
-            <select id="sdk-language">
-              <>
-                <option
-                  data-sdk="python"
-                  value={href("reference/api")}
-                  selected={page.slug !== "reference/typescript"}
-                >
-                  Python
-                </option>
-                <option
-                  data-sdk="typescript"
-                  value={href("reference/typescript")}
-                  selected={page.slug === "reference/typescript"}
-                >
-                  TypeScript
-                </option>
-              </>
-            </select>
-          </label>
-        ) : (
-          section !== "playground" && <div class="eyebrow">{page.group}</div>
-        )
-      }
-      <h1 data-pagefind-meta="title">{page.title}</h1>
-      <p class="doc-intro">{page.description}</p>
-      <div class="prose">
-        {page.slug === "playground" && <Playground locale={locale} />}
-        {page.slug === "reference/api" && <ApiDirectory locale={locale} />}
-        {
-          section === "playground" ? (
-            <div class="lab-guide">
-              <Content />
-            </div>
-          ) : (
-            <Content />
-          )
-        }
-        {
-          "apiCategory" in page && (
-            <ApiIndex category={page.apiCategory as string} locale={locale} />
-          )
-        }
-      </div>
-      <div class="source-link" data-pagefind-ignore>
-        <a href={`${repository}/blob/main/${page.source}`}
-          >{t("Read this page on GitHub ↗")}</a
-        >
-      </div>
-      {
-        section === "guide" && (
-          <nav
-            class="page-neighbors"
-            aria-label={t("Adjacent pages")}
-            data-pagefind-ignore
-          >
-            {previous ? (
-              <a href={href(previous.slug)}>
-                <span>{t("← Previous")}</span>
-                {previous.title}
-              </a>
-            ) : (
-              <div />
-            )}
-            {next && (
-              <a href={href(next.slug)}>
-                <span>{t("Next →")}</span>
-                {next.title}
-              </a>
-            )}
-          </nav>
-        )
-      }
-    </main>
     {
-      section === "guide" && (
+      section === "playground" ? (
+        <main id="content" data-pagefind-body>
+          <Playground locale={locale}>
+            <Content />
+          </Playground>
+        </main>
+      ) : (
+        <main id="content" class="doc-main" data-pagefind-body>
+          {section === "api" ? (
+            <label class="sdk-picker">
+              {t("SDK language")}
+              <select id="sdk-language">
+                <>
+                  <option
+                    data-sdk="python"
+                    value={href(sdkPage(page.slug, "python"))}
+                    selected={!ts}
+                  >
+                    Python
+                  </option>
+                  <option
+                    data-sdk="typescript"
+                    value={href(sdkPage(page.slug, "typescript"))}
+                    selected={ts}
+                  >
+                    TypeScript
+                  </option>
+                </>
+              </select>
+            </label>
+          ) : (
+            <div class="eyebrow">{page.group}</div>
+          )}
+          <h1 data-pagefind-meta="title">{page.title}</h1>
+          <p class="doc-intro">{page.description}</p>
+          <div class="prose">
+            {page.slug === "install" && <Installer locale={locale} />}
+            {(page.slug === "reference/api" ||
+              page.slug === "reference/typescript") && (
+              <ApiDirectory ts={ts} locale={locale} />
+            )}
+            {!generated && <Content />}
+            {"apiCategory" in page && (
+              <ApiIndex
+                ts={ts}
+                category={page.apiCategory as string}
+                locale={locale}
+              />
+            )}
+          </div>
+          {!generated && (
+            <div class="source-link" data-pagefind-ignore>
+              <a href={`${repository}/blob/main/${page.source}`}>
+                {t("Read this page on GitHub ↗")}
+              </a>
+            </div>
+          )}
+          {section === "guide" && (
+            <nav
+              class="page-neighbors"
+              aria-label={t("Adjacent pages")}
+              data-pagefind-ignore
+            >
+              {previous ? (
+                <a href={href(previous.slug)}>
+                  <span>{t("← Previous")}</span>
+                  {previous.title}
+                </a>
+              ) : (
+                <div />
+              )}
+              {next && (
+                <a href={href(next.slug)}>
+                  <span>{t("Next →")}</span>
+                  {next.title}
+                </a>
+              )}
+            </nav>
+          )}
+        </main>
+      )
+    }
+    {
+      section === "guide" && toc.length > 0 && (
         <aside class="table-of-contents">
           <>
             <span class="eyebrow">{t("On this page")}</span>

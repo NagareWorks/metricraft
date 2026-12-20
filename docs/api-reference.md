@@ -2,7 +2,7 @@
 
 Use `QueryBuilder` to produce a string. Give that string to `DatabaseClient` when you want to send a request. You can import both classes and the connection settings directly from `metricraft`.
 
-Already have a query to edit? `QueryBuilder.parse()` is available in the 0.4.0rc1 release candidate. Use `uv add "metricraft==0.4.0rc1"` to try the [parser examples](query-parsing.md). The stable 0.3.0 package supports building and running queries.
+Use `QueryBuilder.parse()` to [edit a saved query](query-parsing.md).
 
 <a id="main-entry-points"></a>
 

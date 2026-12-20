@@ -1,6 +1,8 @@
 # MetriCraft for TypeScript
 
-Local ESM preview for Node and browsers. This package is private and has no registry release.
+Install the ESM package with `npm install @metricraft/sdk`. It includes TypeScript declarations and WebAssembly for Node and browsers.
+
+## Build from source
 
 Use Node 24, npm, Python 3, stable Rust, the `wasm32-unknown-unknown` target and
 `cargo install wasm-bindgen-cli --version 0.2.122 --locked`. In `typescript/` run

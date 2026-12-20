@@ -660,6 +660,20 @@ async function inspection(s: Session, other: Session, mode: Dialect) {
   const shared = Q.fromMetric("up");
   const tree = s.compile(shared.add(shared).add(Q.fromMetric("tail")));
   const original = tree.build();
+  const anchored = shared.anchored();
+  if (mode === "promql") {
+    const instant = s.compile(anchored);
+    check(
+      instant.build() === s.parse("up anchored").build() &&
+        instant.valueType() === "instant",
+      "instant anchored",
+    );
+    check(
+      instant.replaceAt([0], s.parse("other")).build() === "other anchored",
+      "anchored edit",
+    );
+    rejects(() => s.compile(shared.sum().anchored()));
+  } else rejects(() => s.compile(anchored));
   const leaf = s.parse("ok");
   const filter = {
     kind: "selector",
@@ -692,7 +706,32 @@ async function inspection(s: Session, other: Session, mode: Dialect) {
     JSON.parse(tree.toDebugJSON()).nodes.length === 4 && tree.analyze().metrics,
     "diagnostics",
   );
-  const { source, positions } = tree.positions();
+  const { source, positions } = tree.positions(original);
+  rejects(() => tree.positions(original + " "), RangeError);
+  check(tree.validate() === "" && leaf.validate() === "", "valid expression");
+  if (mode === "promql") {
+    const compatible = await open("promql", {
+      features: [
+        "promql-unquoted-utf8-names",
+        "promql-extended-range-selectors",
+        "promql-duration-expr",
+      ],
+    });
+    try {
+      for (const text of [
+        '温度{区域="east"}',
+        "rate(up[1m] anchored)",
+        "up[step() * 2]",
+      ]) {
+        check(
+          compatible.parse(text).build() === s.parse(text).build(),
+          "legacy features changed " + text,
+        );
+      }
+    } finally {
+      compatible.close();
+    }
+  }
   check(source === original && positions.length === 5, "positions");
   const first = tree.rewrite(filter, leaf);
   const all = measure("rewrite", "nativesession_rewrite", () =>
@@ -733,9 +772,16 @@ async function inspection(s: Session, other: Session, mode: Dialect) {
   );
   for (const child of children) child.free();
   rejects(() => children[0].find({}));
+  rejects(() => children[0].validate());
   const sourceQuery = "WITH (x=up) x";
   if (mode === "metricsql") {
     const q = s.parseSource(sourceQuery);
+    const reference = q.atPath([1]);
+    check(
+      reference.validate().includes("unbound template reference"),
+      "detached reference",
+    );
+    rejects(() => reference.build());
     check(
       q.renderSource().includes("WITH") && q.resolve().build().includes("up"),
       "resolve template",

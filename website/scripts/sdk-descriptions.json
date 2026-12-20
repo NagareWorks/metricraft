@@ -515,8 +515,8 @@
       "按上游名称选择 PromQL 特性。"
     ],
     "notes": [
-      "PromQL experimental functions and fill require matching server flags. The duration flag is accepted for compatibility and has no effect on the 3.17 baseline.",
-      "实验函数和 PromQL 补值需要相应服务器开关。兼容旧调用的时长开关在 3.17 基线上没有作用。"
+      "PromQL experimental functions and fill need server flags. The old duration, extended range and unquoted name options are accepted for compatibility. These forms work by default on the pinned 3.17 server.",
+      "PromQL 实验函数和补值需要服务端开关。旧的时长、扩展范围和免引号名称选项仍可传入。固定的 3.17 服务端默认支持这些语法。"
     ]
   },
   "SessionOptions": {
@@ -1370,18 +1370,18 @@
   },
   "QueryBuilder.anchored": {
     "purpose": [
-      "Include boundary observations for an eligible PromQL range function.",
-      "让适用的 PromQL 区间函数采纳边界样本。"
+      "Apply anchored to an instant selector or to a range selector for a supported PromQL function.",
+      "为 PromQL 瞬时选择器或支持该修饰符的函数中的范围选择器添加 anchored。"
     ],
     "notes": [
-      "Check support for your function, for example rate or increase.",
-      "适用于 rate、increase 等支持该修饰符的函数。"
+      "Compile rejects MetricsQL, computed vectors and unsupported rollups.",
+      "编译时拒绝 MetricsQL、计算出的向量和不支持的窗口函数。"
     ]
   },
   "QueryBuilder.smoothed": {
     "purpose": [
-      "Interpolate at the edges of a supported PromQL window.",
-      "为支持的 PromQL 窗口边界插值。"
+      "Apply smoothed to a PromQL instant selector or an eligible range selector.",
+      "为 PromQL 瞬时选择器或适用的范围选择器添加 smoothed。"
     ],
     "notes": [
       "The server may need samples beyond the evaluation time.",
@@ -1634,7 +1634,19 @@
     "purpose": [
       "Map rendered bytes to expression occurrences. Invalid builds and output overflows throw.",
       "获取渲染文本中各个节点的字节位置。构建失败或输出超限时抛出异常。"
-    ]
+    ],
+    "params": {
+      "source": [
+        "Require an exact match with the rendered query. A mismatch raises RangeError.",
+        "必须与渲染文本完全一致，不匹配时抛出 RangeError。"
+      ]
+    },
+    "defaults": {
+      "source": [
+        "undefined",
+        "undefined"
+      ]
+    }
   },
   "Query.children": {
     "purpose": [
@@ -2129,6 +2141,12 @@
         "服务器、传输方法和默认值。无效地址或越界配置会抛出异常。"
       ]
     }
+  },
+  "Query.validate": {
+    "purpose": [
+      "Check a strict build under the session settings. Return an empty string on success or the native diagnostic on failure. A closed session or freed handle still throws.",
+      "按会话配置严格校验。成功返回空字符串，失败返回原生诊断。会话已关闭或句柄已释放仍会抛出异常。"
+    ]
   },
   "Session.parseSource": {
     "purpose": [

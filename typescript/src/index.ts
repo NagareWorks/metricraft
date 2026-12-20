@@ -73,7 +73,8 @@ export interface Query {
   fields(): Readonly<Record<string, unknown>>;
   analyze(): Readonly<Record<string, unknown>>;
   toDebugJSON(): string;
-  positions(): PositionMap;
+  positions(source?: string): PositionMap;
+  validate(): string;
   find(filter: NodeFilter): readonly (readonly number[])[];
   rewrite(
     filter: NodeFilter,
@@ -140,6 +141,8 @@ async function load() {
 export type Feature =
   | "promql-experimental-functions"
   | "promql-duration-expr"
+  | "promql-extended-range-selectors"
+  | "promql-unquoted-utf8-names"
   | "promql-binop-fill-modifiers";
 
 export interface SessionOptions {
@@ -169,6 +172,12 @@ function optionsJSON(options: SessionOptions | undefined): string {
         break;
       case "promql-duration-expr":
         flags |= 2;
+        break;
+      case "promql-extended-range-selectors":
+        flags |= 4;
+        break;
+      case "promql-unquoted-utf8-names":
+        flags |= 16;
         break;
       case "promql-binop-fill-modifiers":
         flags |= 8;
@@ -258,8 +267,16 @@ export async function open(
     toDebugJSON() {
       return live().inspect(Handle.#read(this), false);
     }
-    positions(): PositionMap {
-      return JSON.parse(live().positions(Handle.#read(this)));
+    positions(source?: string): PositionMap {
+      const map: PositionMap = JSON.parse(live().positions(Handle.#read(this)));
+      if (source !== undefined && map.source !== source)
+        throw new RangeError("Source differs from rendered query");
+      return map;
+    }
+    validate(): string {
+      const session = live(),
+        id = Handle.#read(this);
+      return rendered.has(this) ? "" : session.validate(id);
     }
     find(filter: NodeFilter) {
       const json = filterJSON(filter);

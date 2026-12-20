@@ -91,4 +91,4 @@ text = fraction.build("promql", max_output_bytes=64_000, max_expanded_nodes=10_0
 
 `build` 默认最多输出 1 MiB，展开后最多包含 100,000 个节点。同一段表达式虽然能共享内存，但在输出中出现两次就要计两次。应用保留多少个版本、服务器执行查询或展开模板能用多少资源，需要分别限制。
 
-子查询、时间偏移、模板和实验函数见[语言支持](language-support.md)和[扩展示例](examples/03_language_extensions/README.md)。
+子查询、时间偏移、模板和实验函数见[语言支持](language-support.md)。

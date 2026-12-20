@@ -7,21 +7,19 @@ import { repository } from "../data/navigation.mjs";
 import { translator, type Locale } from "../data/translate";
 interface Props {
   category: string;
+  ts?: boolean;
   locale?: Locale;
 }
-const { category, locale = "en" } = Astro.props;
+const { category, locale = "en", ts = false } = Astro.props;
 const t = translator(locale);
-const ts = category === "typescript";
-const classes = ts
-  ? locale === "zh"
-    ? sdkZh
-    : sdk
-  : (locale === "zh" ? chineseApi : api)
-      .map((cls) => ({
-        ...cls,
-        methods: cls.methods.filter((method) => method.category === category),
-      }))
-      .filter((cls) => cls.methods.length);
+const classes = (
+  ts ? (locale === "zh" ? sdkZh : sdk) : locale === "zh" ? chineseApi : api
+)
+  .map((cls) => ({
+    ...cls,
+    methods: cls.methods.filter((method) => method.category === category),
+  }))
+  .filter((cls) => cls.methods.length);
 const signature = (
   cls: string,
   method: { name: string; signature: string; badges: string[] },
@@ -49,6 +47,13 @@ const signature = (
     classes.map((cls) => (
       <section data-api-class id={`api-${cls.name.toLowerCase()}`}>
         <h3>{cls.name}</h3>
+        {(cls.name === "Q.function" || cls.name === "Q.aggregate") && (
+          <p>
+            {t(
+              "These are query-language calls. Pass the name and arguments in the order shown to the static builder method.",
+            )}
+          </p>
+        )}
         {cls.methods.map((method) => (
           <details
             class="api-method"
@@ -118,7 +123,8 @@ const signature = (
                             <span class="api-default">
                               {p.default !== null
                                 ? `${t("Default:")} ${p.default}`
-                                : p.display.startsWith("*")
+                                : p.display.startsWith("*") ||
+                                    p.display.startsWith("...")
                                   ? t("Variadic")
                                   : t("Required")}
                             </span>
@@ -142,7 +148,11 @@ const signature = (
                   <h4>{t("Example")}</h4>
                   <pre
                     data-copy-plain
-                    set:text={`from metricraft import QueryBuilder as Q\n\n${method.example}`}
+                    set:text={
+                      ts
+                        ? method.example
+                        : `from metricraft import QueryBuilder as Q\n\n${method.example}`
+                    }
                   />
                 </div>
               )}

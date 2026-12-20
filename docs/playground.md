@@ -11,7 +11,7 @@ per second together. The worker handles 1. Try these changes one at a time.
    rate is now 5. One counter reset falls inside the five-minute window
    but outside the last minute.
 3. Click **Try regex filters**. The form selects instances matching
-   `api-.*` and excludes `staging` and `development`. Watch the Python
+   `api-.*` and excludes `staging` and `development`. Watch the Python, TypeScript
    and PromQL change together.
 
 The table shows a single point in time. The chart repeats the calculation
@@ -20,7 +20,7 @@ try your own values.
 
 ## Reopen a saved query
 
-Expand **Open a saved query**, paste the text below and click **Load into form**.
+Click **Open a saved query**, paste the text below and click **Load into form**.
 
 ```promql
 sum by (service) (rate(http_requests_total{environment="production"}[5m]))

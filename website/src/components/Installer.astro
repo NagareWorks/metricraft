@@ -1,0 +1,190 @@
+---
+import { translator, type Locale } from "../data/translate";
+const locale = Astro.props.locale as Locale;
+const t = translator(locale);
+const packages = [
+  {
+    id: "python",
+    title: "Python",
+    name: "metricraft",
+    registry: "https://pypi.org/project/metricraft/",
+    tools: [
+      ["uv", "uv add"],
+      ["pip", "python -m pip install"],
+    ],
+    note: t(
+      "Use Python 3.8 or later. We recommend uv. In an empty directory, run uv init first. For pip, activate your virtual environment.",
+    ),
+  },
+  {
+    id: "typescript",
+    title: "TypeScript / JavaScript",
+    name: "@metricraft/sdk",
+    registry: "https://www.npmjs.com/package/@metricraft/sdk",
+    tools: [
+      ["npm", "npm install"],
+      ["pnpm", "pnpm add"],
+      ["Yarn", "yarn add"],
+      ["Bun", "bun add"],
+    ],
+    note: t(
+      "Use ES modules. The npm package includes TypeScript declarations and WebAssembly. No separate types package or Rust compiler is required.",
+    ),
+  },
+];
+---
+
+<div class="installer">
+  <div class="install-tabs" role="group" aria-label={t("SDK language")}>
+    {
+      packages.map(({ id, title }, i) => (
+        <button
+          type="button"
+          data-sdk={id}
+          aria-pressed={i === 0}
+          aria-controls={"install-" + id}
+        >
+          {title}
+        </button>
+      ))
+    }
+  </div>
+  {
+    packages.map(({ id, name, registry, tools, note }) => (
+      <section id={"install-" + id}>
+        <a class="package-link" href={registry}>
+          {name} ↗
+        </a>
+        <p>{note}</p>
+        <div
+          class="install-tabs managers"
+          role="group"
+          aria-label={t("Package manager")}
+        >
+          {tools.map(([tool], i) => (
+            <button
+              type="button"
+              aria-pressed={i === 0}
+              aria-controls={"command-" + tool}
+            >
+              {tool}
+            </button>
+          ))}
+        </div>
+        {tools.map(([tool, command]) => (
+          <div id={"command-" + tool}>
+            <pre data-copy-plain set:text={command + " " + name} />
+          </div>
+        ))}
+      </section>
+    ))
+  }
+</div>
+<script>
+  document.querySelectorAll<HTMLElement>(".install-tabs").forEach((group) => {
+    const buttons = group.querySelectorAll("button");
+    function choose(selected: HTMLButtonElement) {
+      buttons.forEach((button) => {
+        button.setAttribute("aria-pressed", String(button === selected));
+        document.getElementById(button.getAttribute("aria-controls")!)!.hidden =
+          button !== selected;
+      });
+    }
+    let initial = buttons[0];
+    for (const button of buttons) {
+      if (button.dataset.sdk) {
+        try {
+          if (
+            localStorage.getItem("metricraft-sdk-language") ===
+            button.dataset.sdk
+          )
+            initial = button;
+        } catch {}
+      }
+      button.addEventListener("click", () => {
+        choose(button);
+        if (button.dataset.sdk) {
+          try {
+            localStorage.setItem("metricraft-sdk-language", button.dataset.sdk);
+          } catch {}
+          window.dispatchEvent(new Event("sdkchange"));
+        }
+      });
+    }
+    choose(initial);
+  });
+</script>
+<style>
+  .installer {
+    margin: 22px 0;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .install-tabs {
+    display: flex;
+    gap: 6px;
+    border-bottom: 1px solid var(--line);
+    background: var(--paper);
+    padding-inline: 12px;
+    flex-wrap: wrap;
+  }
+  .install-tabs button {
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--muted);
+    padding: 12px 10px;
+    font-size: 14px;
+    font-weight: 650;
+  }
+  .install-tabs button[aria-pressed="true"] {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .install-tabs button:hover {
+    color: var(--accent);
+  }
+  .installer section {
+    padding: 20px;
+  }
+  .installer .package-link {
+    font:
+      600 16px "IBM Plex Mono",
+      monospace;
+  }
+  .installer p {
+    font-size: 15px;
+    color: var(--muted);
+    margin: 12px 0;
+  }
+  .managers {
+    padding: 0;
+    background: none;
+  }
+  .installer :global(.copy-code) {
+    opacity: 1;
+  }
+  .installer :global(.code-block),
+  .installer pre {
+    margin: 12px 0 0;
+  }
+  .installer pre[data-copy-plain] {
+    padding: 14px 78px 14px 14px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 540px) {
+    .installer section {
+      padding: 14px;
+    }
+    .install-tabs button {
+      font-size: 13px;
+      padding: 10px 6px;
+    }
+    .installer pre {
+      font-size: 12px;
+    }
+  }
+</style>

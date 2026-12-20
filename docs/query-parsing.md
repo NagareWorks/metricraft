@@ -1,14 +1,9 @@
 # Parse and edit saved queries
 
-Install the **0.4.0rc1** release candidate to try the parser. Stable 0.3.0
-does not include `QueryBuilder.parse()`.
-
-```sh
-uv add "metricraft==0.4.0rc1"
-```
+[Install MetriCraft](install.md) to parse and edit saved queries.
 
 The Python and C bindings use the same immutable Rust graph as the builder.
-The 0.4.0rc1 parser supports a subset of **Prometheus 3.17.0 PromQL** and
+The 0.4.0 parser supports a subset of **Prometheus 3.17.0 PromQL** and
 **VictoriaMetrics 1.158.0 / MetricsQL 0.87.6**.
 
 ## Python
@@ -276,8 +271,7 @@ Numeric `Inf`/`NaN` remain literals, while
 Computed durations in range windows, subquery windows/steps and `offset` accept
 `+`, `-`, `*`, `/`, `%`, `^`, parentheses, `step()`, `range()`, `min_of(a, b)` and
 `max_of(a, b)`, following the pinned Prometheus 3.17 grammar. Duration calculations work by
-default. For Python 0.4.0rc1, keep passing `features=("promql-duration-expr",)`
-to the SDK. The server needs no flag. `@` still accepts a literal or `start()`/`end()`.
+default. The server needs no flag. `@` still accepts a literal or `start()`/`end()`.
 For offsets, enclose the complete duration calculation in parentheses: `up offset 1h + 2` adds two to the
 selected samples, while `up offset (1h + 2)` changes the offset. Prometheus also
 consumes following duration arithmetic after a leading parenthesized operand:

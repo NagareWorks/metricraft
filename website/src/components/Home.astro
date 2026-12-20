@@ -95,7 +95,7 @@ const output =
         <p class="hero-description">
           {
             t(
-              "Write a query once. Use it for a chart, add a threshold for an alert, and run either one against Prometheus or VictoriaMetrics.",
+              "Use Python, TypeScript or JavaScript to build queries for Prometheus and VictoriaMetrics.",
             )
           }
         </p>
@@ -109,14 +109,8 @@ const output =
             >
             {t("Try the playground")}
           </a>
-          <a class="button secondary" href={href("getting-started")}
+          <a class="button secondary" href={href("install")}
             >{t("Getting started")} <span aria-hidden="true">→</span></a
-          >
-        </div>
-        <div class="install-line">
-          <pre><code>uv add metricraft</code></pre>
-          <a class="ts-preview" href={href("reference/typescript")}
-            >{t("TypeScript preview")} →</a
           >
         </div>
       </div>

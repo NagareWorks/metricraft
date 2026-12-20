@@ -56,6 +56,7 @@ function updateSdkLinks() {
 updateSdkLinks();
 window.addEventListener("pageshow", updateSdkLinks);
 window.addEventListener("storage", updateSdkLinks);
+window.addEventListener("sdkchange", updateSdkLinks);
 
 const themeButton = document.querySelector<HTMLButtonElement>("#theme-toggle");
 function themeLabel() {
@@ -108,6 +109,13 @@ document
 document
   .querySelector("#menu-open")
   ?.addEventListener("click", () => openDialog(menu));
+document
+  .querySelectorAll<HTMLButtonElement>("[data-open-dialog]")
+  .forEach((button) => {
+    const dialog = document.getElementById(button.dataset.openDialog!);
+    if (dialog instanceof HTMLDialogElement)
+      button.addEventListener("click", () => openDialog(dialog));
+  });
 document.querySelectorAll<HTMLDialogElement>("dialog").forEach((dialog) => {
   dialog
     .querySelector("[data-close-dialog]")
@@ -308,7 +316,17 @@ function revealAnchor() {
     location.replace(target.href);
     return;
   }
+  const guide = target?.closest<HTMLDialogElement>("dialog#lab-guide");
+  if (target && guide) {
+    openDialog(guide);
+    target.scrollIntoView({ block: "nearest" });
+    return;
+  }
   if (target?.closest("[data-api-class]") && apiFilter) {
+    const directory = target.closest<HTMLDetailsElement>(
+      "details.api-directory",
+    );
+    if (directory) directory.open = true;
     apiFilter.value = "";
     filterApi();
     target.scrollIntoView();

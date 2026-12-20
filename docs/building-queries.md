@@ -91,4 +91,4 @@ text = fraction.build("promql", max_output_bytes=64_000, max_expanded_nodes=10_0
 
 By default, `build` allows 1 MiB of output and 100,000 node occurrences. A shared expression used twice counts twice in the output. These settings only limit the work of generating text. Set separate limits for saved revisions, server execution and server-side template expansion.
 
-For subqueries, offsets, templates and experimental functions, see [language support](language-support.md) and the [extension example](examples/03_language_extensions/README.md).
+For subqueries, offsets, templates and experimental functions, see [language support](language-support.md).

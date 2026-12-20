@@ -174,7 +174,7 @@ See [the workflow guide](../CONTRIBUTING.md#github-actions) for targets and trig
 
 ## Performance and next work
 
-The [Rust query parser](query-parsing.md) in 0.4.0rc1 reads supported PromQL and MetricsQL
+The [Rust query parser](query-parsing.md) in 0.4.0 reads supported PromQL and MetricsQL
 queries into this same graph for immutable editing, with Python and C ABI bindings.
 Computed PromQL durations use the same graph and follow the default Prometheus 3.17 grammar.
 MetricsQL selector alternatives reuse the builder's ordered selector children.

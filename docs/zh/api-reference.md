@@ -2,7 +2,7 @@
 
 用 `QueryBuilder` 生成查询字符串，需要发请求时再把字符串传给 `DatabaseClient`。这两个类和连接配置都可以直接从 `metricraft` 导入。
 
-手里已经有一条查询，想继续编辑？`QueryBuilder.parse()` 从 0.4.0rc0 候选版开始提供。运行 `uv add "metricraft==0.4.0rc1"` 后，可以试试[解析和编辑示例（英文）](../query-parsing.md)。稳定版 0.3.0 可以构建和执行查询。
+已有告警规则？用 `QueryBuilder.parse()` 读取查询并编辑，见[解析示例](../query-parsing.md)。
 
 <a id="main-entry-points"></a>
 

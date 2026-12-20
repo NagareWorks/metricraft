@@ -1,6 +1,6 @@
 # 语言支持
 
-Python 0.4.0rc1 的测试基线为 Prometheus **3.17.0**、VictoriaMetrics **1.158.0**，后者的 MetricsQL 解析器依赖为 **v0.87.6**。目录覆盖该基线全部 91 个 PromQL 函数和 14 个聚合，以及文档列出的全部 195 个 MetricsQL 函数和 37 个聚合。链式方法与 `Q.function(name, *args)` 共用原生签名校验。
+MetriCraft 0.4.0 的测试基线为 Prometheus **3.17.0**、VictoriaMetrics **1.158.0**，后者的 MetricsQL 解析器依赖为 **v0.87.6**。目录覆盖该基线全部 91 个 PromQL 函数和 14 个聚合，以及文档列出的全部 195 个 MetricsQL 函数和 37 个聚合。链式方法与 `Q.function(name, *args)` 共用原生签名校验。
 
 方言支持会双向检查。API 参考用 `vm_only` 标注 MetricsQL 专有方法，用 `prom_only` 标注 PromQL 专有方法。例如，该基线中的 `histogram_count()`、`histogram_sum()` 要求 PromQL，在 MetricsQL 中会被拒绝，通过 `Q.function()` 调用或嵌套使用也一样。部分共享方法还存在方言专有的参数形式，因此没有专有标记并不保证所有调用形式都支持两种语言。
 
@@ -38,7 +38,7 @@ expression["不可变表达式"] --> mode{"build 选择方言"}
 
 ## Prometheus 功能开关
 
-实验函数需要 `experimental_functions=True`，二元补值需要 `promql-binop-fill-modifiers`，两者都要开启对应的服务器开关。Prometheus 3.17 默认支持时长表达式。示例保留 SDK 的旧时长选项，方便 Python 0.4.0rc1 用户直接运行。
+实验函数需要 `experimental_functions=True`，二元补值需要 `promql-binop-fill-modifiers`，两者都要开启对应的服务器开关。Prometheus 3.17 默认支持时长表达式。
 
 ```python
 from metricraft import QueryBuilder as Q
@@ -53,7 +53,7 @@ text = a.range(Q.step().max_of(60) * 2).rate().build(
 text = a.range("5m").anchored().rate().build("promql")
 ```
 
-开发分支中，`(a + b).fill(0, mode="metricsql").build("metricsql")` 在 VictoriaMetrics 上补齐缺失的匹配，无需服务器开关。`fill_left` 和 `fill_right` 也接受相同的参数。省略它会保留 Python 0.4.0rc1 的 PromQL 行为。
+`(a + b).fill(0, mode="metricsql").build("metricsql")` 在 VictoriaMetrics 上补齐缺失的匹配，无需服务器开关。`fill_left` 和 `fill_right` 也接受相同的参数。省略时按 PromQL 处理。
 
 时长表达式允许数字、算术、`step()`、`range()`（对应 `Q.query_range()` 工厂）、`min_of()` 和 `max_of()`。即时查询中的 step/range 为零，因此应指定正的下界，或者执行范围查询。
 
@@ -71,4 +71,4 @@ anchored 范围接受 `rate`、`increase`、`delta`、`changes`、`resets`；smo
 
 报告、上游快照和哈希作为 Actions 产物生成，不进入库或单元测试套件。上游主线尚未发布的新函数保留为 `upstream_ahead`。升级基线时必须同时增加实现与执行样例。样例通过不代表支持所有可能的表达式，也不证明 PromQL 与 MetricsQL 数值等价。
 
-构建限制约束输出字节与 AST 展开次数，不限制应用仍持有的根节点、后端成本或服务器对 WITH 模板的展开。参见[内存](memory.md)、[后端验证](backend-validation.md)和[可运行示例](examples/03_language_extensions/README.md)。
+构建限制约束输出字节与 AST 展开次数，不限制应用仍持有的根节点、后端成本或服务器对 WITH 模板的展开。参见[内存](memory.md)和[后端验证](backend-validation.md)。

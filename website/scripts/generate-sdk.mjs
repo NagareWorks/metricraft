@@ -2,6 +2,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import ts from "typescript";
+import { languageCalls, fluentExample } from "./sdk-calls.mjs";
 import descriptions from "./sdk-descriptions.json" with { type: "json" };
 
 const read = (file) =>
@@ -34,6 +35,36 @@ const file = declarations("index"),
 const text = (node) => node.getText();
 const names = new Set();
 
+// Declared SDK members and callable query-language functions are separate inventories.
+const categories = {
+  construction:
+    "open QueryBuilder Session Session.parse Session.parseSource Session.compile Session.close Query Query.build Query.free ParseError fromMetric fromScalar fromNumericLiteral fromDuration fromString fromTuple function",
+  selectors:
+    "fromLabels orSelector where whereEq whereNe whereRegex whereNotRegex",
+  aggregation: "aggregate sum by without limit",
+  operators:
+    "div add sub mul mod pow atan2 eq ne ge lt le gt and or unless bitAnd bitOr bitXor default if ifNot trimUpper trimLower negative positive parenthesize bool on ignoring groupLeft groupRight groupLeftAll groupRightAll fill fillLeft fillRight between",
+  time: "range subquery offset at anchored smoothed",
+  rollups: "rate",
+  labels: "keepMetricNames",
+  templates: "reference templateCall template with",
+  diagnostics:
+    "Validation NodeFilter PositionMap Edit Query.atPath Query.sharesNode Query.replaceMany Query.nodeKind Query.valueType Query.fields Query.analyze Query.toDebugJSON Query.positions Query.children Query.find Query.replaceAt Query.rewrite Query.renderSource Query.resolve Query.validate",
+  client:
+    "instantQuery queryRange DatabaseClient createClient DatabaseClient.query DatabaseClient.queryRange DatabaseClient.isClosed DatabaseClient.close DatabaseClient.labels DatabaseClient.labelValues DatabaseClient.series DatabaseClient.health DatabaseClient.insert",
+  configuration:
+    "Dialect Feature SessionOptions ClientConfig QueryOptions MetadataOptions InsertOptions",
+  models:
+    "Timestamp Sample Series Histogram QueryData QueryResult MetadataResult InsertData BackendError SelectorInput",
+};
+const categoryOf = new Map();
+for (const [category, keys] of Object.entries(categories)) {
+  for (const key of keys.split(" ")) {
+    assert.ok(!categoryOf.has(key), "Repeated SDK entry: " + key);
+    categoryOf.set(key, category);
+  }
+}
+
 function generate(locale) {
   const groups = new Map();
   const clientTypes = new Set(
@@ -49,6 +80,8 @@ function generate(locale) {
     const doc = descriptions[key];
     assert.ok(doc, "Missing API entry: " + key);
     names.add(key);
+    const category = categoryOf.get(group === "QueryBuilder" ? name : key);
+    assert.ok(category, "Uncategorized SDK entry: " + key);
     const parameters = members.map((p) => {
       const name = text(p.name);
       return {
@@ -63,6 +96,7 @@ function generate(locale) {
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group).push({
       name,
+      category,
       signature,
       parameters,
       fields,
@@ -71,7 +105,7 @@ function generate(locale) {
       notes: doc.notes ? local(doc.notes) : "",
       returns: result,
       badges: [],
-      example: "",
+      example: group === "QueryBuilder" ? fluentExample(name, category) : "",
       source:
         group === "QueryBuilder" || name === "QueryBuilder"
           ? "typescript/src/dsl.ts"
@@ -135,12 +169,20 @@ function generate(locale) {
 }
 for (const locale of ["en", "zh"]) {
   const data = generate(locale);
+  const api = JSON.parse(
+    read("website/.generated/api" + (locale === "zh" ? ".zh" : "") + ".json"),
+  );
+  data.push(...languageCalls(api, locale));
   writeFileSync(
     new URL("../.generated/sdk." + locale + ".json", import.meta.url),
     JSON.stringify(data),
   );
 }
+assert.equal(categoryOf.size, names.size);
 assert.deepEqual([...names].sort(), Object.keys(descriptions).sort());
 console.log(
   "Checked " + names.size + " TypeScript API entries in both languages.",
 );
+
+if (process.argv.includes("--check-dist"))
+  await import("./check-sdk-examples.mjs");

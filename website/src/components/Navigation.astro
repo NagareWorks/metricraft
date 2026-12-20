@@ -27,22 +27,6 @@ const t = translator(locale);
                 </a>
               </li>
             ))}
-            {current === "reference/typescript" &&
-              [
-                [
-                  "api-sdk",
-                  locale === "zh" ? "函数与类型" : "Functions & types",
-                ],
-                ["api-querybuilder", "QueryBuilder"],
-                ["api-query", "Query"],
-                ["api-session", "Session"],
-              ].map(([id, title]) => (
-                <li>
-                  <a href={localizedHref(current, locale) + "#" + id}>
-                    {title}
-                  </a>
-                </li>
-              ))}
           </ul>
         </div>
       ))}

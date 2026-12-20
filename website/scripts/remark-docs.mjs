@@ -5,10 +5,12 @@ import { localizedSource, localizedPath } from "../src/data/locales.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const bySource = new Map(
-  pages.flatMap((page) => [
-    [page.source, page.slug],
-    [localizedSource(page.source, "zh"), page.slug],
-  ]),
+  pages
+    .filter((page) => !("sdk" in page && "apiCategory" in page))
+    .flatMap((page) => [
+      [page.source, page.slug],
+      [localizedSource(page.source, "zh"), page.slug],
+    ]),
 );
 export default function documentationLinks({ base = "/metricraft" } = {}) {
   return (tree, file) => {

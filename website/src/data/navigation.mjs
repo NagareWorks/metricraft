@@ -2,10 +2,27 @@ import apiCategories from "./api-categories.json";
 import chinese from "./navigation.zh.json";
 import { localizedPath, localizedSource } from "./locales.mjs";
 export const repository = "https://github.com/NagareWorks/metricraft";
+export const typescriptRoot = "reference/typescript";
+export const pythonRoot = "reference/api";
+export function sdkPage(slug, sdk) {
+  const ts = sdk === "typescript";
+  const root = ts ? typescriptRoot : pythonRoot;
+  if (slug === "reference/models" || slug === typescriptRoot + "/models")
+    return ts ? typescriptRoot + "/models" : "reference/models";
+  const category = slug.split("/")[2];
+  return category ? root + "/" + category : root;
+}
 export const groups = [
   {
     title: "Start here",
     pages: [
+      {
+        slug: "install",
+        source: "docs/install.md",
+        title: "Get the SDK",
+        description:
+          "Choose a language and package manager to install MetriCraft in your project.",
+      },
       {
         slug: "getting-started",
         source: "docs/getting-started.md",
@@ -63,7 +80,7 @@ export const groups = [
         source: "docs/playground.md",
         title: "Query playground",
         description:
-          "Paste a saved query or start with the form. See the Python and PromQL side by side, then run the query on sample data.",
+          "Adjust filters, preview PromQL and SDK code, then run the query on local samples.",
       },
       {
         slug: "examples/structured-selections",
@@ -78,13 +95,6 @@ export const groups = [
         title: "Save and reload a query",
         description:
           "Store a query in SQLite and read it back when you need it.",
-      },
-      {
-        slug: "examples/language-extensions",
-        source: "docs/examples/03_language_extensions/README.md",
-        title: "Use language extensions",
-        description:
-          "Enable an experimental feature, change a label or reuse an expression with WITH.",
       },
     ],
   },
@@ -105,8 +115,28 @@ export const groups = [
         description:
           "Build or edit a query, then fetch a single result or a time series in Node or the browser.",
         parent: "reference/api",
-        apiCategory: "typescript",
+        sdk: "typescript",
       },
+      ...[
+        ...apiCategories,
+        {
+          id: "models",
+          title: "Models & shared types",
+          description:
+            "Read sample values, time series, response metadata and backend errors.",
+        },
+      ].map((category) => ({
+        slug: typescriptRoot + "/" + category.id,
+        title: category.title,
+        description:
+          category.id === "configuration"
+            ? "Configure sessions, server URLs, timeouts and request options."
+            : category.description,
+        apiCategory: category.id,
+        sdk: "typescript",
+        parent: pythonRoot,
+        source: "docs/typescript.md",
+      })),
       ...apiCategories.map((category) => ({
         slug: `reference/api/${category.id}`,
         source: `docs/reference/${category.id}.md`,
@@ -186,7 +216,11 @@ export function isApiPage(slug = "") {
 }
 export function localizedPage(page, locale = "en") {
   if (locale === "en") return page;
-  const translation = chinese.pages[page.slug];
+  const translation =
+    chinese.pages[page.slug] ??
+    (page.slug.startsWith(typescriptRoot + "/")
+      ? chinese.pages[sdkPage(page.slug, "python")]
+      : undefined);
   if (!translation) throw new Error(`Missing Chinese navigation: ${page.slug}`);
   return {
     ...page,
@@ -209,35 +243,29 @@ export const guidePages = pages.filter(
 export function sectionGroups(current = "", locale = "en") {
   const section = sectionFor(current);
   if (section === "api") {
-    const typescript = "reference/typescript";
-    if (current === typescript)
-      return [
-        {
-          title: "TypeScript",
-          pages: pages
-            .filter((p) => p.slug === typescript)
-            .map((p) => localizedPage(p, locale)),
-        },
-      ];
+    const ts = current.startsWith(typescriptRoot);
+    const root = ts ? typescriptRoot : pythonRoot;
     const reference = pages
-      .filter((p) => isApiPage(p.slug) && p.slug !== typescript)
+      .filter(
+        (p) => isApiPage(p.slug) && p.slug.startsWith(typescriptRoot) === ts,
+      )
       .map((p) => localizedPage(p, locale));
     const connection = [
-      "reference/api/client",
-      "reference/api/configuration",
-      "reference/models",
+      root + "/client",
+      root + "/configuration",
+      ts ? root + "/models" : "reference/models",
     ];
     return [
       {
-        title: "Python API",
+        title: ts ? "TypeScript API" : "Python API",
         pages: reference
-          .filter((p) => p.slug === "reference/api")
+          .filter((p) => p.slug === root)
           .map((p) => ({ ...p, title: locale === "zh" ? "概览" : "Overview" })),
       },
       {
         title: "QueryBuilder",
         pages: reference.filter(
-          (p) => p.slug !== "reference/api" && !connection.includes(p.slug),
+          (p) => p.slug !== root && !connection.includes(p.slug),
         ),
       },
       {

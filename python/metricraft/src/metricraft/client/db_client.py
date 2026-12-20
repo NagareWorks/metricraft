@@ -3,6 +3,7 @@ Synchronous and asynchronous Prometheus/VictoriaMetrics HTTP client.
 """
 
 import logging
+from urllib.parse import quote
 from weakref import finalize
 from functools import cached_property
 from types import TracebackType
@@ -29,6 +30,30 @@ from metricraft.transports import SyncHTTPTransport, AsyncHTTPTransport
 _logger = logging.getLogger(__name__)
 # Metadata requests read their selector inputs without modifying the collection.
 MatchInput = Union[str, QueryBuilder, Sequence[Union[str, QueryBuilder]]]
+
+
+def _label_segment(name: str) -> str:
+    """Encode one raw label for the Prometheus-compatible values route."""
+    if not isinstance(name, str) or not name:
+        raise ValueError("Expected a nonempty label name")
+    if name.isascii() and name.isidentifier() and not name.startswith("U__"):
+        return name
+
+    # Both servers decode the U__ prefix after the URL has been routed.
+    encoded = ["U__"]
+    for index, char in enumerate(name):
+        if char == "_":
+            encoded.append("__")
+        elif char.isascii() and (char.isalpha() or (index > 0 and char.isdigit())):
+            encoded.append(char)
+        elif ord(char) >= 0x100000:
+            # The upstream value decoder accepts at most five hex digits.
+            encoded.append(quote(char, safe=""))
+        elif 0xD800 <= ord(char) <= 0xDFFF:
+            raise ValueError("Invalid Unicode label name")
+        else:
+            encoded.append(f"_{ord(char):x}_")
+    return "".join(encoded)
 
 
 class DatabaseClient:
@@ -1002,7 +1027,7 @@ class DatabaseClient:
         Query values for a specific label.
 
         Args:
-            label_name: Name of the label to query values for
+            label_name: Raw label name, without URL or Prometheus value escaping.
             start: Start timestamp (optional)
             end: End timestamp (optional)
             match: Series selector(s) to filter by (optional)
@@ -1014,7 +1039,7 @@ class DatabaseClient:
             LabelValuesResult containing list of label values
         """
         base_url = self._get_query_url_with_account(account_id)
-        url = f"{base_url}/api/v1/label/{label_name}/values"
+        url = f"{base_url}/api/v1/label/{_label_segment(label_name)}/values"
 
         params = {}
 
@@ -1119,7 +1144,7 @@ class DatabaseClient:
             raise RuntimeError("Async client is not configured")
 
         base_url = self._get_query_url_with_account(account_id)
-        url = f"{base_url}/api/v1/label/{label_name}/values"
+        url = f"{base_url}/api/v1/label/{_label_segment(label_name)}/values"
 
         params = {}
 

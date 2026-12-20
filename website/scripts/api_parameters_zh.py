@@ -110,7 +110,7 @@ register(en.CLIENT_PARAMS, {
     "custom_params": "在标准参数之后合并的额外请求参数，同名键可覆盖标准参数。值与授权由调用方负责，不做注入校验。",
     "data": "已验证的写入载荷，可以为一项或多项。时间戳与值必须非空且对齐，仅支持 VictoriaMetrics 写入。",
     "match": "一个或多个序列选择器，支持列表和元组。构建器按后端方言渲染；series() 必须提供，labels/label_values 可以省略。",
-    "label_name": "要查询已知值的标签名，例如 'job'。",
+    "label_name": "传入原始标签名，例如 'job' 或 'http/request'。客户端会按查询标签值的接口规则转义。",
 })
 register(en.CONFIG_PARAMS, {
     "url": "非空后端基础 URL，例如 'http://localhost:9090'。不要追加 /api/v1/query，客户端会添加端点路径。",

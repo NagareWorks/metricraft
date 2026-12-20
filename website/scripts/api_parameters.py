@@ -110,7 +110,7 @@ CLIENT_PARAMS = {
     "custom_params": ("dict[str, Any] | None", "Additional request parameters merged after standard parameters, so duplicate keys can override them. Values and authorization remain caller-owned; no injection validation is performed."),
     "data": ("MetricsInsertData | Iterable[MetricsInsertData]", "Validated ingestion payload(s). Nonempty aligned timestamps/values are required. Only VictoriaMetrics ingestion is supported."),
     "match": ("str | QueryBuilder | Sequence[str | QueryBuilder] | None", "One or more series selectors, including lists and tuples; builders render using the backend dialect. series() requires this argument; labels/label_values may omit it."),
-    "label_name": ("str", "Label whose known values should be returned, e.g. 'job'."),
+    "label_name": ("str", "Raw label name, for example 'job' or 'http/request'. The client escapes it for the values API."),
 }
 
 CONFIG_PARAMS = {

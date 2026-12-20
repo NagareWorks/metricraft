@@ -10,7 +10,7 @@ except ImportError:  # pragma: no cover - Python 2 fallback
 from metricraft import register_config, DatabaseClient, QueryBuilder
 from metricraft.config import reset_config
 from metricraft.config.http_options import HttpClientOptions
-from metricraft.config import VMSingleConfig, VMClusterConfig
+from metricraft.config import PrometheusConfig, VMSingleConfig, VMClusterConfig
 
 
 def test_series_with_single_match():
@@ -214,6 +214,44 @@ def test_label_values_basic():
 
         call_args = mock_http.get.call_args
         assert '/api/v1/label/code/values' in call_args[0][0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("config, prefix", [(PrometheusConfig, ""), (VMSingleConfig, "/prometheus")])
+@pytest.mark.parametrize("raw, segment", [
+    ("job", "job"),
+    ("http/request", "U__http_2f_request"),
+    ("U__http_2f_request", "U__U____http__2f__request"),
+    ("l_雪", "U__l___96ea_"),
+    ("..", "U___2e__2e_"),
+    ("a?b#c%", "U__a_3f_b_23_c_25_"),
+    ("0a", "U___30_a"),
+    ("\U00100000", "U__%F4%80%80%80"),
+])
+async def test_label_values_receive_one_raw_name(config, prefix, raw, segment):
+    endpoint = "http://localhost:8428"
+    expected = f"{endpoint}{prefix}/api/v1/label/{segment}/values"
+    response = {"status": "success", "data": ["api"]}
+    async with DatabaseClient(config(endpoint)) as client:
+        with patch.object(client.client, "get", return_value=response) as sync_get, \
+                patch.object(client.async_client, "get", return_value=response) as async_get:
+            assert client.label_values(raw).values == ["api"]
+            assert (await client.label_values_async(raw)).values == ["api"]
+            sync_get.assert_called_once_with(expected, params={})
+            async_get.assert_awaited_once_with(expected, params={})
+
+
+@pytest.mark.asyncio
+async def test_invalid_label_values_stop_before_io():
+    async with DatabaseClient(PrometheusConfig("http://localhost:9090")) as client:
+        with patch.object(client.client, "get") as sync_get, patch.object(client.async_client, "get") as async_get:
+            for invalid in ("", "\ud800"):
+                with pytest.raises(ValueError):
+                    client.label_values(invalid)
+                with pytest.raises(ValueError):
+                    await client.label_values_async(invalid)
+            sync_get.assert_not_called()
+            async_get.assert_not_called()
 
 
 def test_label_values_with_match_filter():

@@ -405,13 +405,6 @@ impl Template {
         )
     }
 
-    pub fn children(&self) -> Vec<&Expr> {
-        match self {
-            Self::Reference(_, args, _) => args.iter().collect(),
-            Self::Definition(_, body) => vec![body],
-            Self::With(bindings, body) => bindings.iter().map(|(_, v)| v).chain([body]).collect(),
-        }
-    }
     pub fn detach(self, out: &mut Vec<Expr>) {
         match self {
             Self::Reference(_, args, _) => out.extend(args),

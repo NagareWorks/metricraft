@@ -10,7 +10,7 @@ use wasm_bindgen::prelude::*;
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-struct Options {
+pub(crate) struct Options {
     max_input_bytes: Option<usize>,
     max_tokens: Option<usize>,
     max_depth: Option<usize>,
@@ -21,7 +21,7 @@ struct Options {
 }
 
 impl Options {
-    fn read(json: &str) -> Result<Self, JsError> {
+    pub(crate) fn read(json: &str) -> Result<Self, JsError> {
         let opts: Self = serde_json::from_str(json)?;
         if opts.flags & !31 != 0 {
             return Err(JsError::new("unknown feature flags"));
@@ -29,7 +29,7 @@ impl Options {
         Ok(opts)
     }
 
-    fn build(&self) -> BuildOptions {
+    pub(crate) fn build(&self) -> BuildOptions {
         let mut out = BuildOptions::default();
         let limits = &mut out.limits;
         limits.max_expanded_nodes = self.max_expanded_nodes.unwrap_or(limits.max_expanded_nodes);
@@ -39,7 +39,7 @@ impl Options {
         out
     }
 
-    fn parse(&self) -> ParseOptions {
+    pub(crate) fn parse(&self) -> ParseOptions {
         let defaults = ParseOptions::default();
         ParseOptions {
             max_input_bytes: self.max_input_bytes.unwrap_or(defaults.max_input_bytes),
@@ -51,7 +51,7 @@ impl Options {
     }
 }
 
-fn mode(vm: bool) -> Mode {
+pub(crate) fn mode(vm: bool) -> Mode {
     if vm {
         Mode::MetricsQl
     } else {
@@ -77,7 +77,7 @@ fn parse_error(error: ParseError) -> JsValue {
 }
 
 #[wasm_bindgen]
-pub struct NativeQuery(Expr);
+pub struct NativeQuery(pub(crate) Expr);
 
 #[wasm_bindgen]
 impl NativeQuery {

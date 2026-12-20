@@ -48,8 +48,8 @@
     ],
     "params": {
       "text": [
-        "A complete expression, up to 1 MiB of UTF-8. Uses strict validation and default language features.",
-        "完整表达式，UTF-8 编码最多 1 MiB。使用严格校验和默认语法特性。"
+        "Complete expression within the session’s UTF-8 and parsing limits.",
+        "完整表达式，受会话的 UTF-8 字节数和解析预算限制。"
       ]
     },
     "notes": [
@@ -124,6 +124,16 @@
       "edits": [
         "Ascending lexicographic paths with no overlaps or duplicates. Up to 100,000 edits and 1,000,000 total edits plus path steps. An empty batch shares the root.",
         "路径按下标字典序升序排列，不能重复或重叠。最多 10 万项，项数加路径总步数最多 100 万。空批次共享原根。"
+      ],
+      "validation": [
+        "Choose strict validation or MetricsQL source validation for templates.",
+        "严格校验或 MetricsQL 模板源码校验。"
+      ]
+    },
+    "defaults": {
+      "validation": [
+        "\"strict\"",
+        "\"strict\""
       ]
     },
     "notes": [
@@ -511,25 +521,73 @@
   },
   "SessionOptions": {
     "purpose": [
-      "Choose which features a session may use.",
-      "选择会话允许使用的特性。"
+      "Set language features and resource limits once per session.",
+      "为会话指定语言特性和资源上限。"
     ],
     "params": {
       "features": [
-        "Allow experimental functions, computed durations or binary fill modifiers. Unknown names throw TypeError.",
-        "允许实验函数、动态时长或二元运算的缺失值填充。未知名称会抛出 TypeError。"
+        "Experimental functions or fill. The legacy duration flag is accepted and has no effect.",
+        "开启实验函数或缺失值填充。旧时长开关仍可传入，已不影响解析。"
+      ],
+      "maxInputBytes": [
+        "Maximum UTF-8 query size, 1–1048576 bytes.",
+        "查询 UTF-8 字节数上限，范围为 1–1048576。"
+      ],
+      "maxTokens": [
+        "Parser token limit, 1–100000.",
+        "解析词元数上限，范围为 1–100000。"
+      ],
+      "maxDepth": [
+        "Parser nesting depth, 1–128.",
+        "解析嵌套深度，范围为 1–128。"
+      ],
+      "maxWork": [
+        "Parsing, search and edit work limit, 1–1000000.",
+        "解析、查找及编辑的工作量上限，范围为 1–1000000。"
+      ],
+      "maxExpandedNodes": [
+        "Expanded node, match and diagnostic item limit, 1–100000.",
+        "展开节点、匹配数及诊断条目上限，范围为 1–100000。"
+      ],
+      "maxOutputBytes": [
+        "Rendered or diagnostic output limit, 1–1048576 bytes.",
+        "渲染或诊断结果的字节上限，范围为 1–1048576。"
       ]
     },
-    "notes": [
-      "The session snapshots these settings at open time.",
-      "会话打开时保存当前设置，后续修改输入数组不会影响会话。"
-    ],
     "defaults": {
+      "maxInputBytes": [
+        "1048576",
+        "1048576"
+      ],
+      "maxTokens": [
+        "100000",
+        "100000"
+      ],
+      "maxDepth": [
+        "64",
+        "64"
+      ],
+      "maxWork": [
+        "1000000",
+        "1000000"
+      ],
+      "maxExpandedNodes": [
+        "100000",
+        "100000"
+      ],
+      "maxOutputBytes": [
+        "1048576",
+        "1048576"
+      ],
       "features": [
         "[]",
         "[]"
       ]
-    }
+    },
+    "notes": [
+      "Use positive integers. Out-of-range values raise RangeError before WASM loads.",
+      "使用正整数，越界时在加载 WASM 前抛出 RangeError。"
+    ]
   },
   "QueryBuilder.fromScalar": {
     "purpose": [
@@ -1474,6 +1532,212 @@
       "使用 QueryBuilder.reference 引用名称。普通字符串会加引号。"
     ]
   },
+  "Validation": {
+    "purpose": [
+      "Strict validation checks the full expression. MetricsQL source mode preserves template bindings for editing. Resolve and build before execution.",
+      "严格模式校验完整表达式。MetricsQL 源码模式保留模板绑定，便于编辑。执行前请解析绑定并构建。"
+    ]
+  },
+  "NodeFilter": {
+    "purpose": [
+      "Select occurrences in the original tree in pre-order.",
+      "按前序遍历筛选原树中的位置。"
+    ],
+    "params": {
+      "kind": [
+        "Exact Rust node kind such as selector, aggregate or binary.",
+        "节点种类，精确匹配 selector、aggregate 或 binary 等名称。"
+      ],
+      "name": [
+        "Exact metric, function or aggregation name.",
+        "精确匹配指标、函数或聚合名称。"
+      ],
+      "valueType": [
+        "Expression result category.",
+        "表达式结果类型。"
+      ],
+      "within": [
+        "Search this subtree, including its root. Paths are zero-based.",
+        "搜索指定子树，包含其根节点。下标从零开始。"
+      ]
+    },
+    "defaults": {
+      "kind": [
+        "undefined",
+        "undefined"
+      ],
+      "name": [
+        "undefined",
+        "undefined"
+      ],
+      "valueType": [
+        "undefined",
+        "undefined"
+      ],
+      "within": [
+        "[]",
+        "[]"
+      ]
+    },
+    "notes": [
+      "Use a plain object or a dictionary with a null prototype. Maps, dates and unknown keys throw TypeError.",
+      "传入普通对象或原型为 null 的字典。Map、Date 和未知字段会抛出 TypeError。"
+    ]
+  },
+  "PositionMap": {
+    "purpose": [
+      "Offsets refer to the normalized UTF-8 source.",
+      "位置按规范化文本的 UTF-8 字节计算。"
+    ],
+    "params": {
+      "source": [
+        "Rendered expression.",
+        "渲染后的表达式。"
+      ],
+      "positions": [
+        "Node kind, start byte and length in bytes for each occurrence.",
+        "每个位置的节点种类、起始字节和字节长度。"
+      ]
+    }
+  },
+  "Query.nodeKind": {
+    "purpose": [
+      "Read the root kind, such as selector or binary.",
+      "获取根节点种类，如 selector 或 binary。"
+    ]
+  },
+  "Query.valueType": {
+    "purpose": [
+      "Read the scalar, string, instant, range or tuple result kind.",
+      "读取 scalar、string、instant、range 或 tuple 结果类型。"
+    ]
+  },
+  "Query.fields": {
+    "purpose": [
+      "Read local metadata, including selector matchers or grouping labels. No children are visited.",
+      "读取当前节点的标签筛选或分组等字段，不遍历子节点。"
+    ]
+  },
+  "Query.analyze": {
+    "purpose": [
+      "Count unique nodes, collect metric names and flag expensive patterns within the diagnostic limits.",
+      "在诊断预算内统计独立节点、列举指标名并提示高开销写法。"
+    ]
+  },
+  "Query.toDebugJSON": {
+    "purpose": [
+      "Export bounded graph diagnostics as JSON, with IDs for shared nodes. Throws on output or item overflow.",
+      "以 JSON 导出有上限的图诊断信息，共享节点用 ID 表示。输出或条目超限时抛出异常。"
+    ]
+  },
+  "Query.positions": {
+    "purpose": [
+      "Map rendered bytes to expression occurrences. Invalid builds and output overflows throw.",
+      "获取渲染文本中各个节点的字节位置。构建失败或输出超限时抛出异常。"
+    ]
+  },
+  "Query.children": {
+    "purpose": [
+      "Read all direct children in one call. Each handle can be freed independently, or close the session to release all.",
+      "一次读取全部直接子节点。可逐个释放句柄，也可关闭会话统一释放。"
+    ]
+  },
+  "Query.find": {
+    "purpose": [
+      "Return absolute paths, including repeated occurrences of a shared node.",
+      "返回绝对路径，共享节点每出现一次就返回一条。"
+    ],
+    "params": {
+      "filter": [
+        "Match every specified condition. An empty object matches every occurrence.",
+        "同时满足所有条件。空对象匹配所有位置。"
+      ]
+    },
+    "notes": [
+      "One Rust traversal. Invalid paths and work overflows throw without returning partial matches.",
+      "在 Rust 中遍历一次。路径无效或预算耗尽时抛出异常，不返回部分结果。"
+    ]
+  },
+  "Query.replaceAt": {
+    "purpose": [
+      "Replace one occurrence using the batch editor.",
+      "使用批量编辑器替换单个位置。"
+    ],
+    "params": {
+      "path": [
+        "Zero-based child indices. Use [] for the root.",
+        "从零开始的子节点下标，空数组表示根。"
+      ],
+      "replacement": [
+        "Live query from this session.",
+        "同一会话内的有效句柄。"
+      ],
+      "validation": [
+        "Choose strict validation or MetricsQL source validation for templates.",
+        "严格校验或 MetricsQL 模板源码校验。"
+      ]
+    },
+    "defaults": {
+      "validation": [
+        "\"strict\"",
+        "\"strict\""
+      ]
+    },
+    "notes": [
+      "A fresh handle shares unchanged branches. Free it or close the session. Invalid paths, type changes below the root and cross-session inputs throw.",
+      "新句柄共享未变分支，用完释放或关闭会话。路径无效、非根类型改变或跨会话输入会抛出异常。"
+    ]
+  },
+  "Query.rewrite": {
+    "purpose": [
+      "Find and replace in one Rust call without per-node callbacks.",
+      "在 Rust 中一次查找并替换，无逐节点回调。"
+    ],
+    "params": {
+      "filter": [
+        "Match every specified condition. An empty object matches every occurrence.",
+        "同时满足所有条件。空对象匹配所有位置。"
+      ],
+      "replacement": [
+        "Live query from this session.",
+        "同一会话内的有效句柄。"
+      ],
+      "allMatches": [
+        "Replace every outermost match. Otherwise stop at the first match.",
+        "替换所有最外层命中项。默认仅替换第一项。"
+      ],
+      "validation": [
+        "Choose strict validation or MetricsQL source validation for templates.",
+        "严格校验或 MetricsQL 模板源码校验。"
+      ]
+    },
+    "defaults": {
+      "allMatches": [
+        "false",
+        "false"
+      ],
+      "validation": [
+        "\"strict\"",
+        "\"strict\""
+      ]
+    },
+    "notes": [
+      "A fresh handle shares unchanged branches. Free it or close the session. Invalid paths, type changes below the root and cross-session inputs throw.",
+      "新句柄共享未变分支，用完释放或关闭会话。路径无效、非根类型改变或跨会话输入会抛出异常。"
+    ]
+  },
+  "Query.renderSource": {
+    "purpose": [
+      "Render a MetricsQL template with its bindings. PromQL and invalid source expressions throw.",
+      "保留绑定并渲染 MetricsQL 模板。PromQL 或无效源码会抛出异常。"
+    ]
+  },
+  "Query.resolve": {
+    "purpose": [
+      "Expand MetricsQL bindings into a new query handle. Free it after use. PromQL, unresolved references and excess work throw.",
+      "展开 MetricsQL 绑定，得到新查询句柄，用完后释放。PromQL、无法解析的引用或超出预算会抛出异常。"
+    ]
+  },
   "Timestamp": {
     "purpose": [
       "Pass a Date, a finite Unix timestamp or a backend time string. Numeric magnitudes over 10¹⁰ denote milliseconds. Strings pass through unchanged. For VictoriaMetrics, numeric and Date inputs must resolve to 0–9223372036.854 Unix seconds. Negative values have relative semantics on that server.",
@@ -1865,5 +2129,21 @@
         "服务器、传输方法和默认值。无效地址或越界配置会抛出异常。"
       ]
     }
+  },
+  "Session.parseSource": {
+    "purpose": [
+      "Parse editable MetricsQL source before expanding WITH bindings.",
+      "解析可编辑的 MetricsQL 源码，保留未展开的 WITH 绑定。"
+    ],
+    "params": {
+      "text": [
+        "Complete expression within the session’s UTF-8 and parsing limits.",
+        "完整表达式，受会话的 UTF-8 字节数和解析预算限制。"
+      ]
+    },
+    "notes": [
+      "Only available in a MetricsQL session. Use renderSource() to keep bindings or resolve() to expand them. Strict build can still fail. Invalid input raises ParseError or TypeError. Free the returned handle when done.",
+      "仅用于 MetricsQL 会话。用 renderSource() 保留绑定，用 resolve() 展开绑定。严格构建仍可能失败。无效输入抛出 ParseError 或 TypeError。用完后释放返回的句柄。"
+    ]
   }
 }

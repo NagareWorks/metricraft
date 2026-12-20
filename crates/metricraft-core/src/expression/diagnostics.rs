@@ -87,51 +87,9 @@ impl Write for Json {
 
 pub(super) fn children<'a>(
     expr: &'a Expr,
-    mut visit: impl FnMut(&'a Expr) -> Result<()>,
+    visit: impl FnMut(&'a Expr) -> Result<()>,
 ) -> Result<()> {
-    match &expr.0.kind {
-        Kind::Template(template) => {
-            for child in template.children() {
-                visit(child)?;
-            }
-        }
-        Kind::Extra(extra) => {
-            for child in extra.children() {
-                visit(child)?;
-            }
-        }
-        Kind::Subquery {
-            child,
-            window,
-            step,
-            ..
-        } => {
-            visit(child)?;
-            for value in [window, step].into_iter().filter_map(|v| v.reference()) {
-                visit(value)?;
-            }
-        }
-        Kind::Range(c, _)
-        | Kind::Unary(_, c)
-        | Kind::KeepNames(c)
-        | Kind::Parenthesized(c)
-        | Kind::Offset(c, _)
-        | Kind::At(c, _) => visit(c)?,
-        Kind::Call(_, args) | Kind::Aggregate(_, args, ..) | Kind::Tuple(args) => {
-            for child in args {
-                visit(child)?;
-            }
-        }
-        Kind::Binary(b) => {
-            visit(&b.lhs)?;
-            visit(&b.rhs)?;
-            if let Some(prefix) = b.prefix_expr() {
-                visit(prefix)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
+    expr.child_refs().try_for_each(visit)
 }
 
 pub(super) fn inspect(

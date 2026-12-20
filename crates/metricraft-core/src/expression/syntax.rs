@@ -48,29 +48,6 @@ impl Extra {
             Self::Limit(..) => "aggregate_limit",
         }
     }
-    pub fn children(&self) -> Vec<&Expr> {
-        match self {
-            Self::Selectors(args, ..) => args.iter().collect(),
-            Self::Matcher(source, _, _, value, ..) | Self::FilterRef(source, value, _) => {
-                vec![source, value]
-            }
-            Self::BoundRange(a, b)
-            | Self::BoundOffset(a, b)
-            | Self::BoundSelector(a, b)
-            | Self::Range(a, b, _)
-            | Self::At(a, b)
-            | Self::Offset(a, b, _) => {
-                vec![a, b]
-            }
-            Self::Subquery(a, b, c, _) => {
-                let mut v = vec![a, b];
-                v.extend(c.as_ref());
-                v
-            }
-            Self::Duration(_) | Self::TemplateNumber(..) => Vec::new(),
-            Self::Suffix(a, _) | Self::Limit(a, _) => vec![a],
-        }
-    }
     pub fn detach(self, out: &mut Vec<Expr>) {
         match self {
             Self::Selectors(args, ..) => out.extend(args),

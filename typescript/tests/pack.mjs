@@ -26,11 +26,18 @@ const [{ filename, shasum }] = JSON.parse(
 console.log(filename, shasum);
 const root = mkdtempSync(join(tmpdir(), "metricraft-"));
 const args = process.argv.slice(2);
+const fixtures = args[0] === "--isolated-fixtures";
+if (fixtures) args.shift();
 const matrix = args[0] === "--matrix";
 if (matrix) args.shift();
 if (matrix && args.length !== 3)
   throw new Error("The matrix requires live fixtures");
 if (args.length) args[2] = Number(args[2]);
+if (fixtures) {
+  if (args.length !== 3)
+    throw new Error("Expected two fixture endpoints and time");
+  args.push(true);
+}
 
 function install(name) {
   const cwd = join(root, name);

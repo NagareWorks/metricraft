@@ -828,6 +828,181 @@ async function inspection(s: Session, other: Session, mode: Dialect) {
   );
 }
 
+async function metadataChecks(
+  endpoint: string,
+  dialect: Dialect,
+  time: number,
+  session: Session,
+  isolated: boolean,
+) {
+  const url = new URL(endpoint).origin;
+  const client = createClient({ url, dialect });
+  const handle = session.parse('mc_temperature{job="api"}');
+  const opts = { start: new Date((time - 600) * 1000), end: time };
+  try {
+    if (isolated) {
+      for (const [label, expected] of [
+        ["http/request", "slash"],
+        ["U__http_2f_request", "literal"],
+        ["l_雪", "unicode"],
+        ["..", "dots"],
+      ]) {
+        const result = await client.labelValues(label, "mc_label_values", opts);
+        check(
+          result.data.length === 1 && result.data[0] === expected,
+          "label route " + dialect + " " + label,
+        );
+      }
+    }
+    const names = await client.labels(handle, opts);
+    const values = await client.labelValues(
+      "job",
+      [handle, 'mc_temperature{job="worker"}'],
+      opts,
+    );
+    const series = await client.series([handle], opts);
+    check(
+      names.data.includes("job") &&
+        values.data.includes("api") &&
+        series.data.length > 0 &&
+        series.data.every((s) => s.job === "api"),
+      "metadata",
+    );
+    if (
+      isolated &&
+      typeof window === "undefined" &&
+      new URL(url).hostname === "127.0.0.1"
+    ) {
+      check(await client.health(), "health " + dialect);
+      console.log("health", dialect, "ok");
+      const sample = {
+        query: 'mc_m3_insert{src="' + crypto.randomUUID() + '"}',
+        times: [time - 60, time * 1000],
+        values: [7, 9],
+      };
+      if (dialect === "metricsql") {
+        await client.insert([sample]);
+        await fetch(url + "/internal/force_flush", { method: "POST" }).then(
+          (r) => {
+            check(r.ok, "fixture flush");
+          },
+        );
+        const readback = await client.queryRange(
+          sample.query,
+          time - 60,
+          time,
+          { step: 60, nocache: true },
+        );
+        check(
+          readback.data.resultType === "matrix" &&
+            readback.data.result.length === 1 &&
+            "values" in readback.data.result[0] &&
+            JSON.stringify(readback.data.result[0].values) ===
+              JSON.stringify([
+                [time - 60, "7"],
+                [time, "9"],
+              ]),
+          "insert readback " + JSON.stringify(readback.data),
+        );
+        console.log("insert readback", dialect, 7, 9);
+      } else {
+        await client.insert(sample).then(
+          () => {
+            throw new Error("Prometheus insert");
+          },
+          (e) => check(e instanceof TypeError, "unsupported insert"),
+        );
+      }
+    }
+    console.log(
+      "metadata",
+      dialect,
+      names.data.length,
+      values.data.length,
+      series.data.length,
+    );
+  } finally {
+    handle.free();
+    client.close();
+  }
+}
+async function insertChecks() {
+  let sent = 0;
+  const cluster = createClient({
+    url: "https://example.invalid/select",
+    insertUrl: "https://example.invalid/write",
+    accountId: 0,
+    dialect: "metricsql",
+    fetch: async (target, init) => {
+      sent++;
+      check(
+        new URL(String(target)).pathname ===
+          "/write/insert/1/prometheus/api/v1/import/prometheus",
+        "insert route",
+      );
+      check(
+        init?.method === "POST" &&
+          init.redirect === "error" &&
+          init.body ===
+            "up 1 1500\nup 2\nup 3 1001\nup 4 1767225600000\nup 5 1780000000000\nup 6 10000000000000\nup 7 10000000000\nup 8 1767225600000\nup 9 1700000000123\nup 10 0\nup 11 10000000000001\nup 12 10000000000001\nup 13 9007199254740991\n",
+        "insert body " + init?.body,
+      );
+      return new Response(null, { status: 204 });
+    },
+  });
+  try {
+    await cluster.insert(
+      {
+        query: "up",
+        times: [
+          1.5,
+          null,
+          1.001,
+          "2026-01-01T00:00:00Z",
+          "1780000000.00099999",
+          "1e10",
+          "10000000000.00000001",
+          "2026-01-01T08:00:00+08:00",
+          "1.700000000123e9",
+          new Date(0),
+          10_000_000_000_001,
+          "10000000000001",
+          Number.MAX_SAFE_INTEGER,
+        ],
+        values: ["1", 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+      },
+      { accountId: 1 },
+    );
+    for (const sample of [
+      { query: "z\nnew", times: [0], values: [0] },
+      { query: "up", times: [], values: [] },
+      { query: "up", times: [0], values: ["1\nnext 3"] },
+      { query: "up", times: [0], values: [1, 2] },
+      ...[
+        "not a time",
+        "2026-02-29T00:00:00Z",
+        "01/02/03",
+        "2026-01-01T08:00:00",
+        "0x10",
+        "Infinity",
+        "1e40",
+        Number.MAX_SAFE_INTEGER + 1,
+        "9007199254740992",
+        new Date(NaN),
+      ].map((timestamp) => ({ query: "up", times: [timestamp], values: [1] })),
+    ])
+      await cluster.insert(sample).then(
+        () => {
+          throw new Error("invalid dataset");
+        },
+        (e) =>
+          check(e instanceof TypeError || e instanceof RangeError, String(e)),
+      );
+    check(sent === 1, "invalid insert reached HTTP");
+  } finally {
+    cluster.close();
+  }
+}
 async function clientChecks(
   endpoint: string,
   dialect: Dialect,
@@ -1204,7 +1379,12 @@ async function transportChecks() {
     pending.close();
   }
 }
-export async function run(prom?: string, vm?: string, time?: number) {
+export async function run(
+  prom?: string,
+  vm?: string,
+  time?: number,
+  isolated = false,
+) {
   // @ts-expect-error A dialect is mandatory.
   await open().then(
     () => {
@@ -1292,10 +1472,15 @@ export async function run(prom?: string, vm?: string, time?: number) {
     factor.free();
     rejects(() => root.replaceMany(edits));
     check(edited.build() === text, "free invalidated output");
-    if (!isVM) await transportChecks();
+    if (!isVM) {
+      await transportChecks();
+      await insertChecks();
+    }
     const endpoint = isVM ? vm : prom;
-    if (endpoint && time !== undefined)
+    if (endpoint && time !== undefined) {
       await clientChecks(endpoint, dialect, time, root, floor);
+      await metadataChecks(endpoint, dialect, time, session, isolated);
+    }
     if (endpoint) {
       for (const [query, expected] of [
         [root, "60"],

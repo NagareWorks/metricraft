@@ -121,7 +121,11 @@ string, vector and matrix results, including native histogram samples. Use
 it requests the past hour. For a relative or server-local end string, specify
 the start as well. Inspect `isPartial` and `warnings` on the response.
 
-The client sends saved query text
+Read metadata with `client.labels()`, `client.labelValues("job")` or
+`client.series('up{job="api"}')`. VictoriaMetrics also accepts
+`client.insert({ query: "worker_count", times: [new Date()], values: [3] })`.
+For a cluster, set `url` to vmselect, `accountId` to the tenant number
+and `insertUrl` to vminsert for writes. The client sends saved query text
 unchanged. Only use trusted text or construct expressions through the SDK.
 
 Keep each session short. All handles stay live until you call `free()` on them

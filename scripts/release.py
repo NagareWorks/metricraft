@@ -1,0 +1,320 @@
+"""Resolve a shared release tag and verify artifacts without publishing them."""
+import base64
+from email.parser import BytesParser
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+from urllib.error import HTTPError
+from urllib.request import urlopen
+import zipfile
+
+from build_native_wheel import TARGETS
+from check_native_wheel import verify
+
+
+def versions(tag):
+    number = r"(?:0|[1-9][0-9]*)"
+    match = re.fullmatch(rf"v({number}\.{number}\.{number})(?:-rc\.({number}))?", tag)
+    if not match:
+        raise ValueError("Use vX.Y.Z or vX.Y.Z-rc.N")
+    base, rc = match.groups()
+    python = base if rc is None else base + "rc" + rc
+    if python in {"0.3.0rc1", "0.3.0", "0.4.0rc0", "0.4.0rc1"}:
+        raise ValueError("Historical Python releases cannot be replayed")
+    return dict(tag=tag, python=python, npm=tag[1:], channel="latest" if rc is None else "next")
+
+
+def plan(event, ref, publish, rehearsal, target):
+    if event not in ("push", "workflow_dispatch", "pull_request"):
+        raise ValueError("Unexpected release event")
+    live = event == "push" or (event == "workflow_dispatch" and publish)
+    if live and not ref.startswith("refs/tags/"):
+        raise ValueError("Publication requires an existing release tag")
+    if event != "workflow_dispatch":
+        target = "both"
+    if target not in ("both", "python", "npm"):
+        raise ValueError("Unknown release target")
+    tag = ref[len("refs/tags/"):] if ref.startswith("refs/tags/") else rehearsal
+    return dict(versions(tag), live=str(live).lower(), target=target)
+
+
+def export_source(release, sha, side, dest):
+    if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != sha:
+        raise ValueError("Checkout does not match the release commit")
+    # An archive excludes local modifications, caches and previous build outputs.
+    archive = subprocess.check_output(["git", "archive", "--format=zip", sha])
+    dest.mkdir(parents=True)
+    with zipfile.ZipFile(io.BytesIO(archive)) as source:
+        source.extractall(dest)
+    if side == "npm":
+        prepare_sdk(dest / "typescript", release, sha)
+        return
+    if side != "python":
+        raise ValueError("Unknown export target")
+    (dest / "metricraft-source.json").write_text(json.dumps(
+        dict(source_commit=sha, source_dirty=False)), encoding="utf-8")
+    project = dest / "pyproject.toml"
+    init = dest / "python/metricraft/src/metricraft/__init__.py"
+    old, = re.findall(r'^version = "([^"]+)"$', project.read_text("utf-8"), re.M)
+    for path, key in ((project, "version"), (init, "__version__")):
+        text = path.read_text("utf-8")
+        field = f'{key} = "{old}"'
+        if text.count(field) != 1:
+            raise ValueError("Inconsistent Python version in " + str(path))
+        path.write_text(text.replace(field, f'{key} = "{release["python"]}"'), encoding="utf-8")
+    readme = dest / "python/metricraft/README.md"
+    readme.write_text(readme.read_text("utf-8").replace("v" + old, release["tag"])
+                      .replace(old, release["python"]), encoding="utf-8")
+
+
+def prepare_sdk(sdk, release, sha):
+    manifest = sdk / "package.json"
+    package = json.loads(manifest.read_text("utf-8"))
+    if package["name"] != "@metricraft/sdk" or package.pop("private") is not True:
+        raise ValueError("Expected the private MetriCraft SDK source package")
+    package.update(version=release["npm"], gitHead=sha)
+    manifest.write_text(json.dumps(package, indent=2), encoding="utf-8")
+    lock = sdk / "package-lock.json"
+    data = json.loads(lock.read_text("utf-8"))
+    data["version"] = data["packages"][""]["version"] = release["npm"]
+    lock.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    readme = sdk / "README.md"
+    body = readme.read_text("utf-8").split("## Build a range query", 1)[1]
+    readme.write_text("# MetriCraft for TypeScript\n\n"
+                      f'Install with `npm install @metricraft/sdk@{release["npm"]}`.\n\n'
+                      "## Build a range query" + body, encoding="utf-8")
+
+
+def python_files(dist, release, sha):
+    version = release["python"]
+    files = sorted(dist.iterdir())
+    wheels = list(dist.glob("*.whl"))
+    sdist = dist / f"metricraft-{version}.tar.gz"
+    if len(files) != 5 or len(wheels) != 4 or not sdist.is_file():
+        raise ValueError("Expected four wheels and one sdist")
+    targets = set()
+    for wheel in wheels:
+        targets.add(verify(wheel, sha)["target"])
+        with zipfile.ZipFile(wheel) as archive:
+            metadata = BytesParser().parsebytes(archive.read(f"metricraft-{version}.dist-info/METADATA"))
+            if (not wheel.name.startswith(f"metricraft-{version}-") or
+                    metadata["Name"] != "metricraft" or metadata["Version"] != version):
+                raise ValueError("Unexpected wheel identity")
+    if targets != set(TARGETS):
+        raise ValueError("Incomplete platform matrix")
+    with tarfile.open(sdist) as archive:
+        root = f"metricraft-{version}/"
+        source = json.load(archive.extractfile(root + "metricraft-source.json"))
+        info = BytesParser().parsebytes(archive.extractfile(root + "PKG-INFO").read())
+        if (source != dict(source_commit=sha, source_dirty=False) or
+                info["Name"] != "metricraft" or info["Version"] != version):
+            raise ValueError("Unexpected source distribution identity")
+    return files
+
+
+def npm_file(dist, release, sha):
+    path, = dist.glob("*.tgz")
+    with tarfile.open(path) as archive:
+        pkg = json.load(archive.extractfile("package/package.json"))
+        if (pkg["name"] != "@metricraft/sdk" or pkg["version"] != release["npm"] or
+                pkg["gitHead"] != sha or pkg.get("private") or
+                pkg["repository"]["url"] != "git+https://github.com/NagareWorks/metricraft.git"):
+            raise ValueError("Unexpected SDK identity")
+        for name in ("index.js", "index.d.ts", "builder_bg.wasm"):
+            if not archive.getmember("package/dist/" + name).size:
+                raise ValueError("Missing SDK payload")
+    return path
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def missing_python(files, response):
+    existing = {} if response is None else {r["filename"]: r["digests"]["sha256"]
+                                            for r in response["urls"]}
+    local = {path.name: digest(path) for path in files}
+    if any(local.get(name) != value for name, value in existing.items()):
+        raise ValueError("PyPI files differ from this run. Resume the original run.")
+    return [path for path in files if path.name not in existing]
+
+
+def channel_key(version):
+    # Compare the two supported SemVer forms numerically, with RCs below stable.
+    match = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-rc\.([0-9]+))?", version)
+    if not match:
+        raise ValueError("Cannot compare npm channel version " + version)
+    major, minor, patch, rc = match.groups()
+    return int(major), int(minor), int(patch), rc is None, int(rc or 0)
+
+
+def github_release(tag):
+    # The authenticated list includes drafts, including interrupted uploads.
+    pages = json.loads(subprocess.check_output([
+        "gh", "api", "--paginate", "--slurp", "repos/{owner}/{repo}/releases?per_page=100"]))
+    matches = [item for page in pages for item in page if item["tag_name"] == tag]
+    if len(matches) > 1:
+        raise ValueError("Ambiguous release for " + tag)
+    return matches[0] if matches else None
+
+
+def empty_upload(asset):
+    return asset["state"] == "starter" and asset["size"] == 0 and not asset.get("digest")
+
+
+def clear_empty_upload(asset):
+    # GitHub can leave a zero-byte starter after an upload returns 502.
+    # Re-read that immutable asset ID. Never overwrite or delete by filename.
+    endpoint = "repos/{owner}/{repo}/releases/assets/" + str(int(asset["id"]))
+    current = json.loads(subprocess.check_output(["gh", "api", endpoint]))
+    if current["name"] != asset["name"] or current["id"] != asset["id"] or not empty_upload(current):
+        raise ValueError("GitHub upload state changed. Inspect the release before retrying.")
+    subprocess.run(["gh", "api", "--method", "DELETE", endpoint], check=True)
+
+
+def reconcile_github(files, release, sha):
+    tag = release["tag"]
+    rc = release["channel"] == "next"
+
+    def missing(item):
+        if not item or item["prerelease"] != rc:
+            raise ValueError("Missing release or unexpected prerelease status")
+        assets = {a["name"]: a for a in item["assets"]}
+        pending = []
+        for path in files:
+            asset = assets.get(path.name)
+            if not asset or empty_upload(asset):
+                pending.append(path)
+            elif asset["state"] != "uploaded" or asset["digest"] != "sha256:" + digest(path):
+                raise ValueError("Conflicting GitHub asset " + path.name)
+        return pending
+
+    item = github_release(tag)
+    if not item:
+        args = ["gh", "release", "create", tag, "--verify-tag", "--draft", "--generate-notes"]
+        if rc:
+            args.append("--prerelease")
+        subprocess.run(args, check=True)
+        item = github_release(tag)
+    pending = missing(item)
+    if pending:
+        for asset in item["assets"]:
+            if asset["name"] in {path.name for path in pending} and empty_upload(asset):
+                clear_empty_upload(asset)
+        subprocess.run(["gh", "release", "upload", tag, *pending], check=True)
+        item = github_release(tag)
+    if missing(item):
+        raise ValueError("GitHub release is missing verified files")
+    if item["draft"]:
+        check_tag(tag, sha)
+        subprocess.run(["gh", "release", "edit", tag, "--draft=false"], check=True)
+        item = github_release(tag)
+    if missing(item) or item["draft"] or not item["published_at"]:
+        raise ValueError("GitHub release was not published with all expected files")
+
+
+def missing_npm(path, release, response):
+    if response is None:
+        return [path]
+    version = release["npm"]
+    previous = response["versions"].get(version)
+    if previous is None:
+        current = response["dist-tags"].get(release["channel"])
+        if current is not None and channel_key(current) >= channel_key(version):
+            raise ValueError("Refusing to roll back or overwrite the npm channel")
+        return [path]
+    expected = "sha512-" + base64.b64encode(hashlib.sha512(path.read_bytes()).digest()).decode()
+    if previous["dist"]["integrity"] != expected:
+        raise ValueError("npm tarball differs from the checked artifact")
+    if response["dist-tags"].get(release["channel"]) != version or (
+            release["channel"] == "next" and response["dist-tags"].get("latest") == version):
+        raise ValueError("Existing npm version has unexpected dist-tags. Do not publish again.")
+    return []
+
+
+def registry(url):
+    try:
+        with urlopen(url, timeout=30) as response:
+            return json.load(response)
+    except HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+
+
+def check_tag(tag, sha):
+    ref = "refs/tags/" + tag
+    remote = subprocess.check_output(["git", "ls-remote", "origin", ref, ref + "^{}"], text=True)
+    refs = {name: value for value, name in (line.split() for line in remote.splitlines())}
+    if refs.get(ref + "^{}", refs.get(ref)) != sha:
+        raise ValueError("Release tag missing or moved")
+
+
+def output(**values):
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+        for name, value in values.items():
+            print(f"{name}={value}", file=stream)
+
+
+def main():
+    action = sys.argv[1]
+    env = os.environ
+    if action == "plan":
+        output(**plan(env["GITHUB_EVENT_NAME"], env["GITHUB_REF"], env["PUBLISH"] == "true",
+                      env["REHEARSAL_TAG"], env["TARGET"]))
+        return
+    release = versions(env["RELEASE_TAG"])
+    sha = env["SOURCE_SHA"]
+    if not re.fullmatch("[0-9a-f]{40}", sha):
+        raise ValueError("Expected a full source SHA")
+    if action == "export":
+        export_source(release, sha, sys.argv[2], Path(sys.argv[3]))
+        return
+    side, dist = sys.argv[2], Path(sys.argv[3])
+    if side == "python":
+        files = python_files(dist, release, sha)
+    elif side == "npm":
+        files = [npm_file(dist, release, sha)]
+    else:
+        raise ValueError("Unexpected target")
+    for path in files:
+        print(sha, digest(path), path.name)
+    if action == "check":
+        return
+    if action == "github" and (side != "python" or env.get("GITHUB_REF") != "refs/tags/" + release["tag"]):
+        raise ValueError("GitHub release requires the selected tag and Python artifacts")
+    if action not in ("pending", "published", "github"):
+        raise ValueError("Unexpected release operation")
+    check_tag(release["tag"], sha)
+    for delay in ([0] if action == "pending" else [0, 10, 20, 30]):
+        time.sleep(delay)
+        if side == "python":
+            pending = missing_python(files, registry(
+                "https://pypi.org/pypi/metricraft/" + release["python"] + "/json"))
+        else:
+            pending = missing_npm(files[0], release, registry("https://registry.npmjs.org/@metricraft%2fsdk"))
+        if action == "pending":
+            if pending and side == "python":
+                folder = Path("missing")
+                folder.mkdir()
+                for path in pending:
+                    shutil.copyfile(path, folder / path.name)
+            output(count=len(pending))
+            return
+        if not pending:
+            if action == "github":
+                reconcile_github(files, release, sha)
+            return
+    raise SystemExit("Published artifacts not visible. Verify registry state before retrying.")
+
+
+if __name__ == "__main__":
+    main()

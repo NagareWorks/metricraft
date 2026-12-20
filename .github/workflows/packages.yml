@@ -3,6 +3,9 @@ name: Packages
 on:
   workflow_call:
     inputs:
+      release-tag:
+        type: string
+        default: ''
       macos-only:
         type: boolean
         default: false
@@ -65,10 +68,16 @@ jobs:
           targets: ${{ matrix.platform.target }}
       - name: Test native core and ABI on the target platform
         run: cargo test --workspace --locked --target ${{ matrix.platform.target }}
+      - name: Export the tagged source without changing the checkout
+        if: inputs.release-tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          SOURCE_SHA: ${{ inputs.source-sha }}
+        run: python scripts/release.py export python artifacts/source
       - name: Build native wheel from the same source commit
         run: |
           python -m pip install build
-          python -m build --wheel . --outdir artifacts/bundled
+          python -m build --wheel ${{ inputs.release-tag && 'artifacts/source' || '.' }} --outdir artifacts/bundled
       - name: Repair and check Linux runtime dependencies
         if: runner.os == 'Linux'
         shell: bash
@@ -102,6 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.source-sha }}
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -155,6 +165,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.source-sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v6
@@ -162,11 +173,17 @@ jobs:
           python-version: '3.11'
       - uses: dtolnay/rust-toolchain@stable
       - run: python -m pip install build twine
+      - name: Export the tagged source without changing the checkout
+        if: inputs.release-tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          SOURCE_SHA: ${{ inputs.source-sha }}
+        run: python scripts/release.py export python artifacts/source
       - name: Build complete source distribution
-        run: python -m build --sdist . --outdir artifacts/dist
+        run: python -m build --sdist ${{ inputs.release-tag && 'artifacts/source' || '.' }} --outdir artifacts/dist
       - run: python -m twine check --strict artifacts/dist/*
       - name: Build and install from the sdist without checkout access
-        run: python scripts/check_sdist.py artifacts/dist --source-commit ${{ github.sha }}
+        run: python scripts/check_sdist.py artifacts/dist --source-commit ${{ inputs.source-sha }}
       - uses: actions/upload-artifact@v6
         with:
           name: metricraft-dist-sdist

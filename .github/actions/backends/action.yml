@@ -1,0 +1,19 @@
+name: Pinned query backends
+description: Install the release and conformance fixtures on Linux
+runs:
+  using: composite
+  steps:
+    - name: Install pinned upstream backends and parser
+      shell: bash
+      run: |
+        curl -fLsS https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-amd64.tar.gz -o "$RUNNER_TEMP/prometheus.tar.gz"
+        tar -xzf "$RUNNER_TEMP/prometheus.tar.gz" -C "$RUNNER_TEMP" prometheus-3.17.0.linux-amd64/promtool prometheus-3.17.0.linux-amd64/prometheus
+        echo "$RUNNER_TEMP/prometheus-3.17.0.linux-amd64" >> "$GITHUB_PATH"
+        mkdir -p "$RUNNER_TEMP/victoria-metrics"
+        cd "$RUNNER_TEMP/victoria-metrics"
+        curl -fLsS https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.158.0/victoria-metrics-linux-amd64-v1.158.0.tar.gz -O
+        curl -fLsS https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.158.0/victoria-metrics-linux-amd64-v1.158.0_checksums.txt -o checksums.txt
+        sha256sum --check --ignore-missing checksums.txt
+        tar -xzf victoria-metrics-linux-amd64-v1.158.0.tar.gz
+        sha256sum --check --ignore-missing checksums.txt
+        echo "$RUNNER_TEMP/victoria-metrics" >> "$GITHUB_PATH"

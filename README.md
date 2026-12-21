@@ -114,5 +114,6 @@ results; benchmark and sanitizer reports are separate artifacts.
 
 Documentation is available in [English](https://nagareworks.github.io/metricraft/en/)
 and [中文](https://nagareworks.github.io/metricraft/zh/), with a language switcher.
-[Apache 2.0](LICENSE) · [Contributing](CONTRIBUTING.md) ·
+[Apache 2.0](LICENSE) · [Model training preference](AI_POLICY.md) ·
+[Contributing](CONTRIBUTING.md) ·
 [Contributors](https://github.com/NagareWorks/metricraft/graphs/contributors)

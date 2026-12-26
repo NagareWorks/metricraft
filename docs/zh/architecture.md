@@ -4,32 +4,32 @@
 
 ## 范围与仓库
 
-MetriCraft 是查询构建 SDK 和 Prometheus/VictoriaMetrics HTTP 客户端，仅面向 PromQL、MetricsQL。产品不包含 SQL/Flux 抽象、服务器、仪表盘或存储服务。
-
-Rust 与 Python 位于同一仓库，便于在同一个提交中修改 AST、ABI、绑定和测试。
+Python、[Go](go.md) 和 [TypeScript / JavaScript](typescript.md) 共用 Rust 核心，负责构建、解析、校验和渲染 PromQL 与 MetricsQL。应用决定如何保存和执行查询。
 
 ```mermaid
 flowchart TB
-  accTitle: MetriCraft 的构建与执行边界
-  accDescr: Python 构建器经 ctypes 和 C ABI 调用 Rust 核心，返回查询字符串。独立 HTTP 客户端发送字符串到后端，应用拥有存储。
-  inputs["应用：结构化输入"] --> builder
-  subgraph construction["MetriCraft：查询构建"]
-    builder["Python QueryBuilder"] --> abi["ctypes / C ABI"] --> rust["Rust 表达式、校验、渲染"]
-  end
+  accTitle: 三种 SDK 共用 Rust 查询核心
+  accDescr: Python 和 Go 分别通过 ctypes 和 cgo 调用 C ABI，TypeScript 通过 WebAssembly 调用同一套 Rust 逻辑。应用可以保存生成的查询，或通过 HTTP 发送给后端。
+  py["Python"] -->|ctypes| abi["C ABI"]
+  go["Go"] -->|cgo| abi
+  abi --> rust["Rust 查询核心"]
+  ts["TypeScript / JS"] -->|WASM| rust
   rust --> text["查询字符串"]
-  text --> storage[("应用负责的存储")]
-  text --> client["MetriCraft HTTP 客户端"]
+  text --> storage[("应用存储")]
+  text --> client["HTTP 客户端"]
   storage --> client
   client --> backend[("Prometheus / VictoriaMetrics")]
 ```
 
-源码对应 `crates/metricraft-core/`、`crates/metricraft-ffi/` 和 `python/metricraft/`；应用集成示例在 `docs/examples/`。
+Go 构建器在调用 `Build` 或 `Compile` 时把整份构建计划交给 Rust。解析、查找与批量替换也在 Rust 中完成。Python 和 TypeScript 提供 HTTP 客户端，Go 应用可以直接用自己的 `net/http` 客户端。
+
+下文以 Python 绑定为例，介绍表达式与原生句柄的生命周期。
 
 <a id="one-builder-two-modes"></a>
 
 ## 一个构建器，两种模式
 
-`metricraft.QueryBuilder` 是唯一的公共构建器。无状态操作模块提供链式方法，`_expression.py` 管理原生句柄，`_native.py` 绑定 ctypes。操作模块依赖原生边界，不依赖 HTTP 客户端。
+`metricraft.QueryBuilder` 是 Python 的公共构建器。无状态操作模块提供链式方法，`_expression.py` 管理原生句柄，`_native.py` 绑定 ctypes。操作模块依赖原生边界，不依赖 HTTP 客户端。
 
 创建表达式不需要服务器配置。`build("promql")` 和 `build("metricsql")` 返回查询字符串，默认方言为 MetricsQL；保存文本时应显式选择模式。
 
@@ -112,4 +112,4 @@ GitHub Actions 将原生库打包到 `metricraft/native/`。C ABI 不使用 CPyt
 
 当前结构避免组合时的 Python AST 遍历与整树复制。[本地微基准](benchmarks.md) 测量当前 Python 外观和纯 Rust 的构建、渲染、释放、复用。统一套件也测量合成可配置监控负载与并发内存，替代无法取得的原始调用轨迹，不代表生产应用或 HTTP 延迟。
 
-HTTP 传输位于 Python 中。当前基线见[语言支持](language-support.md)，软件包验证与发布检查见[贡献指南](contributing.md#github-actions)。
+当前基线见[语言支持](language-support.md)，软件包验证与发布检查见[贡献指南](contributing.md#github-actions)。

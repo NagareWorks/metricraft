@@ -2,33 +2,34 @@
 
 ## Scope and repository
 
-MetriCraft is a query construction SDK and a Prometheus/VictoriaMetrics HTTP client. Query
-languages are limited to PromQL and MetricsQL. There is no SQL/Flux abstraction,
-server, dashboard or storage service in the product.
-
-Rust and Python stay in one repository so AST, ABI, bindings and tests can change
-in the same commit.
+Python, [Go](go.md) and [TypeScript / JavaScript](typescript.md) share a Rust
+core for building, parsing, validating and rendering PromQL and MetricsQL.
+The application chooses how to store and execute the resulting query.
 
 ```mermaid
 flowchart TB
-  accTitle: MetriCraft construction and execution boundaries
-  accDescr: The Python builder calls the Rust core through ctypes and the C ABI. The independent HTTP client sends query text to a backend, while the application owns storage.
-  inputs["Application: structured inputs"] --> builder
-  subgraph construction["MetriCraft: query construction"]
-    builder["Python QueryBuilder"] --> abi["ctypes / C ABI"] --> rust["Rust expressions, validation, rendering"]
-  end
+  accTitle: Three SDKs share one Rust query core
+  accDescr: Python and Go call the C ABI through ctypes and cgo. TypeScript uses the same Rust logic through WebAssembly. Applications can store the result or send it to the backend over HTTP.
+  py["Python"] -->|ctypes| abi["C ABI"]
+  go["Go"] -->|cgo| abi
+  abi --> rust["Rust query core"]
+  ts["TypeScript / JS"] -->|WASM| rust
   rust --> text["Query string"]
-  text --> storage[("Application-owned storage")]
-  text --> client["MetriCraft HTTP client"]
+  text --> storage[("App storage")]
+  text --> client["HTTP client"]
   storage --> client
   client --> backend[("Prometheus / VictoriaMetrics")]
 ```
 
-The source lives in `crates/metricraft-core/`, `crates/metricraft-ffi/` and `python/metricraft/`; application examples are in `docs/examples/`.
+Go sends a complete plan to Rust on `Build` or `Compile`. Rust also parses,
+searches and applies batch edits. Python and TypeScript include HTTP clients.
+Go applications can use their own `net/http` client.
+
+The following sections use the Python binding to explain expression and handle lifetimes.
 
 ## One builder, two modes
 
-`metricraft.QueryBuilder` is the single public builder. Stateless operation modules
+`metricraft.QueryBuilder` is the public Python builder. Stateless operation modules
 provide the fluent methods; `_expression.py` owns native handles and `_native.py`
 binds ctypes. Operations depend on the native boundary, not the HTTP client.
 
@@ -197,6 +198,6 @@ suite also measures synthetic configurable-monitoring workloads and concurrent
 memory behavior. These substitute for the unavailable original trace, and do not
 establish production application or HTTP latency.
 
-HTTP transport stays in Python. See [language support](language-support.md) for
+See [language support](language-support.md) for
 the supported baseline and [the contribution guide](../CONTRIBUTING.md#github-actions)
 for package validation and release checks.

@@ -42,6 +42,21 @@ def proxy(directory, version):
             archive.write(path, f"{MODULE}@{version}/{path.relative_to(ROOT).as_posix()}")
 
 
+def guide_example():
+    def snippets(name):
+        guide = (ROOT / name).read_text("utf-8")
+        code = re.findall(r"^```go\n(.*?)\n```$", guide, re.M | re.S)
+        expected, = re.findall(r"^```promql\n(.*?)\n```$", guide, re.M | re.S)
+        return code, expected
+
+    examples = snippets("docs/go.md")
+    if examples != snippets("docs/zh/go.md"):
+        raise ValueError("Go examples differ between languages")
+    (main, rate, template), expected = examples
+    extended = main.rstrip()[:-1] + "\n" + rate + "\n" + template + "\n}"
+    return (main, extended), expected
+
+
 def check(library, tmp, dist, tag):
     if tag and not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?", tag):
         raise ValueError("Invalid release tag")
@@ -77,6 +92,14 @@ def check(library, tmp, dist, tag):
     run("go", "test", "-count=1", MODULE + "/go")
     run("go", "mod", "vendor")
     run("go", "test", "-mod=vendor", "-count=1", ".")
+    programs, expected = guide_example()
+    for code in programs:
+        (cwd / "main.go").write_text(code, encoding="utf-8")
+        result = subprocess.check_output(["go", "run", "-mod=vendor", "main.go"],
+                                         cwd=cwd, env=env, text=True)
+        if result.splitlines()[:1] != [expected]:
+            raise ValueError("Go guide output differs from the documented query")
+        print(result, end="")
     print("Isolated Go consumer linked and exercised the staged static library.")
 
 

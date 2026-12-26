@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <b>Turn dashboard filters and alert settings into PromQL or MetricsQL queries in Python, TypeScript or JavaScript.</b>
+  <b>Turn dashboard filters and alert settings into PromQL or MetricsQL queries in Python, TypeScript, JavaScript or Go.</b>
 </p>
 
 <p align="center">
@@ -92,6 +92,12 @@ npm install @metricraft/sdk
 ```
 
 The [ES module](docs/typescript.md) includes WebAssembly and TypeScript declarations.
+
+### Go (in development)
+
+[Install the Go module and matching static library](docs/go.md) on Linux or
+Windows amd64. Build with Go 1.24+, cgo and a C compiler. Use your own HTTP
+client to send the rendered query.
 
 ## One builder, two dialects
 

@@ -51,17 +51,22 @@ func (o Options) buildOptions() C.McBuildOptions {
 // The mutex protects only lifetime transitions. Never hold it while entering
 // Rust or acquiring another owner, even if several inputs are the same root.
 type owner struct {
-	mu      sync.Mutex
-	ptr     *C.McExpr
-	readers int
-	closed  bool
+	mu       sync.Mutex
+	ptr      *C.McExpr
+	rendered string
+	readers  int
+	closed   bool
 }
 
 func (o Options) own(ptr *C.McExpr, err *C.McError) (*Query, error) {
+	return o.ownRendered(ptr, err, "")
+}
+
+func (o Options) ownRendered(ptr *C.McExpr, err *C.McError, rendered string) (*Query, error) {
 	if ptr == nil {
 		return nil, nativeError(err)
 	}
-	h := &owner{ptr: ptr}
+	h := &owner{ptr: ptr, rendered: rendered}
 	runtime.SetFinalizer(h, (*owner).close)
 	return &Query{owner: h, opts: o}, nil
 }
@@ -96,6 +101,7 @@ func (h *owner) unlock() {
 	var free *C.McExpr
 	if h.closed && h.readers == 0 {
 		free, h.ptr = h.ptr, nil
+		h.rendered = ""
 	}
 	h.mu.Unlock()
 	if free != nil {
@@ -140,6 +146,9 @@ func (q *Query) Build() (string, error) {
 		return "", ErrClosed
 	}
 	defer q.owner.release()
+	if s := q.owner.rendered; s != "" {
+		return s, nil
+	}
 	var err *C.McError
 	text := C.go_build(root, C.uint32_t(q.opts.Dialect), q.opts.buildOptions(), &err)
 	if text == nil {
@@ -151,6 +160,48 @@ func (q *Query) Build() (string, error) {
 
 func indexes(path Path) *C.size_t {
 	return (*C.size_t)(unsafe.Pointer(unsafe.SliceData(path)))
+}
+
+type planStep = C.McStep
+
+func makeStep(n *instruction) planStep {
+	return planStep{op_len: C.size_t(len(n.op)), a_len: C.size_t(len(n.a)), b_len: C.size_t(len(n.b)), children: C.size_t(len(n.children))}
+}
+
+// Build renders a new graph with the dialect's defaults and releases its handle.
+func (q Builder) Build(dialect Dialect) (string, error) {
+	_, text, err := (Options{Dialect: dialect}).compile(q, false)
+	return text, err
+}
+
+// Compile checks the completed expression and caches its first rendering.
+func (o Options) Compile(builder Builder) (*Query, error) {
+	root, text, err := o.compile(builder, true)
+	if err != nil {
+		return nil, err
+	}
+	return o.ownRendered(root, nil, text)
+}
+
+func (o Options) compile(builder Builder, keep bool) (*C.McExpr, string, error) {
+	if err := o.validate(); err != nil {
+		return nil, "", err
+	}
+	p, err := builder.plan()
+	if err != nil {
+		return nil, "", err
+	}
+	var message *C.McError
+	var text *C.char
+	root := C.go_compile(unsafe.SliceData(p.steps), C.size_t(len(p.steps)),
+		(*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(p.data))), C.size_t(len(p.data)),
+		(*C.size_t)(unsafe.Pointer(unsafe.SliceData(p.edges))), C.size_t(len(p.edges)),
+		C.uint32_t(o.Dialect), o.buildOptions(), C.bool(keep), &text, &message)
+	if text == nil {
+		return nil, "", nativeError(message)
+	}
+	defer C.mc_string_free(text)
+	return root, C.GoString(text), nil
 }
 
 // At returns a new owner of the node at path.

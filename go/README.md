@@ -62,3 +62,24 @@ Call `Close` when finished. A Go value copy shares its owner's lifetime.
 Concurrent readers may finish after `Close` returns. Further calls on a closed
 owner return `mc.ErrClosed`. Unchanged branches remain shared after the
 original handle is closed.
+
+## Build a new query
+
+```go
+rate := mc.Metric("http_requests_total").
+    Match("job", "=", "api").
+    Range("5m").
+    Rate().
+    Sum().By("job")
+text, err := rate.GT(mc.Number(100)).Build(mc.PromQL)
+```
+
+Each method returns a new builder. Reuse `rate` to derive several alerts.
+The SDK submits the full plan to Rust when you call `Build`. For repeated
+rendering and edits, use `(mc.Options{}).Compile(rate)` and close the result.
+Use `Find` to get occurrence paths, `ReplaceMany` for sorted, disjoint edits
+or `Rewrite` to update the first or all outermost matches. A plan allows up
+to 100,000 instructions and 4 MiB of operands and child indexes.
+
+Run `go test -run '^$' -bench . -benchmem ./go` to measure construction and
+batch editing, including calls across the cgo boundary.

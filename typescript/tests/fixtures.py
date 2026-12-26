@@ -14,8 +14,10 @@ from check_backend_results import backend, labels_text, port, request, series
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--matrix", action="store_true")
-parser.add_argument("--wheel", type=Path, help="Check a clean Python wheel installation instead of npm")
+target = parser.add_mutually_exclusive_group()
+target.add_argument("--matrix", action="store_true")
+target.add_argument("--go", action="store_true", help="Run the Go SDK against both fixtures")
+target.add_argument("--wheel", type=Path, help="Check a clean Python wheel installation instead of npm")
 args = parser.parse_args()
 
 with TemporaryDirectory() as tmp:
@@ -62,7 +64,12 @@ with TemporaryDirectory() as tmp:
                 json.dumps(dict(row, timestamps=[t * 1000 for t in row["timestamps"]]))
                 for row in rows).encode())
             request(f"http://{vm}/internal/force_flush", b"")
-            if args.wheel:
+            if args.go:
+                env = dict(os.environ, METRICRAFT_FIXTURE_TIME=str(end),
+                           METRICRAFT_PROM_FIXTURE="http://" + prom, METRICRAFT_VM_FIXTURE="http://" + vm)
+                subprocess.run(["go", "test", "-v", "-count=1", "-run", "^TestBackends$", "./go"],
+                               cwd=Path(__file__).resolve().parents[2], env=env, check=True)
+            elif args.wheel:
                 env = os.environ.copy()
                 for key in ("PYTHONPATH", "METRICRAFT_NATIVE_LIB", "CARGO_TARGET_DIR"):
                     env.pop(key, None)

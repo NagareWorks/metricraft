@@ -40,6 +40,7 @@ if (fixtures) {
 }
 args.unshift(
   JSON.parse(readFileSync("../tests/conformance/client_times.json", "utf8")),
+  JSON.parse(readFileSync("../go/testdata/queries.json", "utf8")),
 );
 
 function install(name) {

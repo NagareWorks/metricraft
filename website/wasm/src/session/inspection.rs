@@ -1,7 +1,7 @@
 //! Bounded occurrence search. Only paths or one new root cross the boundary.
 use super::{NativeEdits, NativeSession};
 use crate::query::{mode, Options};
-use metricraft_core::Expr;
+use metricraft_core::expression::{Filter as Predicate, Search};
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
@@ -14,73 +14,26 @@ struct Filter {
     within: Vec<u32>,
 }
 
-impl Filter {
-    fn matches(&self, node: &Expr) -> bool {
-        self.kind.as_deref().is_none_or(|s| s == node.node_kind())
-            && self
-                .value_type
-                .as_deref()
-                .is_none_or(|s| s == node.value_type())
-            && self
-                .name
-                .as_deref()
-                .is_none_or(|s| node.node_name() == Some(s))
-    }
-}
-
-enum Operation {
-    Find,
-    First,
-    All,
-}
-
 impl NativeSession {
-    fn search(&self, id: u32, json: &str, op: Operation) -> Result<Vec<Vec<u32>>, JsError> {
+    fn search(&self, id: u32, json: &str, op: Search) -> Result<Vec<Vec<usize>>, JsError> {
         let opts = Options::read(&self.options)?.parse();
         let filter: Filter = serde_json::from_str(json)?;
-        let mut remaining = opts.max_work;
-        let mut charge = |n| {
-            remaining = remaining
-                .checked_sub(n)
-                .ok_or_else(|| JsError::new("Search exceeds maxWork"))?;
-            Ok::<_, JsError>(())
+        let within = crate::query::indexes(&filter.within)?;
+        let predicate = Predicate {
+            kind: filter.kind.as_deref(),
+            value_type: filter.value_type.as_deref(),
+            name: filter.name.as_deref(),
         };
-        let mut path = filter.within.clone();
-        charge(path.len() + 1)?;
-        let root = self.get(id)?.at_path(&path)?;
-        let mut matches = Vec::new();
-        // Only copy paths on a hit. Pending siblings borrow from the root.
-        let mut stack = vec![(&root.0, path.len(), 0)];
-        while let Some((node, depth, slot)) = stack.pop() {
-            if depth > 1024 {
-                return Err(JsError::new("Search path exceeds 1024 steps"));
-            }
-            if depth > filter.within.len() {
-                path.truncate(depth - 1);
-                path.push(slot);
-            }
-            if filter.matches(node) {
-                charge(1 + path.len())?;
-                if matches.len() >= opts.build.limits.max_expanded_nodes {
-                    return Err(JsError::new("Too many matches"));
-                }
-                matches.push(path.clone());
-                match op {
-                    Operation::First => break,
-                    Operation::All => continue, // Do not overlap a matched ancestor.
-                    Operation::Find => {}
-                }
-            }
-            let children = node.child_refs();
-            charge(children.len())?;
-            stack.extend(
-                children
-                    .enumerate()
-                    .rev()
-                    .map(|(i, c)| (c, depth + 1, i as u32)),
-            );
-        }
-        Ok(matches)
+        self.get(id)?
+            .0
+            .search(
+                predicate,
+                &within,
+                op,
+                opts.max_work,
+                opts.build.limits.max_expanded_nodes,
+            )
+            .map_err(|e| JsError::new(&e))
     }
 }
 
@@ -134,9 +87,9 @@ impl NativeSession {
 
     pub fn find(&self, id: u32, json: &str) -> Result<Vec<u32>, JsError> {
         let mut out = Vec::new();
-        for path in self.search(id, json, Operation::Find)? {
+        for path in self.search(id, json, Search::Find)? {
             out.push(path.len() as u32);
-            out.extend(path);
+            out.extend(path.into_iter().map(|i| i as u32));
         }
         Ok(out)
     }
@@ -155,12 +108,12 @@ impl NativeSession {
             id,
             json,
             if all {
-                Operation::All
+                Search::Outermost
             } else {
-                Operation::First
+                Search::First
             },
         )? {
-            edits.add(&path, replacement)?;
+            edits.add_path(path, replacement)?;
         }
         self.keep(edits.apply(self.get(id)?, self.vm, source)?)
     }

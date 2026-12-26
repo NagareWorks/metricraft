@@ -4,6 +4,7 @@ pub mod editing;
 mod errors;
 pub mod expression;
 pub mod parsing;
+pub mod plan;
 
 pub use errors::McError;
 use std::ffi::CString;

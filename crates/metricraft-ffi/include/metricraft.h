@@ -59,6 +59,27 @@ typedef struct McBuildOptions {
     size_t max_output_bytes, max_expanded_nodes;
     uint32_t flags;
 } McBuildOptions;
+/* Optional ABI-4 builder and bounded occurrence search. A step's byte slices
+ * are UTF-8. Edges index earlier steps. Data and edges are each concatenated
+ * in step order. All arrays are borrowed and may be null only when empty.
+ * The last step is the root. A successful compile validates the root and
+ * returns an owner. If text is non-null, it receives an owned string on
+ * success or null on failure. It must be writable and must not alias inputs.
+ * Limits are 100,000 steps and 4 MiB of operands and child indexes. */
+typedef struct McStep {
+    size_t op_len, a_len, b_len, children;
+} McStep;
+McExpr *mc_expr_compile(const McStep *steps, size_t count,
+                        const uint8_t *data, size_t data_len,
+                        const size_t *edges, size_t edge_count,
+                        uint32_t mode, const McBuildOptions *options, char **text);
+/* Each non-null C string is an exact filter. Scope is a path from the root.
+ * Search 0 = all paths, 1 = first, 2 = outermost (non-overlapping).
+ * Zero work and match limits select the native parse and build defaults.
+ * Returns a JSON array of absolute paths in preorder. Free with mc_string_free. */
+char *mc_expr_find(const McExpr *expr, const char *kind, const char *value_type,
+                   const char *name, const size_t *within, size_t depth,
+                   uint32_t search, size_t max_work, size_t max_matches);
 /* kind 0 = node kind, 1 = value type, 2 = template role (none, with,
  * parameters, typed_parameters, call, value, unbound), 3 = JSON-quoted
  * reference name (references only). Free output with mc_string_free. */

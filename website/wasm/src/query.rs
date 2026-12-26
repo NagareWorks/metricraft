@@ -169,7 +169,7 @@ impl NativeQuery {
     }
 }
 
-fn indexes(path: &[u32]) -> Result<Vec<usize>, JsError> {
+pub(crate) fn indexes(path: &[u32]) -> Result<Vec<usize>, JsError> {
     if path.len() > 1024 {
         return Err(JsError::new("AST path exceeds 1024 steps"));
     }
@@ -197,6 +197,16 @@ impl NativeEdits {
     }
 
     pub fn add(&mut self, path: &[u32], replacement: &NativeQuery) -> Result<(), JsError> {
+        self.add_path(indexes(path)?, replacement)
+    }
+}
+
+impl NativeEdits {
+    pub(crate) fn add_path(
+        &mut self,
+        path: Vec<usize>,
+        replacement: &NativeQuery,
+    ) -> Result<(), JsError> {
         if self.entries.len() >= self.options.limits.max_expanded_nodes {
             return Err(JsError::new("edit count exceeds max_expanded_nodes"));
         }
@@ -204,10 +214,13 @@ impl NativeEdits {
             .remaining
             .checked_sub(1 + path.len())
             .ok_or_else(|| JsError::new("edit paths exceed max_work"))?;
-        self.entries.push((indexes(path)?, replacement.0.clone()));
+        self.entries.push((path, replacement.0.clone()));
         Ok(())
     }
+}
 
+#[wasm_bindgen]
+impl NativeEdits {
     pub fn apply(
         &self,
         root: &NativeQuery,

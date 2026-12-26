@@ -2,7 +2,7 @@
 
 The Go package imports as `github.com/NagareWorks/metricraft/go`. The repository
 root contains `go.mod`, so the module uses the shared `vX.Y.Z` tags. The first
-Go version is planned for 0.5.0. Until then, build from the development branch.
+Go release is planned for 0.5.0. Development builds use a commit from main.
 
 ## Link the native library
 
@@ -15,9 +15,12 @@ or a separate MetriCraft library at runtime.
 | `linux/amd64` | `x86_64-unknown-linux-gnu` | GCC with glibc |
 | `windows/amd64` | `x86_64-pc-windows-gnu` | MinGW-w64 GCC |
 
-CI builds and tests a separate `libmetricraft_ffi.a` for each target. Download
-the `metricraft-go-linux-amd64` or `metricraft-go-windows-amd64` artifact for
-the same commit and extract it to a version-specific directory. Set
+Use `metricraft-go-linux-amd64.zip` or `metricraft-go-windows-amd64.zip` from
+the same GitHub release as the Go module. Before the first release, download
+the corresponding `metricraft-go-<os>-amd64` artifact from a successful main
+CI run and install the module at that run's commit. Extract the inner ZIP
+to a fresh directory. Check the platform and source commit in
+`metricraft-go.json` and compare its SHA-256 with `libmetricraft_ffi.a`. Set
 `CGO_ENABLED=1` and pass that directory in `CGO_LDFLAGS`. When reusing a
 directory after replacing a C archive, rebuild with `go build -a` so the Go
 cache cannot reuse an earlier link.

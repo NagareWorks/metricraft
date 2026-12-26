@@ -222,13 +222,16 @@ jobs:
       - name: Execute Go queries with both pinned servers
         if: runner.os == 'Linux'
         run: python typescript/tests/fixtures.py --go
-      - name: Install the Go module and exercise the archive outside the checkout
+      - name: Link the packaged archive from an isolated Go module
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
         run: |
-          python scripts/check_go_package.py target/${{ matrix.target }}/release/libmetricraft_ffi.a
+          python scripts/check_go_package.py target/${{ matrix.target }}/release/libmetricraft_ffi.a \
+            --dist go-dist --tag="$RELEASE_TAG"
       - uses: actions/upload-artifact@v6
         with:
           name: metricraft-go-${{ matrix.platform }}
-          path: target/${{ matrix.target }}/release/libmetricraft_ffi.a
+          path: go-dist/metricraft-go-${{ matrix.platform }}.zip
           if-no-files-found: error
           retention-days: 14
 

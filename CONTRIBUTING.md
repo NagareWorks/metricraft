@@ -220,8 +220,10 @@ missing toolchains fail installation instead of installing an unusable builder.
 
 ### Rehearse and recover a release
 
-Use one Git tag for both SDKs. The release workflow exports the exact commit
-into separate build directories and fills in the version metadata there.
+Use one Git tag for all three SDKs. Python and npm receive their version
+metadata in separate exports of the tagged commit. The root Go module uses
+the tag directly. The Go jobs link a clean consumer against the static
+library from each ZIP and verify the exported symbols.
 
 | Git tag | Python | npm | npm dist-tag |
 | --- | --- | --- | --- |
@@ -233,9 +235,10 @@ Leave **publish** off and set **rehearsal-tag** to either format. PRs touching
 the release workflow or its contract tests rehearse the stable version on the
 PR head. Never dispatch a historical tag. It uses its original workflow.
 
-1. Push the shared tag once. This only builds and tests both SDKs. Wait for
+1. Push the shared tag once. This builds and tests the three SDKs. Wait for
    full CI, installs on all four wheel platforms, the sdist rebuild, checks
-   against both database servers and six runtimes using the same npm archive.
+   against both database servers, six runtimes using the same npm archive
+   and Go installs on Linux and Windows amd64.
    Keep the successful tag push run ID. Its artifacts expire after 14 days.
 2. For the first npm upload, a maintainer can publish the tested `.tgz` from
    that tag run with public access and the dist-tag above. Never repack it
@@ -254,9 +257,11 @@ PR head. Never dispatch a historical tag. It uses its original workflow.
 | `github` | Finalize after separate uploads, without writing to either registry. |
 
 Finalization checks public PyPI installs on all four platforms, the five
-Python file hashes, npm integrity and the dist-tag. Only then does it attach
-all six files to one draft and make it public. If interrupted, wait for active
-jobs to finish and retry the missing target with the original **build-run**.
+Python file hashes, npm integrity and the dist-tag. It verifies the tag,
+source commit, platform, library hash and license files in each Go ZIP.
+It attaches all eight files to one draft and publishes it. If interrupted,
+wait for active jobs to finish and retry the missing target with the original
+**build-run**.
 GitHub recovery reuses matching assets and fills gaps in the same draft.
 
 ## Submit a change

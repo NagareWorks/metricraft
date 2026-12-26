@@ -16,6 +16,7 @@ from urllib.error import HTTPError
 from urllib.request import urlopen
 import zipfile
 
+import go_package
 from build_native_wheel import TARGETS
 from check_native_wheel import verify
 
@@ -77,6 +78,14 @@ def build_inputs(run_id, tag, sha, target):
         if len(npm) != 1:
             raise ValueError("Expected one npm archive from the tag build")
         inputs["npm_id"] = npm[0]
+    if target in ("both", "github"):
+        ids = []
+        for platform in go_package.PLATFORMS:
+            matches = [a["id"] for a in files if a["name"] == f"metricraft-go-{platform}"]
+            if len(matches) != 1:
+                raise ValueError(f"Expected one Go package for {platform} from the tag build")
+            ids.append(str(matches[0]))
+        inputs["go_ids"] = ",".join(ids)
     return inputs
 
 
@@ -300,23 +309,26 @@ def pending_files(side, files, release):
     return missing_npm(files[0], release, registry("https://registry.npmjs.org/@metricraft%2fsdk"))
 
 
-def finalize(dist, sdk, release, sha):
+def finalize(dist, sdk, go_dist, release, sha):
     python = python_files(dist, release, sha)
     npm = npm_file(sdk, release, sha)
+    go = go_package.release_files(go_dist, release["tag"], sha)
     check_tag(release["tag"], sha)
     for side, files in (("python", python), ("npm", [npm])):
         if pending_files(side, files, release):
             raise ValueError(f"{side} publication incomplete. Resume that side before finalizing.")
-    reconcile_github([*python, npm], release, sha)
+    reconcile_github([*python, npm, *go], release, sha)
 
 
 def release_notes(release):
     return (f"Install Python with `uv add metricraft=={release['python']}` or TypeScript with "
             f"`npm install @metricraft/sdk@{release['npm']}`.\n\n"
-            "Both SDKs use the same Rust core to parse PromQL and MetricsQL, edit saved queries "
-            "without modifying the original tree, and run instant and range queries. "
-            "The attachments include four native Python wheels, a source distribution "
-            "and the TypeScript package with WebAssembly.\n\n")
+            f"For Go, run `go get github.com/NagareWorks/metricraft/go@{release['tag']}` "
+            "and link the matching `metricraft-go-<os>-amd64.zip` archive. "
+            f"[Build instructions](https://github.com/NagareWorks/metricraft/blob/{release['tag']}/go/README.md).\n\n"
+            "All three SDKs use the same Rust core to build, parse and edit PromQL and MetricsQL. "
+            "The attachments include four Python wheels, a source distribution, the TypeScript "
+            "package with WebAssembly and two Go static libraries for Linux and Windows.\n\n")
 
 
 def output(**values):
@@ -349,7 +361,7 @@ def main():
     if action == "github":
         if env.get("GITHUB_REF") != "refs/tags/" + release["tag"]:
             raise ValueError("GitHub release requires the selected tag")
-        finalize(Path(sys.argv[2]), Path(sys.argv[3]), release, sha)
+        finalize(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), release, sha)
         return
     side, dist = sys.argv[2], Path(sys.argv[3])
     if side == "python":

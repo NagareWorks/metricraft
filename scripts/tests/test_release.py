@@ -1,4 +1,4 @@
-"""Offline contracts for the shared Python and npm release workflow."""
+"""Offline contracts for the shared Python, npm and Go release workflow."""
 import base64
 import hashlib
 import json
@@ -8,11 +8,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+import go_package
 import release
 
 
@@ -200,11 +202,22 @@ class ReleaseTests(unittest.TestCase):
     def test_live_jobs_pin_artifact_ids_and_reject_a_different_attempt(self):
         files = [dict(name=f"metricraft-dist-{i}", id=i, expired=False) for i in range(1, 6)]
         files.append(dict(name="metricraft-sdk", id=6, expired=False))
+        files.append(dict(name="metricraft-go-linux-amd64", id=7, expired=False))
+        files.append(dict(name="metricraft-go-windows-amd64", id=8, expired=False))
         with patch("release.check_build_run", return_value="1") as check, \
                 patch("release.subprocess.check_output") as gh:
             gh.return_value = json.dumps(dict(artifacts=files))
             inputs = release.build_inputs("42", self.tag, self.sha, "both")
-            self.assertEqual(inputs, dict(build_run="42", attempt="1", python_ids="1,2,3,4,5", npm_id=6))
+            self.assertEqual(inputs, dict(build_run="42", attempt="1", python_ids="1,2,3,4,5",
+                                          npm_id=6, go_ids="7,8"))
+            for invalid in (files[:-1], files + [dict(files[6], id=9)],
+                            files[:6] + [dict(files[6], expired=True), files[7]]):
+                gh.return_value = json.dumps(dict(artifacts=invalid))
+                for target in ("both", "github"):
+                    with self.subTest(target=target), self.assertRaisesRegex(ValueError, "Go package"):
+                        release.build_inputs("42", self.tag, self.sha, target)
+                for target in ("python", "npm"):
+                    self.assertNotIn("go_ids", release.build_inputs("42", self.tag, self.sha, target))
             for i in (0, 5):
                 gh.return_value = json.dumps(dict(artifacts=files[:i] + files[i + 1:]))
                 missing, remaining = ("python", "npm") if i == 0 else ("npm", "python")
@@ -223,39 +236,70 @@ class ReleaseTests(unittest.TestCase):
                     release.main()
                 check.assert_called_with("42", self.tag, self.sha)
 
+    def go_files(self, tag):
+        dist = self.dir / "go-dist"
+        library = self.dir / go_package.LIBRARY
+        library.write_bytes(b"!<arch>\nfixture")
+        return [go_package.pack(library, dist, platform, tag, self.sha)
+                for platform in go_package.PLATFORMS]
+
+    def test_go_packages_match_platform_tag_commit_and_bytes(self):
+        paths = self.go_files(self.tag)
+        dist = paths[0].parent
+        self.assertEqual(go_package.release_files(dist, self.tag, self.sha), paths)
+        for tag, sha in (("v0.5.1", self.sha), (self.tag, "b" * 40)):
+            with self.assertRaisesRegex(ValueError, "identity"):
+                go_package.release_files(dist, tag, sha)
+        with self.assertRaisesRegex(ValueError, "identity"):
+            go_package.verify(paths[1], "linux-amd64", self.tag, self.sha)
+        with zipfile.ZipFile(paths[0]) as archive:
+            original = {name: archive.read(name) for name in archive.namelist()}
+        for key, value in [(go_package.LIBRARY, b"!<arch>\nchanged"), ("NOTICE", b""), ("extra", b"")]:
+            with zipfile.ZipFile(paths[0], "w") as archive:
+                for name, data in {**original, key: value}.items():
+                    archive.writestr(name, data)
+            with self.assertRaises(ValueError):
+                go_package.release_files(dist, self.tag, self.sha)
+        paths[0].unlink()
+        with self.assertRaisesRegex(ValueError, "both Go packages"):
+            go_package.release_files(dist, self.tag, self.sha)
+
     @patch("release.check_tag")
     @patch("release.github_release")
     @patch("release.subprocess.run")
     def test_publish_one_release_only_after_both_registries_match(self, run, lookup, check):
-        info = release.versions("v0.4.0")
+        info = release.versions("v0.5.0")
         files = [self.dir / name for name in ("a.whl", "b.whl", "c.whl", "d.whl", "s.tar.gz", "sdk.tgz")]
         for file in files:
             file.write_bytes(file.name.encode())
         pypi = {"urls": [{"filename": f.name, "digests": {"sha256": release.digest(f)}} for f in files[:-1]]}
         integrity = "sha512-" + base64.b64encode(hashlib.sha512(files[-1].read_bytes()).digest()).decode()
-        npm = {"versions": {"0.4.0": {"dist": {"integrity": integrity}}}, "dist-tags": {"latest": "0.4.0"}}
-        assets = [dict(name=p.name, state="uploaded", digest="sha256:" + release.digest(p)) for p in files]
+        npm = {"versions": {"0.5.0": {"dist": {"integrity": integrity}}}, "dist-tags": {"latest": "0.5.0"}}
+        go = self.go_files(info["tag"])
+        assets = [dict(name=p.name, state="uploaded", digest="sha256:" + release.digest(p))
+                  for p in files + go]
         draft = dict(assets=assets, draft=True, prerelease=False, published_at=None)
         complete = dict(draft, draft=False, published_at="2026-12-20")
         with patch("release.python_files", return_value=files[:-1]), \
                 patch("release.npm_file", return_value=files[-1]), patch("release.registry") as registry:
             for responses in ([None], [pypi, None], [pypi, dict(npm, **{"dist-tags": {}})],
-                              [pypi, dict(npm, versions={"0.4.0": {"dist": {"integrity": "bad"}}})]):
+                              [pypi, dict(npm, versions={"0.5.0": {"dist": {"integrity": "bad"}}})]):
                 registry.side_effect = responses
                 with self.assertRaises(ValueError):
-                    release.finalize(self.dir, self.dir, info, self.sha)
+                    release.finalize(self.dir, self.dir, go[0].parent, info, self.sha)
                 run.assert_not_called()
                 lookup.assert_not_called()
             # A manual npm upload has the exact integrity. Finalize twice without publishing again.
             registry.side_effect = [pypi, npm, pypi, npm]
             lookup.side_effect = [None, dict(draft, assets=[]), draft, complete, complete]
             for _ in range(2):
-                release.finalize(self.dir, self.dir, info, self.sha)
+                release.finalize(self.dir, self.dir, go[0].parent, info, self.sha)
             calls = [call.args[0] for call in run.call_args_list]
             self.assertEqual([cmd[2] for cmd in calls], ["create", "upload", "edit"])
             self.assertNotIn("--prerelease", calls[0])
-            self.assertIn("npm install @metricraft/sdk@0.4.0", calls[0][-1])
-            self.assertEqual(calls[1][4:], files)
+            self.assertIn("npm install @metricraft/sdk@0.5.0", calls[0][-1])
+            self.assertIn("go get github.com/NagareWorks/metricraft/go@v0.5.0", calls[0][-1])
+            self.assertEqual(calls[1][4:], files + go)
             self.assertIn("--draft=false", calls[2])
             check.assert_called_with(info["tag"], self.sha)
 
@@ -279,10 +323,10 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn("github.ref_type == 'tag'", block)
             self.assertIn("github.event_name == 'workflow_dispatch'", block)
             self.assertIn("needs.plan.outputs.live == 'true'", block)
-        self.assertEqual(workflow.count("run-id: ${{ needs.plan.outputs.build-run }}"), 2)
-        self.assertEqual(workflow.count("artifact-ids: ${{ needs.plan.outputs."), 2)
+        self.assertEqual(workflow.count("run-id: ${{ needs.plan.outputs.build-run }}"), 3)
+        self.assertEqual(workflow.count("artifact-ids: ${{ needs.plan.outputs."), 3)
         self.assertIn("needs.publish-npm.result == 'success'", workflow)
-        self.assertIn("scripts/release.py github dist sdk", workflow)
+        self.assertIn("scripts/release.py github dist sdk go-dist", workflow)
         self.assertIn('npm publish ./sdk/*.tgz', workflow)
         self.assertIn('--tag "$CHANNEL"', workflow)
         self.assertNotIn("npm stage", workflow)

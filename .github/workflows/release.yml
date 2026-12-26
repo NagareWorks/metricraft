@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'scripts/release.py'
+      - 'scripts/go_package.py'
       - 'scripts/tests/test_release.py'
   workflow_dispatch:
     inputs:
@@ -25,7 +26,7 @@ on:
       rehearsal-tag:
         description: Simulated version on a branch (ignored for tags)
         type: string
-        default: v0.4.0
+        default: v0.5.0
 
 permissions:
   contents: read
@@ -52,6 +53,7 @@ jobs:
       attempt: ${{ steps.plan.outputs.attempt }}
       python-ids: ${{ steps.plan.outputs.python_ids }}
       npm-id: ${{ steps.plan.outputs.npm_id }}
+      go-ids: ${{ steps.plan.outputs.go_ids }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -61,7 +63,7 @@ jobs:
         env:
           PUBLISH: ${{ inputs.publish || false }}
           TARGET: ${{ inputs.target || 'both' }}
-          REHEARSAL_TAG: ${{ inputs.rehearsal-tag || 'v0.4.0' }}
+          REHEARSAL_TAG: ${{ inputs.rehearsal-tag || 'v0.5.0' }}
           BUILD_RUN: ${{ inputs.build-run }}
           GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.token || '' }}
         run: python3 scripts/release.py plan
@@ -282,7 +284,14 @@ jobs:
       - *checkout
       - *python-files
       - *npm-file
-      - name: Verify both registries before publishing one release with six assets
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.build-run }}
+          artifact-ids: ${{ needs.plan.outputs.go-ids }}
+          path: go-dist
+          merge-multiple: true
+      - name: Verify both registries and both Go archives before publishing eight assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release.py github dist sdk
+        run: python3 scripts/release.py github dist sdk go-dist

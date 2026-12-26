@@ -6,7 +6,7 @@ for local search. There is no application backend or external search service.
 
 ## Work locally
 
-Use Node.js 24+, Python 3.11+ and Rust stable. The playground compiles the same
+Use Node.js 24+, Python 3.11+, Go 1.24+ and Rust stable. The playground compiles the same
 Rust core as the Python SDK into a browser-only WebAssembly module:
 
 ```sh
@@ -42,6 +42,9 @@ JavaScript SDK and does not add an execution engine to the Python package.
   The website does not keep separate copies of these Markdown sources.
 - Register pages and their navigation metadata in `src/data/navigation.mjs`.
   Add matching Chinese titles/descriptions in `src/data/navigation.zh.json`.
+- `scripts/go-api.go` reads exported declarations using the Go parser without
+  linking the native library. Maintain categories, translations and parameter
+  descriptions in `scripts/go-descriptions.mjs`. Generation checks coverage.
 - Explicit `/en/` and `/zh/` URLs determine the page language. Original URLs
   remain readable English fallbacks without JavaScript and redirect in the browser
   using a saved manual preference, otherwise the browser's primary language:

@@ -3,6 +3,7 @@ import Navigation from "../components/Navigation.astro";
 import {
   href as localizedHref,
   asset,
+  goRoot,
   sectionFor,
   repository,
 } from "../data/navigation.mjs";
@@ -144,6 +145,7 @@ const alternative = locale === "zh" ? "en" : "zh";
             <a
               href={href(item.slug)}
               data-sdk-python={item.id === "api" ? href(item.slug) : undefined}
+              data-sdk-go={item.id === "api" ? href(goRoot) : undefined}
               data-sdk-nav={
                 item.id === "api" ? href("reference/typescript") : undefined
               }
@@ -249,6 +251,7 @@ const alternative = locale === "zh" ? "en" : "zh";
             <a
               href={href(item.slug)}
               data-sdk-python={item.id === "api" ? href(item.slug) : undefined}
+              data-sdk-go={item.id === "api" ? href(goRoot) : undefined}
               data-sdk-nav={
                 item.id === "api" ? href("reference/typescript") : undefined
               }

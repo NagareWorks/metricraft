@@ -92,8 +92,51 @@ function checkSection(html, path, locale) {
   assert.equal(Boolean(neighbors), section === "guide", path);
   assert.equal(Boolean(sidebar), section !== "playground", path);
   if (!sidebar) return;
-  assert.ok(links(sidebar).includes(base + slug), path);
-  assert.equal(sidebar.match(/aria-current="page"/g)?.length, 1, path);
+  const installationGuide = slug === "guides/go/";
+  const active = installationGuide ? "install/" : slug;
+  assert.ok(links(sidebar).includes(base + active), path);
+  assert.equal(sidebar.match(/aria-current=/g)?.length, 1, path);
+  assert.ok(
+    sidebar.includes(
+      `href="${base + active}" aria-current="${installationGuide ? "location" : "page"}"`,
+    ),
+    path,
+  );
+  assert.ok(
+    !links(sidebar + (neighbors ?? "")).includes(base + "guides/go/"),
+    path,
+  );
+  if (section === "api") {
+    const sdk = slug.startsWith("reference/go/")
+      ? "go"
+      : slug.startsWith("reference/typescript/")
+        ? "typescript"
+        : "python";
+    const options = [
+      ...html.matchAll(/<option\b[^>]*data-sdk="([^"]+)"[^>]*>/g),
+    ];
+    assert.deepEqual(
+      options.map((m) => m[1]),
+      ["python", "typescript", "go"],
+      path,
+    );
+    assert.deepEqual(
+      options.filter((m) => m[0].includes("selected")).map((m) => m[1]),
+      [sdk],
+      path,
+    );
+    for (const [, value] of html.matchAll(
+      /<option\b[^>]*data-sdk="[^"]+"[^>]*value="([^"]+)"/g,
+    )) {
+      assert.ok(value.startsWith(base + "reference/"), value);
+      assert.ok(
+        existsSync(
+          new URL(locale + "/" + value.slice(base.length) + "index.html", dist),
+        ),
+        value,
+      );
+    }
+  }
   for (const link of links(sidebar + (neighbors ?? ""))) {
     assert.ok(link.startsWith(base) && link !== base + "playground/", link);
     assert.equal(link.startsWith(base + "reference/"), section === "api", link);
@@ -213,35 +256,62 @@ const api = (name) =>
   JSON.parse(
     readFileSync(new URL(`../.generated/${name}`, import.meta.url), "utf8"),
   );
-for (const locale of ["en", "zh"]) {
-  const groups = api("sdk." + locale + ".json");
-  const directory = read(locale + "/reference/typescript/index.html");
-  const categories = new Map();
-  for (const group of groups)
-    for (const method of group.methods) {
-      const { id, category, parameters } = method;
-      if (!categories.has(category))
-        categories.set(
-          category,
-          read(locale + "/reference/typescript/" + category + "/index.html"),
+for (const [sdk, prefix, count] of [
+  ["typescript", "sdk", 15],
+  ["go", "go", 9],
+]) {
+  for (const locale of ["en", "zh"]) {
+    const groups = api(prefix + "." + locale + ".json");
+    const root = locale + "/reference/" + sdk + "/";
+    const directory = read(root + "index.html");
+    const categories = new Map();
+    for (const group of groups)
+      for (const method of group.methods) {
+        const { id, category, parameters } = method;
+        if (!categories.has(category))
+          categories.set(category, read(root + category + "/index.html"));
+        const page = categories.get(category);
+        assert.ok(
+          directory.includes("/" + root + category + "/#" + id + '"'),
+          id,
         );
-      const page = categories.get(category);
-      assert.ok(
-        directory.includes(
-          "/reference/typescript/" + category + "/#" + id + '"',
-        ),
-        id,
-      );
-      const start = page.indexOf('id="' + id + '"');
-      assert.ok(start >= 0, id);
-      const entry = page.slice(start, page.indexOf("</details>", start));
-      assert.equal(
-        (entry.match(/scope="row"/g) ?? []).length,
-        parameters.length,
-        id,
-      );
-    }
-  assert.equal(categories.size, 15);
+        const start = page.indexOf('id="' + id + '"');
+        assert.ok(start >= 0, id);
+        const entry = page.slice(start, page.indexOf("</details>", start));
+        if (sdk === "go") {
+          assert.ok(
+            entry.includes(method.source + "#L" + method.line + '"'),
+            id,
+          );
+          if (locale === "zh")
+            assert.match(method.purpose, /[\u3400-\u9fff]/, id);
+          if (id === "go-builder-fill") {
+            assert.deepEqual(method.badges, []);
+            assert.match(
+              entry,
+              /PromQL.*Options\.BinaryFillModifiers.*MetricsQL/,
+            );
+          }
+          for (const badge of method.badges) {
+            const dialect = badge === "vm_only" ? "MetricsQL" : "PromQL";
+            assert.ok(
+              entry
+                .slice(0, entry.indexOf("</summary>"))
+                .includes(
+                  locale === "zh" ? "仅限 " + dialect : dialect + " only",
+                ),
+              id,
+            );
+          }
+        }
+        assert.equal(
+          (entry.match(/scope="row"/g) ?? []).length,
+          parameters.length,
+          id,
+        );
+      }
+    assert.equal(categories.size, count);
+  }
 }
 const englishApi = api("api.json"),
   chineseApi = api("api.zh.json");

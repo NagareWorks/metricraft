@@ -1,16 +1,22 @@
 import apiCategories from "./api-categories.json";
+import { categories as goCategories } from "../../scripts/go-descriptions.mjs";
 import chinese from "./navigation.zh.json";
 import { localizedPath, localizedSource } from "./locales.mjs";
 export const repository = "https://github.com/NagareWorks/metricraft";
 export const typescriptRoot = "reference/typescript";
 export const pythonRoot = "reference/api";
+export const goRoot = "reference/go";
+export const sdks = { python: "Python", typescript: "TypeScript", go: "Go" };
+export function apiRoot(sdk) {
+  if (sdk === "go") return goRoot;
+  return sdk === "typescript" ? typescriptRoot : pythonRoot;
+}
 export function sdkPage(slug, sdk) {
-  const ts = sdk === "typescript";
-  const root = ts ? typescriptRoot : pythonRoot;
-  if (slug === "reference/models" || slug === typescriptRoot + "/models")
-    return ts ? typescriptRoot + "/models" : "reference/models";
-  const category = slug.split("/")[2];
-  return category ? root + "/" + category : root;
+  const root = apiRoot(sdk);
+  const category = slug === "reference/models" ? "models" : slug.split("/")[2];
+  if (category === "models" && sdk === "python") return "reference/models";
+  const target = root + "/" + category;
+  return category && pages.some((p) => p.slug === target) ? target : root;
 }
 export const groups = [
   {
@@ -22,6 +28,14 @@ export const groups = [
         title: "Get the SDK",
         description:
           "Choose a language and package manager to install MetriCraft in your project.",
+      },
+      {
+        slug: "guides/go",
+        source: "docs/go.md",
+        title: "Install and use Go",
+        parent: "install",
+        description:
+          "Install the Go module and static library, edit a saved alert and prepare an HTTP request.",
       },
       {
         slug: "getting-started",
@@ -42,13 +56,6 @@ export const groups = [
   {
     title: "Work with the SDK",
     pages: [
-      {
-        slug: "guides/go",
-        source: "docs/go.md",
-        title: "Go SDK",
-        description:
-          "Install the Go module and static library, edit a saved alert and prepare an HTTP request.",
-      },
       {
         slug: "guides/building-queries",
         source: "docs/building-queries.md",
@@ -115,6 +122,31 @@ export const groups = [
         description:
           "Search by method name or choose a category to check parameters, defaults and return values.",
       },
+      {
+        slug: goRoot,
+        source: "docs/go-api.md",
+        title: "Go API",
+        description:
+          "Look up Go functions, types and methods for building, parsing and editing immutable queries.",
+        parent: pythonRoot,
+        sdk: "go",
+      },
+      ...apiCategories
+        .filter(({ id }) => Object.hasOwn(goCategories, id))
+        .map(({ id, title, description }) => ({
+          slug: goRoot + "/" + id,
+          source: "docs/go-api.md",
+          title: id === "diagnostics" ? "Search, edits & errors" : title,
+          description:
+            id === "diagnostics"
+              ? "Search the immutable tree, replace selected paths and inspect parse errors."
+              : id === "rollups"
+                ? "Calculate a per-second rate over a range of samples."
+                : description,
+          apiCategory: id,
+          sdk: "go",
+          parent: pythonRoot,
+        })),
       {
         slug: "reference/typescript",
         source: "docs/typescript.md",
@@ -225,7 +257,7 @@ export function localizedPage(page, locale = "en") {
   if (locale === "en") return page;
   const translation =
     chinese.pages[page.slug] ??
-    (page.slug.startsWith(typescriptRoot + "/")
+    (page.apiCategory && page.sdk
       ? chinese.pages[sdkPage(page.slug, "python")]
       : undefined);
   if (!translation) throw new Error(`Missing Chinese navigation: ${page.slug}`);
@@ -243,34 +275,33 @@ export function sectionFor(slug = "") {
   return isApiPage(slug) ? "api" : "guide";
 }
 
-export const guidePages = pages.filter(
-  (page) => sectionFor(page.slug) === "guide",
-);
+function isGuideLink(page) {
+  return sectionFor(page.slug) === "guide" && !page.parent;
+}
+export const guidePages = pages.filter(isGuideLink);
 
 export function sectionGroups(current = "", locale = "en") {
   const section = sectionFor(current);
   if (section === "api") {
-    const ts = current.startsWith(typescriptRoot);
-    const root = ts ? typescriptRoot : pythonRoot;
+    const sdk = pages.find((p) => p.slug === current)?.sdk ?? "python";
+    const root = apiRoot(sdk);
     const reference = pages
-      .filter(
-        (p) => isApiPage(p.slug) && p.slug.startsWith(typescriptRoot) === ts,
-      )
+      .filter((p) => isApiPage(p.slug) && (p.sdk ?? "python") === sdk)
       .map((p) => localizedPage(p, locale));
     const connection = [
       root + "/client",
       root + "/configuration",
-      ts ? root + "/models" : "reference/models",
+      sdk === "python" ? "reference/models" : root + "/models",
     ];
     return [
       {
-        title: ts ? "TypeScript API" : "Python API",
+        title: sdks[sdk] + " API",
         pages: reference
           .filter((p) => p.slug === root)
           .map((p) => ({ ...p, title: locale === "zh" ? "概览" : "Overview" })),
       },
       {
-        title: "QueryBuilder",
+        title: sdk === "go" ? "Builder & Query" : "QueryBuilder",
         pages: reference.filter(
           (p) => p.slug !== root && !connection.includes(p.slug),
         ),
@@ -279,14 +310,14 @@ export function sectionGroups(current = "", locale = "en") {
         title: locale === "zh" ? "客户端与数据类型" : "Client & types",
         pages: reference.filter((p) => connection.includes(p.slug)),
       },
-    ];
+    ].filter((group) => group.pages.length);
   }
   if (section !== "guide") return [];
   return groups
     .map((group) => ({
       title: locale === "zh" ? chinese.groups[group.title] : group.title,
       pages: group.pages
-        .filter((page) => sectionFor(page.slug) === "guide")
+        .filter(isGuideLink)
         .map((page) => localizedPage(page, locale)),
     }))
     .filter((group) => group.pages.length);

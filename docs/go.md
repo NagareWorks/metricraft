@@ -1,5 +1,7 @@
 # Go SDK
 
+[Go API reference](go-api.md) · [Edit a saved alert](#edit) · [Build a new query](#build)
+
 Raise an alert threshold from `100` to `200` and prepare a Prometheus request with Go’s `net/http`. The example runs offline.
 
 <a id="install"></a>

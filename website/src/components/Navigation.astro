@@ -1,5 +1,10 @@
 ---
-import { sectionGroups, href as localizedHref } from "../data/navigation.mjs";
+import {
+  pages,
+  sectionFor,
+  sectionGroups,
+  href as localizedHref,
+} from "../data/navigation.mjs";
 import { translator, type Locale } from "../data/translate";
 interface Props {
   current?: string;
@@ -7,6 +12,9 @@ interface Props {
 }
 const { current, locale = "en" } = Astro.props;
 const groups = sectionGroups(current, locale);
+const parent =
+  sectionFor(current) === "guide" &&
+  pages.find((page) => page.slug === current)?.parent;
 const t = translator(locale);
 ---
 
@@ -21,7 +29,13 @@ const t = translator(locale);
               <li>
                 <a
                   href={localizedHref(page.slug, locale)}
-                  aria-current={page.slug === current ? "page" : undefined}
+                  aria-current={
+                    page.slug === current
+                      ? "page"
+                      : page.slug === parent
+                        ? "location"
+                        : undefined
+                  }
                 >
                   {page.title}
                 </a>

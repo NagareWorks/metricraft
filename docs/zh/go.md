@@ -1,5 +1,7 @@
 # Go SDK
 
+[Go API 参考](go-api.md) · [修改已有告警](#edit) · [构建新查询](#build)
+
 把一条已有告警的阈值从 `100` 调到 `200`，再用 Go 的 `net/http` 准备 Prometheus 请求。示例可以离线运行。
 
 <a id="install"></a>

@@ -43,14 +43,19 @@ function restorePageSdk() {
 }
 window.addEventListener("pageshow", restorePageSdk);
 function updateSdkLinks() {
-  let typescript = false;
+  let sdk: string | null = null;
   try {
-    typescript = localStorage.getItem(sdkKey) === "typescript";
+    sdk = localStorage.getItem(sdkKey);
   } catch {}
   document
     .querySelectorAll<HTMLAnchorElement>("[data-sdk-nav]")
     .forEach((link) => {
-      link.href = typescript ? link.dataset.sdkNav! : link.dataset.sdkPython!;
+      link.href =
+        sdk === "go"
+          ? link.dataset.sdkGo!
+          : sdk === "typescript"
+            ? link.dataset.sdkNav!
+            : link.dataset.sdkPython!;
     });
 }
 updateSdkLinks();

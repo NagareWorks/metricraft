@@ -1,24 +1,25 @@
 ---
-import sdk from "../../.generated/sdk.en.json";
+import typescript from "../../.generated/sdk.en.json";
+import go from "../../.generated/go.en.json";
 import python from "../../.generated/api.json";
 
 import {
   href as localizedHref,
   localizedPage,
   pages,
-  pythonRoot,
-  typescriptRoot,
+  apiRoot,
 } from "../data/navigation.mjs";
 import { translator, type Locale } from "../data/translate";
 interface Props {
   locale?: Locale;
-  ts?: boolean;
+  sdk: "python" | "typescript" | "go";
 }
-const { locale = "en", ts = false } = Astro.props;
+const { locale = "en", sdk } = Astro.props;
+const methodsOnly = sdk === "python";
 const t = translator(locale);
 const href = (slug = "") => localizedHref(slug, locale);
-const api = ts ? sdk : python;
-const root = ts ? typescriptRoot : pythonRoot;
+const api = { go, typescript, python }[sdk];
+const root = apiRoot(sdk);
 const localizedCategories = pages
   .filter((page) => page.slug.startsWith(root + "/"))
   .map((page) => ({
@@ -32,17 +33,22 @@ const localizedCategories = pages
     <summary
       >{
         t(
-          ts
-            ? "Find a type, method or function"
-            : "Find a method across all categories",
+          methodsOnly
+            ? "Find a method across all categories"
+            : "Find a type, method or function",
         )
       }</summary
     >
     <div class="api-filter">
-      <label for="api-filter">{t(ts ? "Name" : "Method name")}</label><input
+      <label for="api-filter">{t(methodsOnly ? "Method name" : "Name")}</label
+      ><input
         type="search"
         id="api-filter"
-        placeholder={t("For example: count_gt_over_time")}
+        placeholder={t(
+          sdk === "go"
+            ? "For example: Query.ReplaceAt"
+            : "For example: count_gt_over_time",
+        )}
       /><p id="api-status" role="status"></p>
     </div>
     <div class="api-results">
@@ -55,7 +61,7 @@ const localizedCategories = pages
                 {cls.methods.map((method) => (
                   <li
                     data-api-entry
-                    data-filter={`${cls.name} ${method.name} ${method.category}`.toLowerCase()}
+                    data-filter={`${cls.name} ${method.name} ${cls.name}.${method.name} ${method.category} ${sdk === "go" ? method.parameters.map((p) => p.name).join(" ") : ""}`.toLowerCase()}
                   >
                     <a
                       id={method.id}
@@ -97,7 +103,7 @@ const localizedCategories = pages
                   cls.methods.filter((m) => m.category === category.id).length,
                 0,
               )}{" "}
-              {t(ts ? "entries" : "methods")}
+              {t(methodsOnly ? "methods" : "entries")}
             </small>
           </>
         </a>

@@ -2,6 +2,7 @@
 #define METRICRAFT_GO_H
 
 #include "metricraft.h"
+#include <stdbool.h>
 
 // mc_last_error reads thread-local state. A goroutine can move to a different
 // thread between cgo calls, so take the owned error before returning to Go.
@@ -36,6 +37,43 @@ static inline McExpr *go_replace(const McExpr *expr, const size_t *path, size_t 
                                  const McExpr *replacement, uint32_t mode,
                                  McBuildOptions opts, McError **err) {
     McExpr *p = mc_expr_replace_at(expr, path, n, replacement, mode, &opts);
+    if (!p) *err = mc_last_error();
+    return p;
+}
+
+static inline McExpr *go_compile(const McStep *steps, size_t count,
+                                 const uint8_t *data, size_t data_len,
+                                 const size_t *edges, size_t edge_count,
+                                 uint32_t mode, McBuildOptions opts,
+                                 bool keep, char **text, McError **err) {
+    McExpr *p = mc_expr_compile(steps, count, data, data_len, edges, edge_count,
+                                mode, &opts, text);
+    if (!p) *err = mc_last_error();
+    if (p && !keep) {
+        mc_expr_free(p);
+        return NULL;
+    }
+    return p;
+}
+
+static inline McExpr *go_batch(const McExpr *expr, const McReplacement *edits, size_t count,
+                               uint32_t mode, McBuildOptions opts, McError **err) {
+    McExpr *p = mc_expr_replace_many(expr, edits, count, mode, 0, &opts);
+    if (!p) *err = mc_last_error();
+    return p;
+}
+
+static inline char *go_find(const McExpr *expr, const char *kind, const char *value_type,
+                           const char *name, const size_t *within, size_t depth,
+                           uint32_t search, size_t work, size_t limit, McError **err) {
+    char *p = mc_expr_find(expr, kind, value_type, name, within, depth, search, work, limit);
+    if (!p) *err = mc_last_error();
+    return p;
+}
+
+static inline McExpr *go_resolve(const McExpr *expr, McBuildOptions opts,
+                                 size_t work, McError **err) {
+    McExpr *p = mc_expr_resolve_metricsql(expr, &opts, work);
     if (!p) *err = mc_last_error();
     return p;
 }

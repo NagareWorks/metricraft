@@ -1461,8 +1461,39 @@ async function transportChecks(cases: TimeCase[]) {
     pending.close();
   }
 }
+interface SharedQuery {
+  dialect: Dialect;
+  input: string;
+  output?: string;
+  error?: string;
+  start?: number;
+  end?: number;
+}
+
+function checkSharedQuery(session: Session, test: SharedQuery) {
+  let query: Query;
+  try {
+    query = session.parse(test.input);
+  } catch (e) {
+    check(
+      e instanceof ParseError &&
+        e.kind === test.error &&
+        e.start === test.start &&
+        e.end === test.end,
+      "unexpected rejection of " + test.input,
+    );
+    return;
+  }
+  try {
+    check(query.build() === test.output, "unexpected output for " + test.input);
+  } finally {
+    query.free();
+  }
+}
+
 export async function run(
   times: TimeCase[],
+  queries: SharedQuery[],
   prom?: string,
   vm?: string,
   time?: number,
@@ -1481,6 +1512,8 @@ export async function run(
   ] as const satisfies readonly Dialect[]) {
     const session: Session = await open(dialect);
     const other = await open(dialect);
+    for (const test of queries)
+      if (test.dialect === dialect) checkSharedQuery(session, test);
     await checkClientDialect(session, dialect);
     await inspection(session, other, dialect);
     const isVM = dialect === "metricsql";

@@ -1,0 +1,10 @@
+[
+  {"dialect":"promql","input":"sum(rate(requests_total[5m])) > 100","output":"(sum (rate(requests_total[5m])) > 100)"},
+  {"dialect":"promql","input":"up{job=\"中文\"} ☃","error":"syntax","start":17,"end":20},
+  {"dialect":"promql","input":"up default 0","error":"syntax","start":3,"end":10},
+  {"dialect":"promql","input":"limitk(2,up)","error":"validation","start":0,"end":12},
+  {"dialect":"metricsql","input":"WITH (x=up) x + x","output":"WITH (x = up) ((x + x))"},
+  {"dialect":"metricsql","input":"up default 0","output":"(up default 0)"},
+  {"dialect":"metricsql","input":"histogram_count(up)","error":"dialect","start":0,"end":19},
+  {"dialect":"metricsql","input":"bad_func(up)","error":"validation","start":0,"end":12}
+]

@@ -35,6 +35,7 @@ def proxy(directory):
         {"Version": VERSION, "Time": "2026-01-01T00:00:00Z"}), encoding="ascii")
     shutil.copyfile(ROOT / "go.mod", target / f"{VERSION}.mod")
     with zipfile.ZipFile(target / f"{VERSION}.zip", "w") as archive:
+        archive.write(ROOT / "go/testdata/queries.json", f"{MODULE}@{VERSION}/go/testdata/queries.json")
         for path in [ROOT / "go.mod", ROOT / "LICENSE",
                      *sorted((ROOT / "crates/metricraft-ffi/include").glob("*")),
                      *sorted((ROOT / "go").glob("*"))]:

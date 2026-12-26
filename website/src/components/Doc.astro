@@ -8,6 +8,8 @@ import Installer from "./Installer.astro";
 import Playground from "../components/Playground.astro";
 import {
   guidePages,
+  sdks,
+  apiRoot,
   sdkPage,
   sectionFor,
   localizedPage,
@@ -18,16 +20,19 @@ import { translator, type Locale } from "../data/translate";
 const { page, legacy = false } = Astro.props;
 const locale = Astro.props.locale as Locale;
 const t = translator(locale);
-const ts = page.sdk === "typescript";
-const generated = ts && !!page.apiCategory;
+const sdk = page.sdk ?? "python";
+const generated = !!page.sdk && !!page.apiCategory;
 const href = (slug = "") => localizedHref(slug, locale);
 const entry = await getEntry("docs", page.source.replace(/\.md$/, ""));
 if (!entry) throw new Error(`Missing documentation: ${page.source}`);
 const { Content, headings } = await render(entry);
 const toc = headings.filter((heading) => heading.depth === 2);
 const section = sectionFor(page.slug);
-const index = guidePages.findIndex((p) => p.slug === page.slug);
-const previous = index > 0 && localizedPage(guidePages[index - 1], locale);
+const parent = section === "guide" && page.parent;
+const index = guidePages.findIndex((p) => p.slug === (parent || page.slug));
+const previous = parent
+  ? localizedPage(guidePages[index], locale)
+  : index > 0 && localizedPage(guidePages[index - 1], locale);
 const next =
   index >= 0 &&
   guidePages[index + 1] &&
@@ -76,20 +81,15 @@ const next =
               {t("SDK language")}
               <select id="sdk-language">
                 <>
-                  <option
-                    data-sdk="python"
-                    value={href(sdkPage(page.slug, "python"))}
-                    selected={!ts}
-                  >
-                    Python
-                  </option>
-                  <option
-                    data-sdk="typescript"
-                    value={href(sdkPage(page.slug, "typescript"))}
-                    selected={ts}
-                  >
-                    TypeScript
-                  </option>
+                  {Object.entries(sdks).map(([id, name]) => (
+                    <option
+                      data-sdk={id}
+                      value={href(sdkPage(page.slug, id))}
+                      selected={sdk === id}
+                    >
+                      {name}
+                    </option>
+                  ))}
                 </>
               </select>
             </label>
@@ -100,14 +100,13 @@ const next =
           <p class="doc-intro">{page.description}</p>
           <div class="prose">
             {page.slug === "install" && <Installer locale={locale} />}
-            {(page.slug === "reference/api" ||
-              page.slug === "reference/typescript") && (
-              <ApiDirectory ts={ts} locale={locale} />
+            {page.slug === apiRoot(sdk) && (
+              <ApiDirectory sdk={sdk} locale={locale} />
             )}
             {!generated && <Content />}
             {"apiCategory" in page && (
               <ApiIndex
-                ts={ts}
+                sdk={sdk}
                 category={page.apiCategory as string}
                 locale={locale}
               />

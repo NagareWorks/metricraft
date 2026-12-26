@@ -16,7 +16,7 @@
       "请求速率只用写一次。用它画图，再加一个阈值做告警。"
     ],
     "guides/go": [
-      "Go SDK",
+      "安装和使用 Go",
       "安装 Go 模块和静态库，修改已有告警，再用应用自己的 HTTP 客户端准备请求。"
     ],
     "guides/building-queries": [
@@ -46,6 +46,18 @@
     "examples/saved-queries": [
       "保存和读取查询",
       "把查询保存到 SQLite，需要时再读出来。"
+    ],
+    "reference/go": [
+      "Go API",
+      "查找用于构建、解析和编辑不可变查询的 Go 函数、类型和方法。"
+    ],
+    "reference/go/diagnostics": [
+      "查找、编辑与错误",
+      "查找表达式，按路径修改查询，定位解析错误。"
+    ],
+    "reference/go/rollups": [
+      "时间窗口计算",
+      "用时间窗口内的样本计算每秒增长速率。"
     ],
     "reference/typescript": [
       "TypeScript API",

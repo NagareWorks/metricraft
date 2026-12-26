@@ -1,20 +1,25 @@
 ---
-import sdk from "../../.generated/sdk.en.json";
+import typescript from "../../.generated/sdk.en.json";
 import sdkZh from "../../.generated/sdk.zh.json";
+import go from "../../.generated/go.en.json";
+import goZh from "../../.generated/go.zh.json";
 import api from "../../.generated/api.json";
 import chineseApi from "../../.generated/api.zh.json";
 import { repository } from "../data/navigation.mjs";
 import { translator, type Locale } from "../data/translate";
 interface Props {
   category: string;
-  ts?: boolean;
+  sdk: "python" | "typescript" | "go";
   locale?: Locale;
 }
-const { category, locale = "en", ts = false } = Astro.props;
+const { category, locale = "en", sdk } = Astro.props;
+const methodsOnly = sdk === "python";
 const t = translator(locale);
-const classes = (
-  ts ? (locale === "zh" ? sdkZh : sdk) : locale === "zh" ? chineseApi : api
-)
+const classes = {
+  python: locale === "zh" ? chineseApi : api,
+  typescript: locale === "zh" ? sdkZh : typescript,
+  go: locale === "zh" ? goZh : go,
+}[sdk]
   .map((cls) => ({
     ...cls,
     methods: cls.methods.filter((method) => method.category === category),
@@ -24,7 +29,7 @@ const signature = (
   cls: string,
   method: { name: string; signature: string; badges: string[] },
 ) => {
-  if (ts) return method.signature;
+  if (!methodsOnly) return method.signature;
   if (method.badges.includes("property")) return `${cls}.${method.name}`;
   return `${cls}.${method.signature}`
     .replace(`${cls}.__init__`, cls)
@@ -33,10 +38,12 @@ const signature = (
 ---
 
 <section id="api-methods" class="api-reference">
-  <h2>{t(ts ? "Types and methods" : "Methods and parameters")}</h2>
+  <h2>{t(methodsOnly ? "Methods and parameters" : "Types and methods")}</h2>
   <div class="api-filter">
     <label for="api-filter"
-      >{t(ts ? "Search types and methods" : "Find on this page")}</label
+      >{
+        t(methodsOnly ? "Find on this page" : "Search types and methods")
+      }</label
     ><input
       id="api-filter"
       type="search"
@@ -59,7 +66,7 @@ const signature = (
             class="api-method"
             id={method.id}
             data-api-entry
-            data-filter={`${cls.name} ${method.name} ${method.purpose} ${method.parameters.map((p) => p.name).join(" ")} ${method.badges.join(" ")}`.toLowerCase()}
+            data-filter={`${cls.name} ${method.name} ${cls.name}.${method.name} ${method.purpose} ${method.parameters.map((p) => p.name).join(" ")} ${method.badges.join(" ")}`.toLowerCase()}
           >
             <summary>
               <span>
@@ -120,14 +127,21 @@ const signature = (
                           <th scope="row">
                             <code>{p.display}</code>
                             <span class="api-type">{p.type}</span>
-                            <span class="api-default">
-                              {p.default !== null
-                                ? `${t("Default:")} ${p.default}`
-                                : p.display.startsWith("*") ||
-                                    p.display.startsWith("...")
-                                  ? t("Variadic")
-                                  : t("Required")}
-                            </span>
+                            {!(
+                              sdk === "go" &&
+                              "fields" in method &&
+                              method.fields
+                            ) && (
+                              <span class="api-default">
+                                {p.default !== null
+                                  ? `${t("Default:")} ${p.default}`
+                                  : p.display.startsWith("*") ||
+                                      p.display.startsWith("...") ||
+                                      p.type.startsWith("...")
+                                    ? t("Variadic")
+                                    : t("Required")}
+                              </span>
+                            )}
                           </th>
                           <td>{p.description}</td>
                         </tr>
@@ -149,7 +163,7 @@ const signature = (
                   <pre
                     data-copy-plain
                     set:text={
-                      ts
+                      !methodsOnly
                         ? method.example
                         : `from metricraft import QueryBuilder as Q\n\n${method.example}`
                     }
@@ -163,7 +177,9 @@ const signature = (
                   {t("View declaration ↗")}
                 </a>
                 <a href={`#${method.id}`}>
-                  {t(ts ? "Link to this entry" : "Link to this method")}
+                  {t(
+                    methodsOnly ? "Link to this method" : "Link to this entry",
+                  )}
                 </a>
               </div>
             </div>

@@ -59,7 +59,7 @@
   color: var(--ink);
   background: var(--soft);
 }
-.nav-group a[aria-current="page"] {
+.nav-group a[aria-current] {
   background: var(--soft);
   color: var(--accent);
   font-weight: 700;

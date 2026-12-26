@@ -69,6 +69,7 @@
   "Find a method across all categories": "跨分类查找方法",
   "Method name": "方法名",
   "For example: count_gt_over_time": "例如：count_gt_over_time",
+  "For example: Query.ReplaceAt": "例如 Query.ReplaceAt",
   "vm only": "仅限 MetricsQL",
   "prom only": "仅限 PromQL",
   "prom experimental": "Prometheus 实验功能",

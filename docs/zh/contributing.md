@@ -82,7 +82,7 @@ python scripts/check_python_typing.py /path/to/metricraft.whl
 
 ## 文档网站
 
-英文 Markdown 位于 `docs/`，中文位于 `docs/zh/`，均由 `website/` 中的自定义 Astro 网站直接读取。使用 Node.js 24+、Python 3.11+，在 `website/` 运行 `npm ci`、`npm run check`、`npm run build`。构建从源码生成双语 API 参考，建立按语言区分的本地搜索索引，并检查链接、章节锚点与资源。CI 将这些检查纳入 `required-checks`。
+英文 Markdown 位于 `docs/`，中文位于 `docs/zh/`，均由 `website/` 中的自定义 Astro 网站直接读取。使用 Node.js 24+、Python 3.11+ 和 Go 1.24+，在 `website/` 运行 `npm ci`、`npm run check`、`npm run build`。构建从源码生成双语 API 参考，建立按语言区分的本地搜索索引，并检查链接、章节锚点与资源。CI 将这些检查纳入 `required-checks`。
 
 中英文页面使用相同章节锚点，切换语言时保留当前位置。新增页面与 API 说明时，应同步维护两种语言。预览与维护方法见[网站指南](../../website/README.md)。
 

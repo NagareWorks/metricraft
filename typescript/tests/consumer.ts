@@ -1009,10 +1009,28 @@ async function clientChecks(
   time: number,
   root: Query,
   scalar: Query,
+  times: TimeCase[],
 ) {
   const url = new URL(endpoint).origin;
   const client = createClient({ dialect, url });
   try {
+    for (const test of times) {
+      // Prometheus also has wire-only cases outside its int64 nanosecond grid.
+      if (test.dialect !== dialect || Math.abs(Number(test.start)) > 9223372036)
+        continue;
+      const end = test.end;
+      const startMs = Math.round(Number(test.start) * 1000);
+      const { data } = await client.queryRange("vector(1)", undefined, end);
+      check(
+        data.resultType === "matrix" &&
+          data.result.length === 1 &&
+          data.result[0].values?.length === 61 &&
+          data.result[0].values.every(
+            ([t], i) => t === (startMs + i * 60000) / 1000,
+          ),
+        "early epoch window " + end,
+      );
+    }
     const { data } = await client.query(scalar, new Date(time * 1000));
     if (dialect === "promql") {
       check(
@@ -1060,6 +1078,16 @@ async function clientChecks(
             result.data.result[0].values?.length === 61 &&
             result.data.result[0].values[0][0] === time - 3600,
           "default start for " + end,
+        );
+      }
+      for (const [start, end] of [
+        ["2023-11-14T22:13:20.002Z", 1700000000.002],
+        [1700000000.011, "2023-11-14T22:13:20.011Z"],
+      ] as const) {
+        const { data } = await client.queryRange("vector(1)", start, end);
+        check(
+          data.resultType === "matrix" && data.result[0].values?.length === 1,
+          "equal bounds in mixed timestamp formats",
         );
       }
       const mixed = await client.queryRange(
@@ -1186,31 +1214,85 @@ async function responseBudgetChecks(url: string) {
   }
 }
 
-async function transportChecks() {
-  for (const [dialect, end, expected] of [
-    ["promql", "2300-01-01T00:00:00Z", "10413788400"],
-    ["promql", "-12000000000", "-12000003600"],
-    ["metricsql", 7200, "3600.0"],
-    ["metricsql", 3601.25, "1.250"],
-    ["promql", 9500000000, "9499996400"],
-    ["metricsql", "1700000000000000", "1699996400"],
-  ] as const) {
+interface TimeCase {
+  dialect: Dialect;
+  time: string | number;
+  wire: string;
+  end: string | number;
+  until: string;
+  start: string;
+}
+
+async function checkClientDialect(session: Session, source: Dialect) {
+  const query = session.parse(
+    source === "metricsql" ? "up default 0" : "histogram_count(up)",
+  );
+  const text = query.build();
+  const requests: URLSearchParams[] = [];
+  const client = createClient({
+    url: "https://example.invalid",
+    dialect: source === "metricsql" ? "promql" : "metricsql",
+    fetch: async (input) => {
+      const url = new URL(String(input));
+      requests.push(url.searchParams);
+      const data = url.pathname.endsWith("/series")
+        ? []
+        : { resultType: "vector", result: [] };
+      return Response.json({ status: "success", data });
+    },
+  });
+  try {
+    // Live handles render in the source session. Saved text passes through verbatim.
+    await client.query(query);
+    await client.series([query, " up "]);
+    await client.query(" " + text);
+    check(requests[0].get("query") === text, "session dialect");
+    const selectors = requests[1].getAll("match[]");
+    check(selectors[0] === text && selectors[1] === " up ", "selectors");
+    check(requests[2].get("query") === " " + text, "saved text");
+  } finally {
+    client.close();
+    query.free();
+  }
+}
+
+async function transportChecks(cases: TimeCase[]) {
+  const prom = createClient({
+    dialect: "promql",
+    url: "https://example.invalid",
+    fetch: async () => {
+      throw new Error("Reversed Prometheus bounds reached HTTP");
+    },
+  });
+  try {
+    await prom.queryRange("up", "2024-01-01T00:00:00.0015Z", 1704067200.0009).then(
+      () => { throw new Error("Reversed Prometheus bounds accepted"); },
+      (e) => check(e instanceof RangeError, String(e)),
+    );
+  } finally {
+    prom.close();
+  }
+  for (const { dialect, time, wire, end, until, start } of cases) {
     const probe = createClient({
       url: "https://example.invalid",
       dialect,
       fetch: async (input) => {
-        check(
-          new URL(String(input)).searchParams.get("start") === expected,
-          "derived seconds " + end,
-        );
-        return Response.json({
-          status: "success",
-          data: { resultType: "matrix", result: [] },
-        });
+        const { pathname, searchParams: p } = new URL(String(input));
+        const metadata = pathname.endsWith("/labels");
+        if (pathname.endsWith("/query")) {
+          check(p.get("time") === wire, "instant " + time);
+        } else {
+          check(p.get("start") === (metadata ? wire : start), "start " + end);
+          check(p.get("end") === until, "end " + end);
+        }
+        const data = metadata ? [] : { resultType: "matrix", result: [] };
+        return Response.json({ status: "success", data });
       },
     });
     try {
+      await probe.query("up", time);
       await probe.queryRange("up", undefined, end);
+      await probe.labels(undefined, { start: time, end });
     } finally {
       probe.close();
     }
@@ -1380,6 +1462,7 @@ async function transportChecks() {
   }
 }
 export async function run(
+  times: TimeCase[],
   prom?: string,
   vm?: string,
   time?: number,
@@ -1398,6 +1481,7 @@ export async function run(
   ] as const satisfies readonly Dialect[]) {
     const session: Session = await open(dialect);
     const other = await open(dialect);
+    await checkClientDialect(session, dialect);
     await inspection(session, other, dialect);
     const isVM = dialect === "metricsql";
     const sum = 'sum by (job) (mc_temperature{job="api"})';
@@ -1473,12 +1557,12 @@ export async function run(
     rejects(() => root.replaceMany(edits));
     check(edited.build() === text, "free invalidated output");
     if (!isVM) {
-      await transportChecks();
+      await transportChecks(times);
       await insertChecks();
     }
     const endpoint = isVM ? vm : prom;
     if (endpoint && time !== undefined) {
-      await clientChecks(endpoint, dialect, time, root, floor);
+      await clientChecks(endpoint, dialect, time, root, floor, times);
       await metadataChecks(endpoint, dialect, time, session, isolated);
     }
     if (endpoint) {

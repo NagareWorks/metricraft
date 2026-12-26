@@ -22,6 +22,18 @@ async def check(config, mode, end, labels):
         for name, value in labels.items():
             assert client.label_values(name, match="mc_label_values").values == [value], name
     async with DatabaseClient(config) as client:
+        for stamp, expected in ((2024, 2024), (1.25, 1.25), (0.0009, 0.001)):
+            instant = client.query("vector(1)", time=stamp)
+            assert instant.result[0]["value"][0] == expected
+        cases = Path(__file__).resolve().parents[1] / "tests/conformance/client_times.json"
+        for case in json.loads(cases.read_text(encoding="utf-8")):
+            # Skip Prometheus wire-only cases outside its int64 nanosecond grid.
+            if case["dialect"] != mode or abs(float(case["start"])) > 9223372036:
+                continue
+            start_ms = round(float(case["start"]) * 1000)
+            history = await client.query_range_async("vector(1)", end=case["end"], step="1m")
+            assert [t for t, _ in history.result[0]["values"]] == [
+                (start_ms + i * 60000) / 1000 for i in range(61)], case
         assert float((await client.query_async(saved, time=end)).result[0]["value"][1]) == 4
         for name, value in labels.items():
             result = await client.label_values_async(name, match="mc_label_values")

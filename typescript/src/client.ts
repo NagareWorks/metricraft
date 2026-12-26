@@ -244,17 +244,53 @@ function timestamp(value: Timestamp) {
 // Compute bounds from wire values without applying the browser's time zone.
 // VM v1.158.0 lib/timeutil/time.go scales integer epochs by int64 nanosecond
 // capacity. A bare four-digit string is a calendar year on that server.
-function absolute(time: string, dialect: Dialect) {
-  const n = Number(time);
-  if (Number.isFinite(n)) {
-    if (dialect === "promql") return n;
-    if (n < 0 || /^\d{4}$/.test(time)) return NaN;
-    if (n < 9223372037) return n;
-    if (n < 9223372036855) return n / 1e3;
-    return n < 9223372036854776 ? n / 1e6 : n / 1e9;
+function vmEpochNanos(text: string) {
+  const parts = /^\+?(\d+)(?:\.(\d*))?(?:e\+?(\d+))?$/i.exec(text);
+  if (!parts || text.length === 4) return NaN;
+  const fraction = parts[2] ?? "";
+  const digits = (parts[1] + fraction).replace(/^0+/, "");
+  if (!digits) return 0;
+  const point = digits.length - fraction.length + Number(parts[3] ?? 0);
+  if (point > 19) return NaN;
+  if (point <= -9) return 0;
+  // Compare the integer part exactly. The microsecond cutoff exceeds 2^53.
+  const whole =
+    point > 0 ? BigInt(digits.slice(0, point).padEnd(point, "0")) : 0n;
+  const places =
+    whole <= 9223372036n ? 9 :
+    whole <= 9223372036854n ? 6 :
+    whole <= 9223372036854775n ? 3 : 0;
+  const end = point + places;
+  const nanos = BigInt(digits.slice(0, end).padEnd(end, "0"));
+  return nanos <= 9223372036854775807n ? Number(nanos) : NaN;
+}
+// Prometheus validates ISO bounds before converting to evaluation milliseconds.
+// VM rounds to milliseconds before both validation and evaluation.
+function absoluteNanos(text: string, dialect: Dialect): bigint | undefined {
+  const seconds = Number(text);
+  let vmNanos: number;
+  if (!Number.isFinite(seconds)) {
+    if (dialect === "metricsql")
+      text = text.replace(/^(\d{4}-\d\d-\d\d)(Z|[+-]\d\d:\d\d)$/, "$1T00:00:00$2");
+    if (!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(text)) return;
+    const fraction = /[.,](\d+)/.exec(text);
+    const whole = Date.parse(text.replace(/[.,]\d+/, ""));
+    if (!Number.isFinite(whole)) return;
+    const nanos = BigInt((fraction?.[1] ?? "").slice(0, 9).padEnd(9, "0"));
+    const total = BigInt(whole) * 1000000n + nanos;
+    if (dialect === "promql") return total;
+    if (total > 9223372036854775807n || total < 0n) return;
+    vmNanos = Number(total);
+  } else if (dialect === "promql") {
+    // Prometheus parseTime splits float64 seconds and rounds ties away from zero.
+    const whole = Math.trunc(seconds);
+    const part = Math.round(Math.abs(seconds - whole) * 1000);
+    return (BigInt(whole) * 1000n + BigInt(Math.sign(seconds) * part)) * 1000000n;
+  } else {
+    vmNanos = vmEpochNanos(text);
   }
-  if (!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(time)) return NaN;
-  return Date.parse(time) / 1000;
+  if (!Number.isFinite(vmNanos)) return;
+  return BigInt(Math.min(Math.round(vmNanos / 1e6), 9223372036854)) * 1000000n;
 }
 function encodeSeconds(text: string, dialect: Dialect) {
   if (dialect !== "metricsql") return text;
@@ -264,7 +300,9 @@ function encodeSeconds(text: string, dialect: Dialect) {
     throw new RangeError(
       "Timestamp outside VictoriaMetrics Unix seconds range",
     );
-  if (seconds < 0.001) return "0";
+  // Leave millisecond rounding to VM. Avoid negative exponents for tiny
+  // values that JavaScript prints as 1e-7 and VM can mistake for a date.
+  if (seconds < 1e-6) return "0";
   // VM tries to parse any four characters (even 1.25) as a calendar year.
   if (text.length === 4) return text + (text.includes(".") ? "0" : ".0");
   return text;
@@ -693,15 +731,19 @@ export function createClient(config: ClientConfig): DatabaseClient {
       options = {},
     ) {
       const until = wireTime(end, dialect);
-      const t = absolute(until, dialect);
-      if (start === undefined && !Number.isFinite(t))
-        throw new RangeError("Specify start for a relative or ambiguous end");
-      const from =
-        start === undefined
-          ? encodeSeconds(String(t - 3600), dialect)
-          : wireTime(start, dialect);
-      if (absolute(from, dialect) > t)
-        throw new RangeError("Start exceeds end");
+      const endNs = absoluteNanos(until, dialect);
+      let from: string;
+      if (start === undefined) {
+        if (endNs === undefined)
+          throw new RangeError("Specify start for a relative or ambiguous end");
+        const startMs = Number(endNs / 1000000n - 3600000n);
+        from = encodeSeconds(String(startMs / 1000), dialect);
+      } else {
+        from = wireTime(start, dialect);
+        const startNs = absoluteNanos(from, dialect);
+        if (startNs !== undefined && endNs !== undefined && startNs > endNs)
+          throw new RangeError("Start exceeds end");
+      }
       return read(query, true, { start: from, end: until }, options);
     },
     isClosed() {

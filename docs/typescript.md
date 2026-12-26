@@ -13,6 +13,8 @@
 | `instantQuery()` and `queryRange()` | Send one request to an explicit endpoint. |
 | `createClient()` | Reuse connection settings for queries, metadata and writes. Close the client when finished. |
 
+Choose the same dialect for `open()` and `createClient()`. For queries and metadata, a live `Query` renders in its original session. The client sends that text even if the target uses the other dialect. For example, a MetricsQL handle for `up default 0` reaches a Prometheus server unchanged and can fail there. Saved strings also pass through unchanged. To check a rule for another backend, parse it in a session for that backend first.
+
 ## How to read a call
 
 A method such as `.rate("5m")` is part of the SDK. For a query-language function such as `increase`, use `Q.function("increase", metric.range("5m"))`. For an aggregation such as `topk`, use `Q.aggregate("topk", 5, metric)`. The tables show the argument order for each operation. `?` marks an optional argument and `...` means separate positional arguments. The session checks types, dialect and enabled features at compile time. See [language support](language-support.md).

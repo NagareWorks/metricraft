@@ -28,6 +28,8 @@ cluster = VMClusterConfig(
 
 连接单机版 VictoriaMetrics 时，把下面的 `prometheus` 换成 `single`。集群版用 `cluster`，客户端会在查询和写入路径中加上租户信息。只有 `VMClusterConfig` 允许在单次请求中覆盖 `account_id`。客户端提供的 VictoriaMetrics 写入方法不能用于 Prometheus。
 
+查询或读取元数据时，如果传入 Python 的 `QueryBuilder`，客户端会按后端方言构建表达式。向 Prometheus 传入 MetricsQL 专有的 `up default 0`，或向 VictoriaMetrics 传入 PromQL 专有的 `histogram_count(up)`，都会在发送请求前报错。两个 SDK 都会原样发送已保存的字符串。[TypeScript 客户端](typescript.md) 按查询句柄所属会话的方言生成文本。
+
 <a id="instant-and-range-queries"></a>
 
 ## 查看当前值，或画一小时的曲线
@@ -47,6 +49,10 @@ with DatabaseClient(prometheus) as client:
 ```
 
 `True True` 表示两次调用都成功了。成功的查询也可能没有数据。遇到空结果，先检查时间范围、指标名和标签值。复盘故障时，用 Unix 时间戳或 RFC 3339 字符串固定起止时间。VictoriaMetrics 还接受相对时间。
+
+即时查询、范围查询和元数据请求中的数字时间使用 Unix 秒，大于 `1e10` 时按毫秒处理。在 VictoriaMetrics 中，`time=2024` 表示 Unix 纪元起点后的第 2024 秒，`time="2024"` 表示 2024 年年初。相对时间请传字符串。VictoriaMetrics 的数字时间戳换算成秒后应在 `0` 到 `9223372036.854` 之间。
+
+省略 `start` 时，默认查询 `end` 之前的一小时。如果 VictoriaMetrics 的结束时间是 `"now-1h"` 或 `"2024"` 这类相对时间或有歧义的字符串，请同时指定起止时间。例如，`start="now-2h", end="now-1h"` 会查询两小时前到一小时前的数据。
 
 ```mermaid
 flowchart TB

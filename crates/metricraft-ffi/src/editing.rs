@@ -146,7 +146,7 @@ pub unsafe extern "C" fn mc_expr_replace_at(
     .unwrap_or(ptr::null_mut())
 }
 
-fn build_options(input: McBuildOptions) -> Result<BuildOptions, String> {
+pub(crate) fn build_options(input: McBuildOptions) -> Result<BuildOptions, String> {
     if input.flags & !31 != 0 {
         return Err("unknown build option flags".into());
     }

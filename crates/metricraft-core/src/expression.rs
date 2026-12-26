@@ -10,12 +10,16 @@ mod functions;
 mod literals;
 mod operators;
 mod parser;
+mod plan;
 mod render;
+mod search;
 mod selector;
 mod syntax;
 mod templates;
 pub use parser::{ParseError, ParseErrorKind, ParseOptions};
+pub use plan::Step;
 pub use render::{BuildLimits, BuildOptions, Complexity};
+pub use search::{Filter, Search};
 use selector::Selector;
 use syntax::Extra;
 

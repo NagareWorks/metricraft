@@ -45,7 +45,7 @@ pub struct BuildOptions {
     /// The caller's Prometheus server must enable promql-experimental-functions.
     pub experimental_functions: bool,
     /// Legacy bits 1 (duration expressions) and 2 (extended ranges) are no-ops.
-    /// 3: binary fill, 4: unquoted UTF-8 names (parsing; rendering quotes names).
+    /// 3: binary fill, 4: legacy unquoted UTF-8 name opt-in (also a no-op).
     pub syntax_features: u32,
 }
 

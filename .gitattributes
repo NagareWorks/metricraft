@@ -1,2 +1,3 @@
 # Keep the website formatter consistent across Windows and Unix checkouts.
 website/** text eol=lf
+*.go text eol=lf

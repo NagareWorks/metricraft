@@ -162,6 +162,67 @@ jobs:
           path: website/dist
           retention-days: 7
 
+  go-sdk:
+    name: Go SDK (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-amd64
+          - runner: windows-2022
+            target: x86_64-pc-windows-gnu
+            platform: windows-amd64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: '1'
+      CC: gcc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.3'
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-${{ matrix.target }}
+      - name: Build the Rust static archive for the cgo linker
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo build --release --locked --target "$TARGET" -p metricraft-ffi
+          python - <<'PY' >> "$GITHUB_ENV"
+          import os
+          from pathlib import Path
+          library = Path.cwd() / "target" / os.environ["TARGET"] / "release"
+          print("CGO_LDFLAGS=-L" + library.as_posix())
+          PY
+      - name: Check immutable handles and concurrent use
+        run: |
+          test -z "$(gofmt -l go crates/metricraft-ffi/include)"
+          go vet ./go/...
+          go test -count=1 ./go/...
+          go test -race -count=3 ./go/...
+      - name: Install the Go module and exercise the archive outside the checkout
+        run: |
+          python scripts/check_go_package.py target/${{ matrix.target }}/release/libmetricraft_ffi.a
+      - uses: actions/upload-artifact@v6
+        with:
+          name: metricraft-go-${{ matrix.platform }}
+          path: target/${{ matrix.target }}/release/libmetricraft_ffi.a
+          if-no-files-found: error
+          retention-days: 14
+
   packages:
     needs: [format-and-tooling, python, conformance]
     uses: ./.github/workflows/packages.yml
@@ -169,7 +230,7 @@ jobs:
       release-tag: ${{ inputs.release-tag }}
 
   required-checks:
-    needs: [format-and-tooling, python, conformance, packages, documentation]
+    needs: [format-and-tooling, python, conformance, packages, documentation, go-sdk]
     if: always()
     runs-on: ubuntu-22.04
     timeout-minutes: 5

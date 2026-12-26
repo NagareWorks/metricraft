@@ -28,6 +28,8 @@ cluster = VMClusterConfig(
 
 Pass `single` instead of `prometheus` for single-node VictoriaMetrics. For a cluster, use `cluster`. The client adds the tenant to the query and insert paths. Only `VMClusterConfig` lets you override `account_id` on a request. The client’s VictoriaMetrics write methods require VictoriaMetrics.
 
+When you pass a Python `QueryBuilder` to a query or metadata method, the client builds it for the configured backend. A MetricsQL-only expression such as `up default 0` fails before a Prometheus request. A PromQL-only expression such as `histogram_count(up)` fails before a VictoriaMetrics request. Both clients send saved strings unchanged. The [TypeScript client](typescript.md) renders live handles using their session's dialect.
+
 <a id="instant-and-range-queries"></a>
 
 ## Check the latest value or plot an hour
@@ -47,6 +49,10 @@ with DatabaseClient(prometheus) as client:
 ```
 
 `True True` means both calls succeeded. Either result can still be empty. Check your time range, metric name and label values before investigating the network. For repeatable results, use Unix timestamps or RFC 3339 strings. VictoriaMetrics also accepts relative times.
+
+For instant, range and metadata requests, numeric times are Unix seconds (milliseconds above `1e10`). On VictoriaMetrics, `time=2024` means 2,024 seconds after the Unix epoch, while `time="2024"` selects the start of the calendar year. Use strings for relative times. Numeric VictoriaMetrics timestamps must fall between `0` and `9223372036.854` seconds.
+
+Omitting `start` selects the hour before `end`. For a relative or ambiguous VictoriaMetrics end such as `"now-1h"` or `"2024"`, supply both bounds. For example, `start="now-2h", end="now-1h"` selects the previous hour with a one-hour delay.
 
 ```mermaid
 flowchart TB

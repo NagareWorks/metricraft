@@ -38,6 +38,9 @@ if (fixtures) {
     throw new Error("Expected two fixture endpoints and time");
   args.push(true);
 }
+args.unshift(
+  JSON.parse(readFileSync("../tests/conformance/client_times.json", "utf8")),
+);
 
 function install(name) {
   const cwd = join(root, name);

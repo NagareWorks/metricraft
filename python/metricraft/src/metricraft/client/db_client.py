@@ -250,7 +250,7 @@ class DatabaseClient:
 
     def _normalize_time(self, time_val: TimeValue) -> Optional[str]:
         """Preserve query timestamp precision; strings pass through to the backend."""
-        return query_time(time_val)
+        return query_time(time_val, vm=self._config.db_type == DBType.VM)
 
     def _setup_connection(self) -> None:
         """Create or inject HTTP transports for the resolved endpoint."""
@@ -486,7 +486,7 @@ class DatabaseClient:
             ConnectionError: For connection errors
             ValueError: If account_id is provided for VMSingleConfig
         """
-        start, end = range_bounds(start, end)
+        first, until = range_bounds(start, end, vm=self._config.db_type == DBType.VM)
 
         query_str = self._prepare_query(query)
         base_url = self._get_query_url_with_account(account_id)
@@ -494,8 +494,8 @@ class DatabaseClient:
 
         params = {
             'query': query_str,
-            'start': self._normalize_time(start),
-            'end': self._normalize_time(end),
+            'start': first,
+            'end': until,
             'step': step or self.default_step
         }
 
@@ -725,7 +725,7 @@ class DatabaseClient:
         if not self.async_client:
             raise RuntimeError("Async support not available")
 
-        start, end = range_bounds(start, end)
+        first, until = range_bounds(start, end, vm=self._config.db_type == DBType.VM)
 
         query_str = self._prepare_query(query)
         base_url = self._get_query_url_with_account(account_id)
@@ -733,8 +733,8 @@ class DatabaseClient:
 
         params = {
             'query': query_str,
-            'start': self._normalize_time(start),
-            'end': self._normalize_time(end),
+            'start': first,
+            'end': until,
             'step': step or self.default_step
         }
 

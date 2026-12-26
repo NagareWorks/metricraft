@@ -57,9 +57,15 @@ def test_victoriametrics_keeps_its_dialect_for_builder_arguments():
     with DatabaseClient(VMSingleConfig("http://vm.invalid", http_options=HttpClientOptions(client=transport))) as client:
         client.query(query)
         assert transport.calls[-1][1]["query"] == query.build("metricsql")
+        prom_only = Q.parse("histogram_count(up)", mode="promql")
         with pytest.raises(ValueError, match="PromQL"):
-            client.query(Q.from_metric("histogram").histogram_count())
-    assert len(transport.calls) == 1
+            client.query(prom_only)
+        with pytest.raises(ValueError, match="PromQL"):
+            client.labels(match=prom_only)
+        assert len(transport.calls) == 1
+        saved = " " + prom_only.build("promql")
+        client.query(saved)
+        assert transport.calls[-1][1]["query"] == saved
 
 
 @pytest.mark.parametrize("container", [list, tuple])

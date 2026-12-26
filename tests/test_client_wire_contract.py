@@ -1,5 +1,8 @@
 """Verify actual encoded requests and plain-text responses at the urllib boundary."""
 from datetime import datetime, timezone
+from decimal import Inexact, localcontext
+import json
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
@@ -90,6 +93,60 @@ async def test_fractional_instant_and_range_times_survive_transport():
             params = parse_qs(urlsplit(wire.requests[-1].full_url).query)
             assert params["start"] == ["1700000000.125"]
             assert params["end"] == ["1700000000.875"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", json.loads(
+    (Path(__file__).parent / "conformance/client_times.json").read_text(encoding="utf-8")))
+async def test_shared_client_timestamps(case):
+    wire = Wire()
+    backend = PrometheusConfig if case["dialect"] == "promql" else VMSingleConfig
+    config = backend("http://metrics.invalid", http_options=HttpClientOptions(opener=wire))
+    async with DatabaseClient(config) as client:
+        client.query("up", time=case["time"])
+        await client.query_async("up", time=case["time"])
+        client.query_range("up", end=case["end"])
+        await client.query_range_async("up", end=case["end"])
+        client.labels(start=case["time"], end=case["end"])
+        await client.labels_async(start=case["time"], end=case["end"])
+    params = [parse_qs(urlsplit(r.full_url).query) for r in wire.requests]
+    assert [p["time"][0] for p in params[:2]] == [case["wire"]] * 2
+    assert [p["start"][0] for p in params[2:]] == [case["start"]] * 2 + [case["wire"]] * 2
+    assert [p["end"][0] for p in params[2:]] == [case["until"]] * 4
+
+
+@pytest.mark.parametrize("backend", [PrometheusConfig, VMSingleConfig])
+def test_default_range_is_independent_of_application_decimal_context(backend):
+    wire = Wire()
+    config = backend("http://metrics.invalid", http_options=HttpClientOptions(opener=wire))
+    with DatabaseClient(config) as client, localcontext() as context:
+        context.prec = 6
+        context.traps[Inexact] = True
+        for end in (1700000000.125, 1700000000125):
+            client.query_range("up", end=end)
+            params = parse_qs(urlsplit(wire.requests[-1].full_url).query)
+            assert params["start"] == ["1699996400.125"]
+            assert params["end"] == ["1700000000.125"]
+        assert context.prec == 6
+
+
+def test_cluster_distinguishes_epoch_seconds_from_calendar_strings():
+    wire = Wire()
+    url = "http://cluster.invalid"
+    config = VMClusterConfig(url, url, url, account_id=7, http_options=HttpClientOptions(opener=wire))
+    with DatabaseClient(config) as client:
+        for end in ("2024", "-1", "now-1h", "2024-01-01T00:00:00"):
+            with pytest.raises(ValueError, match="start explicitly"):
+                client.query_range("up", end=end)
+        for timestamp in (-1, 9_500_000_000):
+            with pytest.raises(ValueError, match="VictoriaMetrics"):
+                client.query("up", time=timestamp)
+        assert not wire.requests
+        client.series("up", start=datetime.fromtimestamp(2024, timezone.utc), end=7200)
+        client.query_range("up", start="2023", end="2024")
+    series, history = [parse_qs(urlsplit(r.full_url).query) for r in wire.requests]
+    assert (series["start"], series["end"]) == (["2024.0"], ["7200.0"])
+    assert (history["start"], history["end"]) == (["2023"], ["2024"])
 
 
 @pytest.mark.asyncio

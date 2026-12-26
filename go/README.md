@@ -4,6 +4,8 @@ The Go package imports as `github.com/NagareWorks/metricraft/go`. The repository
 root contains `go.mod`, so the module uses the shared `vX.Y.Z` tags. The first
 Go release is planned for 0.5.0. Development builds use a commit from main.
 
+[Get started in English](../docs/go.md) · [中文指南](../docs/zh/go.md)
+
 ## Link the native library
 
 Use Go 1.24 or newer, cgo and a 64-bit C compiler. The Go package links the

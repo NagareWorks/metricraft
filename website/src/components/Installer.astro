@@ -1,5 +1,6 @@
 ---
 import { translator, type Locale } from "../data/translate";
+import { href } from "../data/navigation.mjs";
 const locale = Astro.props.locale as Locale;
 const t = translator(locale);
 const packages = [
@@ -48,6 +49,9 @@ const packages = [
         </button>
       ))
     }
+    <button type="button" aria-pressed="false" aria-controls="install-go">
+      Go
+    </button>
   </div>
   {
     packages.map(({ id, name, registry, tools, note }) => (
@@ -79,6 +83,18 @@ const packages = [
       </section>
     ))
   }
+  <section id="install-go">
+    <a class="package-link" href={href("guides/go", locale)}>
+      {t("Open the Go installation guide")} →
+    </a>
+    <p>
+      {
+        t(
+          "The Go SDK is in development. Install the module and a matching static library for Linux or Windows amd64. You need Go 1.24+ and a C compiler.",
+        )
+      }
+    </p>
+  </section>
 </div>
 <script>
   document.querySelectorAll<HTMLElement>(".install-tabs").forEach((group) => {

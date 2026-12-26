@@ -43,6 +43,13 @@ export const groups = [
     title: "Work with the SDK",
     pages: [
       {
+        slug: "guides/go",
+        source: "docs/go.md",
+        title: "Go SDK",
+        description:
+          "Install the Go module and static library, edit a saved alert and prepare an HTTP request.",
+      },
+      {
         slug: "guides/building-queries",
         source: "docs/building-queries.md",
         title: "Build queries",

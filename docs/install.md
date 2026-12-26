@@ -1,5 +1,7 @@
 # Get the SDK
 
-Once the installation finishes, [build your first query](getting-started.md). You can run the example locally without connecting to a server.
+[Build your first Python query](getting-started.md) locally or check [wheel availability](getting-started.md#precompiled-platforms).
 
-For Python wheel availability, see [supported platforms](getting-started.md#precompiled-platforms). For a browser build, make sure your bundler serves the WASM file with the SDK. See the [TypeScript and JavaScript reference](typescript.md).
+For browser applications, serve the WASM file with the SDK. See the [TypeScript and JavaScript reference](typescript.md).
+
+For Go, [install the module and static library](go.md) together. The guide includes a runnable example for Linux and Windows amd64.

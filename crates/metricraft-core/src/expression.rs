@@ -271,7 +271,7 @@ fn classic_duration(s: &str) -> bool {
     }
     positive
 }
-fn quote(s: &str, out: &mut String) {
+pub(crate) fn quote(s: &str, out: &mut String) {
     out.push('"');
     for c in s.chars() {
         match c {

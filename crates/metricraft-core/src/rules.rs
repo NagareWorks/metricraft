@@ -2,7 +2,10 @@
 //! Indexing checks the rule envelope. Parsing a query is explicit so that a
 //! broken sibling never prevents inspecting or repairing another expression.
 
+mod batch;
 mod yaml;
+
+pub use batch::{RuleChange, RuleEdit, RulePreview};
 
 use crate::{expression::ParseOptions, Expr, Mode};
 use saphyr_parser::ScalarStyle;
@@ -81,15 +84,24 @@ impl<'a> RuleFile<'a> {
             .ok_or_else(|| format!("{}: no rule at groups[{group}].rules[{rule}]", self.path))
     }
 
+    fn expr_error(
+        &self,
+        group: usize,
+        rule: usize,
+        item: &Rule<'_>,
+        error: impl std::fmt::Display,
+    ) -> String {
+        format!(
+            "{}: groups[{group}].rules[{rule}].expr ({} / {}): {error}",
+            self.path, self.groups[group].name, item.name
+        )
+    }
+
     /// Query error offsets refer to the decoded expression.
     pub fn expression(&self, group: usize, rule: usize) -> Result<Expr> {
         let item = self.rule(group, rule)?;
-        Expr::parse_with_options(&item.expr, self.mode, self.options).map_err(|e| {
-            format!(
-                "{}: groups[{group}].rules[{rule}].expr ({} / {}): {e}",
-                self.path, self.groups[group].name, item.name
-            )
-        })
+        Expr::parse_with_options(&item.expr, self.mode, self.options)
+            .map_err(|e| self.expr_error(group, rule, item, e))
     }
 
     /// Preview a single AST replacement. Preserve every byte outside the
@@ -101,35 +113,12 @@ impl<'a> RuleFile<'a> {
         rule: usize,
         replacement: &Expr,
     ) -> Result<Cow<'a, str>> {
-        let item = self.rule(group, rule)?;
-        let query = replacement.build_with_options(self.mode, self.options.build)?;
-        if self
-            .expression(group, rule)
-            .and_then(|old| old.build_with_options(self.mode, self.options.build))
-            .is_ok_and(|old| old == query)
-        {
-            return Ok(Cow::Borrowed(self.source));
-        }
-
-        let mut out = String::with_capacity(self.source.len() - item.range.len() + query.len());
-        out.push_str(&self.source[..item.range.start]);
-        match item.style {
-            ScalarStyle::Literal | ScalarStyle::Folded => out.push_str(&query),
-            ScalarStyle::DoubleQuoted => crate::expression::quote(&query, &mut out),
-            // Plain queries can start with YAML syntax or include flow delimiters.
-            ScalarStyle::SingleQuoted | ScalarStyle::Plain => {
-                out.push('\'');
-                out.push_str(&query.replace('\'', "''"));
-                out.push('\'');
-            }
-        }
-        out.push_str(&self.source[item.range.end..]);
-
-        let preview = RuleFile::parse_with_options(self.path, &out, self.mode, self.options)?;
-        if preview.rule(group, rule)?.expr.trim() != query {
-            return Err("YAML changed the replacement expression".into());
-        }
-        preview.expression(group, rule)?;
-        Ok(Cow::Owned(out))
+        Ok(self
+            .replace_many(&[RuleEdit {
+                group,
+                rule,
+                replacement,
+            }])?
+            .source)
     }
 }

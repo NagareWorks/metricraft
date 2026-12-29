@@ -282,6 +282,44 @@ fn resolved_metricsql_graph_outlives_source_owner() {
 }
 
 #[test]
+fn rule_previews_reject_bad_batches_before_dereferencing_handles() {
+    use metricraft_ffi::diagnostics::{mc_rule_file_preview, McRuleEdit};
+    let source = b"groups: []";
+    unsafe {
+        let preview = |batch, n| {
+            mc_rule_file_preview(
+                ptr::null(),
+                0,
+                source.as_ptr(),
+                source.len(),
+                0,
+                ptr::null(),
+                batch,
+                n,
+            )
+        };
+        let empty = preview(ptr::null(), 0);
+        assert!(!empty.is_null());
+        assert_eq!(
+            CStr::from_ptr(empty).to_bytes(),
+            br#"{"source":"groups: []","changes":[]}"#
+        );
+        mc_string_free(empty);
+        let bad = McRuleEdit {
+            group: 0,
+            rule: 0,
+            replacement: ptr::null(),
+        };
+        assert!(preview(ptr::null(), 1).is_null());
+        assert!(message().contains("batch"));
+        assert!(preview(&bad, 100_001).is_null());
+        assert!(message().contains("batch"));
+        assert!(preview(&bad, 1).is_null());
+        assert!(message().contains("replacement"));
+    }
+}
+
+#[test]
 fn rule_report_checks_buffers_and_owns_its_output() {
     use metricraft_ffi::diagnostics::mc_rule_file_inspect;
     unsafe {

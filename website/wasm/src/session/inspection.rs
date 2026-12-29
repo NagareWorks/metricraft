@@ -2,7 +2,7 @@
 use super::{NativeEdits, NativeSession};
 use crate::query::{mode, Options};
 use metricraft_core::expression::{diagnose_query, diagnostics_json, Filter as Predicate, Search};
-use metricraft_core::rules::RuleFile;
+use metricraft_core::rules::{RuleEdit, RuleFile};
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
@@ -59,6 +59,31 @@ impl NativeSession {
         let limits = Options::read(&self.options)?.build().limits;
         self.get(id)?
             .fields_json(limits.max_output_bytes, limits.max_expanded_nodes)
+    }
+
+    /// Packed triples of original group, rule and borrowed session ID.
+    pub fn preview_rules(
+        &self,
+        path: &str,
+        source: &str,
+        words: &[u32],
+    ) -> Result<String, JsError> {
+        let (chunks, remainder) = words.as_chunks::<3>();
+        if !remainder.is_empty() || chunks.len() > 100_000 {
+            return Err(JsError::new("invalid rule edit batch"));
+        }
+        let mut edits = Vec::with_capacity(chunks.len());
+        for &[group, rule, id] in chunks {
+            edits.push(RuleEdit {
+                group: group as usize,
+                rule: rule as usize,
+                replacement: &self.get(id)?.0,
+            });
+        }
+        let options = Options::read(&self.options)?.parse();
+        RuleFile::parse_with_options(path, source, mode(self.vm), options)
+            .and_then(|file| file.preview_json(&edits))
+            .map_err(|e| JsError::new(&e))
     }
 
     pub fn inspect_rules(&self, path: &str, source: &str) -> Result<String, JsError> {

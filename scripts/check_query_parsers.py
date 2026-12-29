@@ -17,6 +17,35 @@ from parsing import check as check_native_parser
 from metricsql_parsing import check as check_metricsql_parser, check_generated
 
 
+def check_rule_preview(directory, metricsql):
+    from metricraft import QueryBuilder as Q, RuleEdit, RuleFile
+
+    source = """groups:
+  - name: api
+    rules:
+      - record: api:total
+        expr: up
+      - alert: Down
+        expr: |- # preserve
+          up + )
+"""
+    up = Q.from_metric("up")
+    for mode in ("promql", "metricsql"):
+        total = up.sum() if mode == "promql" else Q.parse("median(up)", mode)
+        result = RuleFile.preview("api.yml", source, [
+            RuleEdit(0, 1, Q.parse("up == 0", mode)), RuleEdit(0, 0, total),
+        ], mode)
+        if len(result.changes) != 2 or "# preserve" not in result.source:
+            raise AssertionError("incomplete rule preview")
+        if mode == "promql":
+            rules = directory / "preview.yaml"
+            rules.write_text(result.source, encoding="utf-8")
+            subprocess.run(["promtool", "check", "rules", str(rules)], check=True)
+        else:
+            group, = RuleFile.inspect("api.yml", result.source, mode).groups
+            metricsql.extend(("preview_" + rule.name, rule.expr) for rule in group.rules)
+
+
 def main():
     for tool in ("promtool", "go"):
         if shutil.which(tool) is None:
@@ -55,6 +84,7 @@ def main():
         )
         check_native_parser(generated, Path(directory))
         check_metricsql_parser(env)
+        check_rule_preview(Path(directory), metricsql)
         check_generated(metricsql, env)
     print(
         "Upstream parser conformance passed: {} PromQL, {} MetricsQL cases.".format(

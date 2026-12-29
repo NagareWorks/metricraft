@@ -25,6 +25,12 @@ const classes = {
     methods: cls.methods.filter((method) => method.category === category),
   }))
   .filter((cls) => cls.methods.length);
+function pythonImports(cls: string, method: string) {
+  if (cls === "QueryBuilder") return "QueryBuilder as Q";
+  if (cls === "RuleFile" && method === "preview")
+    return "QueryBuilder as Q, RuleEdit, RuleFile";
+  return cls;
+}
 const signature = (
   cls: string,
   method: { name: string; signature: string; badges: string[] },
@@ -165,7 +171,7 @@ const signature = (
                     set:text={
                       !methodsOnly
                         ? method.example
-                        : `from metricraft import ${cls.name === "QueryBuilder" ? "QueryBuilder as Q" : cls.name}\n\n${method.example}`
+                        : `from metricraft import ${pythonImports(cls.name, method.name)}\n\n${method.example}`
                     }
                   />
                 </div>

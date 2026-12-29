@@ -1618,6 +1618,98 @@
       "读取当前节点的标签筛选或分组等字段，不遍历子节点。"
     ]
   },
+  "RuleEdit": {
+    "purpose": [
+      "Replace one expression at its original zero-based position.",
+      "按原文件中从零开始的下标替换一条表达式。"
+    ],
+    "params": {
+      "group": [
+        "Index in the original groups array.",
+        "原 groups 数组中的下标。"
+      ],
+      "rule": [
+        "Index in this group’s original rules array.",
+        "该组原 rules 数组中的下标。"
+      ],
+      "replacement": [
+        "Live query from this session. Keep it until previewRules returns.",
+        "本会话内的查询，调用结束前请保留句柄。"
+      ]
+    }
+  },
+  "RuleChange": {
+    "purpose": [
+      "Compare one changed expression. The two strings contain decoded YAML scalar values.",
+      "比较一条已修改的表达式。前后文本均为 YAML 解码值。"
+    ],
+    "params": {
+      "group": [
+        "Original zero-based group index.",
+        "原规则组下标，从零开始。"
+      ],
+      "rule": [
+        "Original zero-based rule index within the group.",
+        "组内的原规则下标，从零开始。"
+      ],
+      "kind": [
+        "alert or record.",
+        "alert 表示告警，record 表示记录。"
+      ],
+      "name": [
+        "Alert name or recorded metric.",
+        "告警名或记录的指标名。"
+      ],
+      "before": [
+        "Original expression, including any query errors.",
+        "原表达式，可能包含查询错误。"
+      ],
+      "after": [
+        "Expression decoded from the reparsed document.",
+        "从重新解析的候选文档中解码出的表达式。"
+      ]
+    }
+  },
+  "RulePreview": {
+    "purpose": [
+      "A detached candidate document. Saving it is up to the caller.",
+      "独立的候选文档，由调用方决定是否保存。"
+    ],
+    "params": {
+      "source": [
+        "Complete YAML with unrelated bytes preserved.",
+        "完整 YAML，保留其他位置的原始字节。"
+      ],
+      "changes": [
+        "Changes in file order. Equivalent replacements are omitted.",
+        "按文件顺序列出的差异，不含等价替换。"
+      ]
+    }
+  },
+  "Session.previewRules": {
+    "purpose": [
+      "Preview one batch without writing a file. The session reparses the candidate YAML and each changed expression with the selected dialect and limits.",
+      "一次预览整批修改。按会话的方言和限制重新解析候选 YAML 和已改的表达式，不写文件。"
+    ],
+    "params": {
+      "path": [
+        "File label used in errors.",
+        "错误信息中的文件标识。"
+      ],
+      "source": [
+        "One original YAML document up to 8 MiB and 100,000 events.",
+        "原始 YAML 文档，最多 8 MiB 和 100,000 个解析事件。"
+      ],
+      "edits": [
+        "Up to 100,000 distinct targets in any order. An empty batch keeps the source intact.",
+        "最多 100,000 个不同目标，顺序不限。空批次保留原文。"
+      ]
+    },
+    "notes": [
+      "Duplicate or missing positions, invalid documents, rejected replacements and closed or foreign handles throw without a partial preview. Unchanged queries may still have errors. The report limit is 32 MiB.",
+      "目标重复或不存在、文档无效、替换不合法、句柄已释放或来自其他会话时，整批抛出异常。未改的查询仍可能有错。报告上限为 32 MiB。"
+    ]
+  },
   "RuleFile": {
     "purpose": [
       "An ordered snapshot of one YAML document. Keep it after closing the session. No handles need to be freed.",

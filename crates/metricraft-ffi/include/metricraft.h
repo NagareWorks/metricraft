@@ -74,6 +74,17 @@ char *mc_rule_file_inspect(const uint8_t *path, size_t path_len,
                            const uint8_t *source, size_t source_len, uint32_t mode,
                            const McParseOptions *options);
 
+/* Preview an atomic batch against original zero-based positions. Borrow all
+ * expressions for the call. An empty batch may use NULL. Up to 100000 edits.
+ * Free the owned {source, changes} JSON with mc_string_free. NULL on error. */
+typedef struct McRuleEdit {
+    size_t group, rule;
+    const McExpr *replacement;
+} McRuleEdit;
+char *mc_rule_file_preview(const uint8_t *path, size_t path_len,
+                           const uint8_t *source, size_t source_len, uint32_t mode,
+                           const McParseOptions *options, const McRuleEdit *edits, size_t count);
+
 /* Optional ABI-4 builder and bounded occurrence search. A step's byte slices
  * are UTF-8. Edges index earlier steps. Data and edges are each concatenated
  * in step order. All arrays are borrowed and may be null only when empty.

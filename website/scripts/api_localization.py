@@ -73,6 +73,9 @@ for name, translation in {
     TEXT[en.NOTES[name]] = translation
 
 
+TEXT[en.RULE_PREVIEW[0]] = "一次预览整批修改。按所选方言、限制和功能开关重新解析候选 YAML 和已改的表达式，不写文件。"
+TEXT[en.RULE_PREVIEW[1]] = "RulePreview 的 source 是完整候选 YAML。changes 按原文件顺序列出 group、rule、kind、name、before 和 after。前后表达式均为 YAML 解码值，不含等价替换。"
+TEXT[en.RULE_PREVIEW[2]] = "目标重复或不存在、YAML 无效、替换不合法或报告超过 32 MiB 时抛出 ValueError。类型错误抛出 TypeError。失败时不返回部分结果，未改的查询仍可能有错。"
 TEXT[en.RULE_FILE[0]] = "读取规则文件，按所选方言、功能开关和单条查询限制逐条检查解码后的表达式。"
 TEXT[en.RULE_FILE[1]] = "RuleFile 是不可变快照，包含 path 和按原文顺序排列的 groups。每组有 name 和 rules 元组。每条规则有 kind（alert 或 record）、name、expr 和 diagnostics。重名时用从零开始的下标定位。"
 TEXT[en.RULE_FILE[2]] = "YAML 结构无效或报告超过 32 MiB 时抛出 ValueError。查询错误保留在对应规则中，字节范围相对解码后的 expr 计算。无需释放资源。"

@@ -1,8 +1,9 @@
 //! Additive ABI-4 parsing entry point. Existing expression/error ownership is reused.
-use crate::errors::boundary;
-use metricraft_core::expression::{
-    BuildLimits, BuildOptions, Expr, Mode, ParseError, ParseErrorKind, ParseOptions,
+use crate::{
+    editing::{build_options, McBuildOptions},
+    errors::boundary,
 };
+use metricraft_core::expression::{Expr, Mode, ParseError, ParseErrorKind, ParseOptions};
 use std::ptr;
 
 /// Fixed-layout parsing options. Null options or zero fields select native defaults.
@@ -66,6 +67,64 @@ pub unsafe extern "C" fn mc_expr_parse_metricsql_source(
     parse(source, source_len, None, options, error_info)
 }
 
+pub(crate) fn dialect(mode: u32) -> Result<Mode, String> {
+    match mode {
+        0 => Ok(Mode::PromQl),
+        1 => Ok(Mode::MetricsQl),
+        _ => Err("invalid query mode".into()),
+    }
+}
+
+impl McParseOptions {
+    pub(crate) fn decode(self) -> Result<ParseOptions, String> {
+        let defaults = ParseOptions::default();
+        let budget = |value, default| if value == 0 { default } else { value };
+        Ok(ParseOptions {
+            max_input_bytes: budget(self.max_input_bytes, defaults.max_input_bytes),
+            max_tokens: budget(self.max_tokens, defaults.max_tokens),
+            max_depth: budget(self.max_depth, defaults.max_depth),
+            max_work: budget(self.max_work, defaults.max_work),
+            build: build_options(McBuildOptions {
+                max_output_bytes: self.max_output_bytes,
+                max_expanded_nodes: self.max_expanded_nodes,
+                flags: self.flags,
+            })?,
+        })
+    }
+}
+
+// Invalid pointers and encodings are ABI errors. Over-budget text is a
+// query error. Check its size before reading any bytes from the caller.
+pub(crate) unsafe fn source_text<'a>(
+    source: *const u8,
+    len: usize,
+    limit: usize,
+) -> Result<Option<&'a str>, String> {
+    if len > isize::MAX as usize || (source.is_null() && len != 0) {
+        return Err("invalid source buffer".into());
+    }
+    if len > limit {
+        return Ok(None);
+    }
+    let bytes = if len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(source, len)
+    };
+    Ok(Some(
+        std::str::from_utf8(bytes).map_err(|_| "invalid UTF-8 source")?,
+    ))
+}
+
+pub(crate) fn input_limit() -> ParseError {
+    ParseError {
+        kind: ParseErrorKind::Limit,
+        start: 0,
+        end: 0,
+        message: "input byte limit exceeded".into(),
+    }
+}
+
 unsafe fn parse(
     source: *const u8,
     source_len: usize,
@@ -77,61 +136,14 @@ unsafe fn parse(
         error_info.write(McParseErrorInfo::default());
     }
     boundary(|| {
-        let mode = match mode {
-            Some(0) => Some(Mode::PromQl),
-            Some(1) => Some(Mode::MetricsQl),
-            None => None,
-            _ => return Err("invalid query mode".into()),
-        };
-        let input = options.as_ref().copied().unwrap_or_default();
-        if input.flags & !31 != 0 {
-            return Err("unknown build option flags".into());
-        }
-        let defaults = ParseOptions::default();
-        let budget = |value, default| if value == 0 { default } else { value };
-        let options = ParseOptions {
-            max_input_bytes: budget(input.max_input_bytes, defaults.max_input_bytes),
-            max_tokens: budget(input.max_tokens, defaults.max_tokens),
-            max_depth: budget(input.max_depth, defaults.max_depth),
-            max_work: budget(input.max_work, defaults.max_work),
-            build: BuildOptions {
-                limits: BuildLimits {
-                    max_output_bytes: budget(
-                        input.max_output_bytes,
-                        defaults.build.limits.max_output_bytes,
-                    ),
-                    max_expanded_nodes: budget(
-                        input.max_expanded_nodes,
-                        defaults.build.limits.max_expanded_nodes,
-                    ),
-                },
-                experimental_functions: input.flags & 1 != 0,
-                syntax_features: input.flags & 30,
-            },
-        };
-        if source_len > isize::MAX as usize || (source.is_null() && source_len != 0) {
-            return Err("invalid source buffer".into());
-        }
-        // Enforce the input budget before scanning or decoding the caller's buffer.
-        let parsed = if source_len > options.max_input_bytes {
-            Err(ParseError {
-                kind: ParseErrorKind::Limit,
-                start: 0,
-                end: 0,
-                message: "input byte limit exceeded".into(),
-            })
-        } else {
-            let bytes = if source_len == 0 {
-                &[]
-            } else {
-                std::slice::from_raw_parts(source, source_len)
-            };
-            let text = std::str::from_utf8(bytes).map_err(|_| "invalid UTF-8 source")?;
-            match mode {
+        let mode = mode.map(dialect).transpose()?;
+        let options = options.as_ref().copied().unwrap_or_default().decode()?;
+        let parsed = source_text(source, source_len, options.max_input_bytes)?
+            .ok_or_else(input_limit)
+            .and_then(|text| match mode {
                 Some(mode) => Expr::parse_with_options(text, mode, options),
                 None => Expr::parse_metricsql_source(text, options),
-            }
-        };
+            });
         let expr = parsed.map_err(|error| {
             if !error_info.is_null() {
                 error_info.write(McParseErrorInfo {

@@ -5,9 +5,9 @@ use super::{
     render,
     syntax::Interval,
     templates::{referenced_selector, Scope, Template, TypeChecks},
-    BuildOptions, Expr, Extra, Kind, Mode, ParseErrorKind, ParseOptions, Validation,
+    BuildOptions, Expr, Extra, Kind, Mode, ParseError, ParseErrorKind, ParseOptions, Validation,
 };
-use std::{borrow::Cow, ops::Range};
+use std::{borrow::Cow, fmt::Write, ops::Range};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -62,8 +62,60 @@ fn code(kind: ParseErrorKind) -> &'static str {
 pub fn diagnose_query(source: &str, mode: Mode, options: ParseOptions) -> Vec<Diagnostic> {
     match Expr::parse_tree(source, mode, options, Validation::Strict) {
         Ok((expr, budget)) => expr.diagnose_with_budget(mode, options.build, budget),
-        Err(e) => error(code(e.kind), e.message, Location::Source(e.start..e.end)),
+        Err(e) => vec![e.into()],
     }
+}
+
+impl From<ParseError> for Diagnostic {
+    fn from(e: ParseError) -> Self {
+        Self {
+            code: code(e.kind),
+            severity: Severity::Error,
+            reason: e.message.into(),
+            location: Location::Source(e.start..e.end),
+        }
+    }
+}
+
+/// Encode only the findings for ABI and WASM consumers. An empty path is
+/// the root. A span always describes the original UTF-8 input.
+pub fn diagnostics_json(findings: &[Diagnostic]) -> String {
+    let mut out = String::from("[");
+    for (i, finding) in findings.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(r#"{"code":"#);
+        super::quote(finding.code, &mut out);
+        out.push_str(r#","severity":"#);
+        super::quote(
+            match finding.severity {
+                Severity::Error => "error",
+                Severity::Warning => "warning",
+            },
+            &mut out,
+        );
+        out.push_str(r#","reason":"#);
+        super::quote(&finding.reason, &mut out);
+        match &finding.location {
+            Location::Source(span) => {
+                write!(out, r#","span":[{},{}]"#, span.start, span.end).unwrap()
+            }
+            Location::Path(path) => {
+                out.push_str(r#","path":["#);
+                for (j, index) in path.iter().enumerate() {
+                    if j > 0 {
+                        out.push(',');
+                    }
+                    write!(out, "{index}").unwrap();
+                }
+                out.push(']');
+            }
+        }
+        out.push('}');
+    }
+    out.push(']');
+    out
 }
 
 impl Expr {

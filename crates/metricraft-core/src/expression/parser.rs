@@ -73,6 +73,26 @@ pub struct ParseOptions {
     /// Output/node budgets and explicit Prometheus experimental-feature flags.
     pub build: BuildOptions,
 }
+impl ParseOptions {
+    /// Check configuration before processing input. Bindings can distinguish
+    /// invalid settings from a valid budget exceeded by a particular query.
+    pub fn validate_limits(&self) -> Result<()> {
+        if self.max_input_bytes == 0
+            || self.max_tokens == 0
+            || self.max_work == 0
+            || !(1..=128).contains(&self.max_depth)
+        {
+            return Err(ParseError::kind(
+                ParseErrorKind::Limit,
+                0,
+                0,
+                "invalid parse limits (depth must be 1..128)",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Default for ParseOptions {
     fn default() -> Self {
         Self {
@@ -131,18 +151,7 @@ impl Expr {
         options: ParseOptions,
         validation: Validation,
     ) -> Result<(Self, regex::Budget)> {
-        if options.max_input_bytes == 0
-            || options.max_tokens == 0
-            || options.max_work == 0
-            || !(1..=128).contains(&options.max_depth)
-        {
-            return Err(ParseError::kind(
-                ParseErrorKind::Limit,
-                0,
-                0,
-                "invalid parse limits (depth must be 1..128)",
-            ));
-        }
+        options.validate_limits()?;
         if source.len() > options.max_input_bytes {
             return Err(ParseError::kind(
                 ParseErrorKind::Limit,

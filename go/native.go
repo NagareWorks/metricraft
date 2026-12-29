@@ -11,6 +11,7 @@ package metricraft
 import "C"
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"runtime"
@@ -118,17 +119,21 @@ func (q *Query) Close() error {
 	return nil
 }
 
+func (o Options) parseOptions() C.McParseOptions {
+	b := o.buildOptions()
+	return C.McParseOptions{
+		max_input_bytes: C.size_t(o.MaxInputBytes), max_tokens: C.size_t(o.MaxTokens),
+		max_depth: C.size_t(o.MaxDepth), max_work: C.size_t(o.MaxWork),
+		max_output_bytes: b.max_output_bytes, max_expanded_nodes: b.max_expanded_nodes, flags: b.flags,
+	}
+}
+
 // Parse reads a counted UTF-8 string. Embedded NUL bytes are not terminators.
 func (o Options) Parse(text string) (*Query, error) {
 	if err := o.validate(); err != nil {
 		return nil, err
 	}
-	b := o.buildOptions()
-	options := C.McParseOptions{
-		max_input_bytes: C.size_t(o.MaxInputBytes), max_tokens: C.size_t(o.MaxTokens),
-		max_depth: C.size_t(o.MaxDepth), max_work: C.size_t(o.MaxWork),
-		max_output_bytes: b.max_output_bytes, max_expanded_nodes: b.max_expanded_nodes, flags: b.flags,
-	}
+	options := o.parseOptions()
 	var info C.McParseErrorInfo
 	var err *C.McError
 	ptr := C.go_parse((*C.uint8_t)(unsafe.Pointer(unsafe.StringData(text))), C.size_t(len(text)),
@@ -137,6 +142,41 @@ func (o Options) Parse(text string) (*Query, error) {
 		return nil, &ParseError{Kind: ErrorKind(info.kind), Start: int(info.start), End: int(info.end), Message: nativeError(err).Error()}
 	}
 	return o.own(ptr, err)
+}
+
+func decodeReport(text *C.char, err *C.McError) ([]Diagnostic, error) {
+	if text == nil {
+		return nil, nativeError(err)
+	}
+	defer C.mc_string_free(text)
+	var out []Diagnostic
+	if err := json.Unmarshal([]byte(C.GoString(text)), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Diagnose returns query failures as findings. Invalid SDK inputs return an error.
+func (o Options) Diagnose(text string) ([]Diagnostic, error) {
+	if err := o.validate(); err != nil {
+		return nil, err
+	}
+	var err *C.McError
+	report := C.go_query_diagnose((*C.uint8_t)(unsafe.Pointer(unsafe.StringData(text))),
+		C.size_t(len(text)), C.uint32_t(o.Dialect), o.parseOptions(), &err)
+	return decodeReport(report, err)
+}
+
+// Diagnose checks this expression in its original dialect without reparsing.
+func (q *Query) Diagnose() ([]Diagnostic, error) {
+	root := q.borrow()
+	if root == nil {
+		return nil, ErrClosed
+	}
+	defer q.owner.release()
+	var err *C.McError
+	report := C.go_expr_diagnose(root, C.uint32_t(q.opts.Dialect), q.opts.buildOptions(), &err)
+	return decodeReport(report, err)
 }
 
 // Build validates the root and returns a canonical query in its original dialect.

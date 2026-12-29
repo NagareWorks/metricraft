@@ -33,15 +33,21 @@ def _bind(library):
 _parse = _bind(_native.lib)
 
 
-def parse(source, mode, max_input_bytes, max_tokens, max_depth, max_work,
-          max_output_bytes, max_expanded_nodes, experimental_functions, features, source_mode=False):
-    if not isinstance(source, str):
-        raise TypeError("source must be a string")
+def parse_options(max_input_bytes, max_tokens, max_depth, max_work,
+                  max_output_bytes, max_expanded_nodes, experimental_functions, features):
     if not isinstance(experimental_functions, bool):
         raise TypeError("experimental_functions must be a bool")
     values = (max_input_bytes, max_tokens, max_depth, max_work, max_output_bytes, max_expanded_nodes)
     budgets = [_native._budget(value, name) for (name, _), value in zip(Options._fields_, values)]
-    options = Options(*budgets, _native._feature_flags(experimental_functions, features))
+    return Options(*budgets, _native._feature_flags(experimental_functions, features))
+
+
+def parse(source, mode, max_input_bytes, max_tokens, max_depth, max_work,
+          max_output_bytes, max_expanded_nodes, experimental_functions, features, source_mode=False):
+    if not isinstance(source, str):
+        raise TypeError("source must be a string")
+    options = parse_options(max_input_bytes, max_tokens, max_depth, max_work,
+                            max_output_bytes, max_expanded_nodes, experimental_functions, features)
     data = source.encode("utf-8")
     error = ErrorInfo()
     if source_mode:

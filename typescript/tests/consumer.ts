@@ -10,6 +10,7 @@ import {
 } from "@metricraft/sdk";
 import type {
   Dialect,
+  Diagnostic,
   Edit,
   NodeFilter,
   Query,
@@ -226,6 +227,7 @@ async function operatorChecks(
       enabled.compile(filled),
     );
     check(enabled.parse(q.build()).build() === q.build(), "fill roundtrip");
+    check(!q.diagnose().length && !enabled.diagnose(q.build()).length, "fill enabled");
     check(!session.compile(joined).build().includes("fill"), "source changed");
     check(
       enabled.compile(Q.fromNumericLiteral("0x10")).build() === "16",
@@ -800,6 +802,8 @@ async function inspection(s: Session, other: Session, mode: Dialect) {
   const small = await open(mode, { maxWork: 3, maxInputBytes: 8 });
   try {
     rejects(() => small.parse("very_long_name"), ParseError);
+    check(small.diagnose("very_long_name")[0]?.code === "query.limit", "text limit");
+    rejects(() => small.diagnose("\ud800"), TypeError);
     const wide = small.compile(
       Q.function("label_join", shared, "dst", ",", ...Array(2048).fill("src")),
     );
@@ -1491,9 +1495,40 @@ function checkSharedQuery(session: Session, test: SharedQuery) {
   }
 }
 
+interface DiagnosticCase {
+  dialect: Dialect;
+  text: string;
+  expected: Omit<Diagnostic, "reason">[];
+}
+
+function checkDiagnostics(session: Session, test: DiagnosticCase) {
+  const report = measure("diagnose text", "nativesession_diagnose_text", () =>
+    session.diagnose(test.text),
+  );
+  check(report.length === test.expected.length, test.text);
+  report.forEach((item, i) => {
+    const want = test.expected[i];
+    check(
+      item.reason && item.code === want.code && item.severity === want.severity &&
+        JSON.stringify(item.path) === JSON.stringify(want.path) &&
+        JSON.stringify(item.span) === JSON.stringify(want.span),
+      test.text,
+    );
+  });
+  if (report[0]?.severity === "error") return;
+  const parsed = session.parse(test.text);
+  const issues = measure("diagnose AST", "nativesession_diagnose", () =>
+    parsed.diagnose(),
+  );
+  parsed.free();
+  check(JSON.stringify(report) === JSON.stringify(issues), test.text);
+  rejects(() => parsed.diagnose());
+}
+
 export async function run(
   times: TimeCase[],
   queries: SharedQuery[],
+  diagnostics: DiagnosticCase[],
   prom?: string,
   vm?: string,
   time?: number,
@@ -1514,6 +1549,17 @@ export async function run(
     const other = await open(dialect);
     for (const test of queries)
       if (test.dialect === dialect) checkSharedQuery(session, test);
+    for (const test of diagnostics)
+      if (test.dialect === dialect) checkDiagnostics(session, test);
+    const risky = Q.fromMetric("requests_total").sum().subquery("5m", "1m").rate();
+    const built = session.compile(risky.add(risky));
+    const findings = built.diagnose();
+    check(
+      JSON.stringify(findings.map((d) => d.path)) === "[[0],[1]]" &&
+        findings.every((d) => d.code === "counter.aggregate_before_rate"),
+      "compiled occurrences",
+    );
+    built.free();
     await checkClientDialect(session, dialect);
     await inspection(session, other, dialect);
     const isVM = dialect === "metricsql";
@@ -1634,6 +1680,7 @@ export async function run(
     const compiled = await rangeChecks(session, dialect, endpoint, time);
     other.close();
     session.close();
+    rejects(() => session.diagnose("up"));
     session.close();
     rejects(() => root.build());
     rejects(() => compiled.build());

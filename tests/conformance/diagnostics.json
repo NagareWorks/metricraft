@@ -1,0 +1,13 @@
+[
+  {"dialect":"promql","text":"sum(rate(requests_total[5m]))","expected":[]},
+  {"dialect":"promql","text":"abs(rate(sum(requests_total)[5m:1m]))","expected":[{"code":"counter.aggregate_before_rate","severity":"warning","path":[0]}]},
+  {"dialect":"promql","text":"up[90s:9ms]","expected":[{"code":"cost.dense_subquery","severity":"warning","path":[]}]},
+  {"dialect":"promql","text":"up{job=\"服务\"} + )","expected":[{"code":"query.syntax","severity":"error","span":[19,20]}]},
+  {"dialect":"promql","text":"up\u0000 + 1","expected":[{"code":"query.syntax","severity":"error","span":[2,3]}]},
+  {"dialect":"promql","text":"median(up)","expected":[{"code":"query.dialect","severity":"error","span":[0,10]}]},
+  {"dialect":"promql","text":"abs(a + fill(0) b)","expected":[{"code":"promql.fill","severity":"error","path":[0]}]},
+  {"dialect":"metricsql","text":"median(up)","expected":[]},
+  {"dialect":"metricsql","text":"WITH (f(x)=x{}) f({job=~\".+\"})","expected":[{"code":"cost.broad_selector","severity":"warning","path":[1]}]},
+  {"dialect":"metricsql","text":"WITH (f(x)=x{region=\"east\"}) f({job=~\".+\"})","expected":[]},
+  {"dialect":"metricsql","text":"{job=~\".+\"} + {job=~\".+\"}","expected":[{"code":"cost.broad_selector","severity":"warning","path":[0]},{"code":"cost.broad_selector","severity":"warning","path":[1]}]}
+]

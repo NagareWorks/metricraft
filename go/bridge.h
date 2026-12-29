@@ -13,6 +13,20 @@ static inline McExpr *go_parse(const uint8_t *src, size_t count, uint32_t mode,
     return p;
 }
 
+static inline char *go_query_diagnose(const uint8_t *src, size_t n, uint32_t mode,
+                                      McParseOptions opts, McError **err) {
+    char *p = mc_query_diagnose(src, n, mode, &opts);
+    if (!p) *err = mc_last_error();
+    return p;
+}
+
+static inline char *go_expr_diagnose(const McExpr *expr, uint32_t mode,
+                                     McBuildOptions opts, McError **err) {
+    char *p = mc_expr_diagnose(expr, mode, &opts);
+    if (!p) *err = mc_last_error();
+    return p;
+}
+
 static inline char *go_build(const McExpr *expr, uint32_t mode, McBuildOptions opts,
                              McError **err) {
     char *p = mc_expr_build_with_options(expr, mode, opts.max_output_bytes,

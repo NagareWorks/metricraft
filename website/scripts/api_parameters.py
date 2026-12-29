@@ -163,7 +163,12 @@ def parameter(cls, method, name):
         }
         if name in editing:
             return editing[name]
-    if cls == "QueryBuilder" and method == "parse":
+    if cls == "QueryBuilder" and method in ("diagnose", "diagnose_query"):
+        if name == "mode":
+            return ("QueryMode | str", "Check against 'promql' (default) or 'metricsql'. Choose the dialect of the target backend.")
+        if name == "source":
+            return ("str", "Complete query text. Invalid queries return findings. A non-string input raises TypeError.")
+    if cls == "QueryBuilder" and method in ("parse", "diagnose_query"):
         parsing = {
             "source": ("str", "Complete UTF-8 query source. Interior NUL is parsed rather than truncating input. Invalid or unsupported source raises ParseError; there is no raw fallback."),
             "mode": ("QueryMode | str", "'promql' by default. 'metricsql' accepts the common-query subset documented in the query parsing guide; advanced grammar may raise ParseError(kind='unsupported'). This does not change build()'s existing default mode."),

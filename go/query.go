@@ -27,6 +27,22 @@ type Options struct {
 	MaxOutputBytes, MaxExpandedNodes            uint
 }
 
+// Diagnostic describes a query error or warning. Path is non-nil for an
+// AST occurrence (empty for the root). Otherwise Span holds a half-open
+// UTF-8 byte range in the original query. The result owns its data.
+type Diagnostic struct {
+	Code     string
+	Severity string
+	Reason   string
+	Path     Path
+	Span     *[2]int
+}
+
+// Diagnose checks saved text with the same defaults as Parse.
+func Diagnose(text string, dialect Dialect) ([]Diagnostic, error) {
+	return Options{Dialect: dialect}.Diagnose(text)
+}
+
 // ErrorKind identifies the reason the native parser rejected a query.
 type ErrorKind uint32
 

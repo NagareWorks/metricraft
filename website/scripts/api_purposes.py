@@ -176,6 +176,8 @@ PURPOSES = {
     "template": "Define a MetricsQL function template with explicit parameters and an immutable expression body.",
     "template_call": "Call a named template in the enclosing MetricsQL scope.",
     "with_": "Add local MetricsQL value/function bindings in insertion order. Earlier bindings are visible to later ones.",
+    "diagnose_query": "Check saved query text for syntax, dialect and feature errors before opening it in an editor. Valid queries may still trigger counter or cost warnings.",
+    "diagnose": "Check the current expression without executing it. Use each reported path with at_path() to inspect the affected occurrence, including repeated uses of a shared subtree.",
     "analyze": "Inspect the shared native graph and return counts and structural heuristics as a Python dictionary.",
     "to_debug_json": "Serialize a bounded diagnostic graph, emitting shared nodes and matcher links once.",
     "debug": "Alias of to_debug_json(): serialize a bounded native diagnostic graph.",

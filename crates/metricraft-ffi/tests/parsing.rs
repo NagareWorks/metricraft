@@ -280,3 +280,41 @@ fn resolved_metricsql_graph_outlives_source_owner() {
         mc_string_free(text);
     }
 }
+
+#[test]
+fn reports_separate_invalid_arguments_from_query_errors() {
+    use metricraft_ffi::diagnostics::{mc_expr_diagnose, mc_query_diagnose};
+    unsafe {
+        let none = ptr::null();
+        assert!(mc_expr_diagnose(ptr::null(), 0, ptr::null()).is_null());
+        assert!(message().contains("null expression"));
+        assert!(mc_query_diagnose(ptr::null(), 1, 0, none).is_null());
+        assert!(message().contains("buffer"));
+        let bytes = [0xff; 2];
+        assert!(mc_query_diagnose(bytes.as_ptr(), 2, 0, none).is_null());
+        assert!(message().contains("UTF-8"));
+        let options = McParseOptions {
+            max_input_bytes: 1,
+            ..Default::default()
+        };
+        let text = mc_query_diagnose(bytes.as_ptr(), 2, 0, &options);
+        assert!(!text.is_null());
+        assert!(mc_last_error().is_null());
+        assert!(CStr::from_ptr(text)
+            .to_str()
+            .unwrap()
+            .contains("query.limit"));
+        mc_string_free(text);
+
+        let input = b"up[90s:9ms]";
+        let expr = mc_expr_parse(input.as_ptr(), input.len(), 0, none, ptr::null_mut());
+        assert!(!expr.is_null());
+        let saved = mc_query_diagnose(input.as_ptr(), input.len(), 0, none);
+        let built = mc_expr_diagnose(expr, 0, ptr::null());
+        mc_expr_free(expr);
+        assert!(!saved.is_null() && !built.is_null());
+        assert_eq!(CStr::from_ptr(saved), CStr::from_ptr(built));
+        mc_string_free(saved);
+        mc_string_free(built);
+    }
+}

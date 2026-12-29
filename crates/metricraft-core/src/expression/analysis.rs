@@ -4,7 +4,7 @@ use super::{
     parser::regex::Budget,
     render,
     syntax::Interval,
-    templates::{referenced_selector, Scope, Template, TypeChecks},
+    templates::{visit_reference, Scope, Template, TypeChecks},
     BuildOptions, Expr, Extra, Kind, Mode, ParseError, ParseErrorKind, ParseOptions, Validation,
 };
 use std::{borrow::Cow, fmt::Write, ops::Range};
@@ -136,33 +136,39 @@ impl Expr {
             return error("query.limit", message, Location::Path(vec![]));
         }
         let mut rejected = None;
-        let mut has_broad_selector = false;
+        let mut candidates = Candidates::default();
+        let mut has_aggregate = false;
         let failure = render::emit_checked(
             self,
             mode,
             options,
             TypeChecks::new(Validation::Strict),
             |node, _| {
-                has_broad_selector |= broad_selector(node);
+                if mode == Mode::MetricsQl {
+                    candidates.selector |= broad_selector(node);
+                    candidates.counter |= counter_call(node);
+                    has_aggregate |= matches!(node.0.kind, Kind::Aggregate(..));
+                }
                 Ok(())
             },
             &mut budget,
             &mut rejected,
         )
         .err();
+        candidates.counter &= has_aggregate;
         match (failure, rejected) {
             (Some(message), Some((code, node))) => {
-                self.findings(Some((node, code, message)), false)
+                self.findings(Some((node, code, message)), Candidates::default())
             }
             (Some(message), None) => error(code(budget.kind), message, Location::Path(vec![])),
-            (None, _) => self.findings(None, has_broad_selector),
+            (None, _) => self.findings(None, candidates),
         }
     }
 
     fn findings(
         &self,
         rejection: Option<(&Expr, &'static str, String)>,
-        has_broad: bool,
+        candidates: Candidates,
     ) -> Vec<Diagnostic> {
         let mut result = Vec::new();
         let mut path = Vec::new();
@@ -188,25 +194,27 @@ impl Expr {
                 path.push(slot);
             }
             parents.truncate(depth);
-            // A WITH selector can be reused as a fragment and independently
-            // as a vector. Report at the vector use, preserving its edit path.
-            let target = match &node.0.kind {
-                Kind::Template(Template::Reference(..)) if has_broad && !fragment => {
-                    match selector_at_use(&parents, &path, &mut scopes, node, &mut lookups) {
-                        Ok(value) => value.unwrap_or(node),
-                        Err(reason) => {
-                            return error("analysis.limit", reason, Location::Path(path))
-                        }
-                    }
-                }
-                _ => node,
-            };
-            parents.push(node);
-            if let Some((bad, code, reason)) = &rejection {
+            let warnings = if let Some((bad, code, reason)) = &rejection {
                 if std::ptr::eq(node, *bad) {
                     return error(code, reason.clone(), Location::Path(path));
                 }
-            } else if let Some((code, reason)) = warning(target, fragment) {
+                [None, None]
+            } else if !fragment
+                && (candidates.selector || candidates.counter)
+                && matches!(node.0.kind, Kind::Template(Template::Reference(..)))
+            {
+                // A binding may be unused or appear in several different contexts.
+                // Only the reference in the original tree has the caller's edit path.
+                match warnings_at_use(&parents, &path, &mut scopes, node, candidates, &mut lookups)
+                {
+                    Ok(found) => found,
+                    Err(reason) => return error("analysis.limit", reason, Location::Path(path)),
+                }
+            } else {
+                [warning(node, fragment), None]
+            };
+            parents.push(node);
+            for (code, reason) in warnings.into_iter().flatten() {
                 let Some(left) = remaining.checked_sub(1 + path.len()) else {
                     return error(
                         "analysis.limit",
@@ -235,13 +243,20 @@ impl Expr {
     }
 }
 
-fn selector_at_use<'a>(
+#[derive(Clone, Copy, Default)]
+struct Candidates {
+    selector: bool,
+    counter: bool,
+}
+
+fn warnings_at_use<'a>(
     parents: &[&'a Expr],
     path: &[usize],
     scopes: &mut Vec<Scope<'a>>,
     reference: &'a Expr,
+    candidates: Candidates,
     remaining: &mut usize,
-) -> super::Result<Option<&'a Expr>> {
+) -> super::Result<[Option<Warning>; 2]> {
     let mut charge = |n: usize| {
         *remaining = remaining
             .checked_sub(n)
@@ -250,7 +265,9 @@ fn selector_at_use<'a>(
     };
     charge(path.len())?;
     scopes.clear();
+    let mut input = false;
     for (&parent, &slot) in parents.iter().zip(path) {
+        input = counter_input(parent, slot, input);
         match &parent.0.kind {
             Kind::Template(Template::With(bindings, _)) => {
                 scopes.push(Scope::Bindings(&bindings[..slot], None));
@@ -261,7 +278,27 @@ fn selector_at_use<'a>(
             _ => {}
         }
     }
-    referenced_selector(scopes, reference, broad_selector, selector_fragment, charge)
+    let mut found = [None, None];
+    visit_reference(
+        scopes,
+        reference,
+        input,
+        |node, input| {
+            if input && matches!(node.0.kind, Kind::Aggregate(..)) {
+                found[0] = Some(COUNTER);
+            }
+            if candidates.selector && broad_selector(node) {
+                found[1] = Some(BROAD);
+            }
+            (!candidates.counter || found[0].is_some())
+                && (!candidates.selector || found[1].is_some())
+        },
+        |node, slot, input| {
+            (!selector_fragment(node, slot)).then(|| counter_input(node, slot, input))
+        },
+        charge,
+    )?;
+    Ok(found)
 }
 
 // Some operands describe filters on another vector. A bare selector in a
@@ -270,15 +307,16 @@ fn selector_fragment(parent: &Expr, slot: usize) -> bool {
     match &parent.0.kind {
         Kind::Call(name, _) => name.eq_ignore_ascii_case("info") && slot == 1,
         Kind::Extra(Extra::Matcher(..) | Extra::FilterRef(..)) => true,
-        // A bare x{} or an empty alternative still selects all of x.
-        Kind::Extra(Extra::BoundSelector(_, filters)) => {
-            slot != 0
-                || !super::syntax::selector_counts(filters).is_some_and(|(_, empty)| empty > 0)
-        }
+        Kind::Extra(Extra::BoundSelector(_, filters)) => slot != 0 || !unfiltered(filters),
         Kind::Template(Template::Reference(..)) => true,
         Kind::Template(Template::With(bindings, _)) => slot < bindings.len(),
         _ => false,
     }
+}
+
+// A bare x{} or an empty alternative still selects all of x.
+fn unfiltered(filters: &Expr) -> bool {
+    super::syntax::selector_counts(filters).is_some_and(|(_, empty)| empty > 0)
 }
 
 fn broad_selector(node: &Expr) -> bool {
@@ -293,25 +331,36 @@ fn broad_selector(node: &Expr) -> bool {
         })
 }
 
-fn warning(node: &Expr, fragment: bool) -> Option<(&'static str, &'static str)> {
+type Warning = (&'static str, &'static str);
+const COUNTER: Warning = (
+    "counter.aggregate_before_rate",
+    "Aggregating counters first can hide resets. Apply the counter function before aggregation.",
+);
+const BROAD: Warning = (
+    "cost.broad_selector",
+    "A lone broad regex without a metric name may select many series. Check the series count.",
+);
+
+fn counter_call(node: &Expr) -> bool {
+    matches!(&node.0.kind, Kind::Call(name, _) if ["rate", "irate", "increase"]
+        .iter().any(|s| name.eq_ignore_ascii_case(s)))
+}
+
+fn counter_input(node: &Expr, slot: usize, inherited: bool) -> bool {
+    if let Kind::Template(Template::With(bindings, _)) = &node.0.kind {
+        return inherited && slot == bindings.len();
+    }
+    slot == 0 && (counter_call(node) || inherited && transparent_input(node).is_some())
+}
+
+fn warning(node: &Expr, fragment: bool) -> Option<Warning> {
     match &node.0.kind {
-        Kind::Call(name, args)
-            if ["rate", "irate", "increase"]
-                .iter()
-                .any(|s| name.eq_ignore_ascii_case(s))
-                && args.first().is_some_and(aggregated) =>
+        Kind::Call(_, args)
+            if !fragment && counter_call(node) && args.first().is_some_and(aggregated) =>
         {
-            Some((
-                "counter.aggregate_before_rate",
-                "Aggregating counters first can hide resets. Apply the counter function before aggregation.",
-            ))
+            Some(COUNTER)
         }
-        Kind::Selector(_) if !fragment && broad_selector(node) => {
-            Some((
-                "cost.broad_selector",
-                "A lone broad regex without a metric name may select many series. Check the series count.",
-            ))
-        }
+        Kind::Selector(_) if !fragment && broad_selector(node) => Some(BROAD),
         Kind::Subquery {
             window: Interval::Literal(window),
             step: Interval::Literal(step),
@@ -336,25 +385,31 @@ fn warning(node: &Expr, fragment: bool) -> Option<(&'static str, &'static str)> 
 // Follow only the transparent wrappers of the counter input. An aggregation deeper
 // in another function or a sibling is not enough to infer the evaluation order.
 fn aggregated(mut expr: &Expr) -> bool {
-    loop {
-        expr = match &expr.0.kind {
-            Kind::Aggregate(..) => return true,
-            Kind::Parenthesized(child)
-            | Kind::Range(child, _)
-            | Kind::Subquery { child, .. }
-            | Kind::At(child, _)
-            | Kind::Offset(child, _)
-            | Kind::KeepNames(child)
-            | Kind::Extra(
-                Extra::Subquery(child, ..)
-                | Extra::Range(child, ..)
-                | Extra::BoundRange(child, _)
-                | Extra::Offset(child, ..)
-                | Extra::BoundOffset(child, _)
-                | Extra::At(child, _)
-                | Extra::Limit(child, _),
-            ) => child,
-            _ => return false,
-        }
+    while let Some(child) = transparent_input(expr) {
+        expr = child;
+    }
+    matches!(expr.0.kind, Kind::Aggregate(..))
+}
+
+fn transparent_input(expr: &Expr) -> Option<&Expr> {
+    match &expr.0.kind {
+        Kind::Extra(Extra::BoundSelector(child, filters)) if unfiltered(filters) => Some(child),
+        Kind::Template(Template::With(_, child))
+        | Kind::Parenthesized(child)
+        | Kind::Range(child, _)
+        | Kind::Subquery { child, .. }
+        | Kind::At(child, _)
+        | Kind::Offset(child, _)
+        | Kind::KeepNames(child)
+        | Kind::Extra(
+            Extra::Subquery(child, ..)
+            | Extra::Range(child, ..)
+            | Extra::BoundRange(child, _)
+            | Extra::Offset(child, ..)
+            | Extra::BoundOffset(child, _)
+            | Extra::At(child, _)
+            | Extra::Limit(child, _),
+        ) => Some(child),
+        _ => None,
     }
 }

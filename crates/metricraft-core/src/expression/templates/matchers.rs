@@ -454,22 +454,23 @@ fn binding_body(value: &Expr) -> &Expr {
     }
 }
 
-/// Search vector uses without materializing template expansion. Attribute at
-/// most one matching selector to each reference in the original query.
-pub(in crate::expression) fn referenced_selector<'a>(
+/// Walk the lexical expansion without building a new tree. Preserve the
+/// caller's state through references, parameters and nested WITH bodies.
+pub(in crate::expression) fn visit_reference<'a, S: Copy>(
     scopes: &[Scope<'a>],
     root: &'a Expr,
-    matches: fn(&Expr) -> bool,
-    fragment: fn(&Expr, usize) -> bool,
+    initial: S,
+    mut done: impl FnMut(&Expr, S) -> bool,
+    descend: fn(&Expr, usize, S) -> Option<S>,
     mut charge: impl FnMut(usize) -> Result<()>,
-) -> Result<Option<&'a Expr>> {
-    let mut pending = vec![(root, (scopes.len(), usize::MAX), 0)];
+) -> Result<()> {
+    let mut pending = vec![(root, (scopes.len(), usize::MAX), 0, initial)];
     let mut nested = Vec::new();
-    while let Some((value, mut before, depth)) = pending.pop() {
+    while let Some((value, mut before, depth, state)) = pending.pop() {
         nested.truncate(depth);
         charge(1)?;
         match &value.0.kind {
-            Kind::Selector(_) if matches(value) => return Ok(Some(value)),
+            _ if done(value, state) => return Ok(()),
             Kind::Template(Template::With(bindings, body)) => {
                 nested.push(Nested::Bindings {
                     bindings,
@@ -479,6 +480,7 @@ pub(in crate::expression) fn referenced_selector<'a>(
                     body,
                     (scopes.len() + nested.len(), usize::MAX),
                     nested.len(),
+                    state,
                 ));
             }
             Kind::Template(Template::Reference(name, args, kind))
@@ -501,25 +503,22 @@ pub(in crate::expression) fn referenced_selector<'a>(
                         body,
                         (scopes.len() + nested.len(), usize::MAX),
                         nested.len(),
+                        state,
                     ));
                 } else {
-                    pending.push((target, before, depth));
+                    pending.push((target, before, depth, state));
                 }
             }
             _ => {
                 let children = value.child_refs();
                 charge(children.len())?;
-                pending.extend(
-                    children
-                        .enumerate()
-                        .rev()
-                        .filter(|(slot, _)| !fragment(value, *slot))
-                        .map(|(_, child)| (child, before, depth)),
-                );
+                pending.extend(children.enumerate().rev().filter_map(|(slot, child)| {
+                    descend(value, slot, state).map(|next| (child, before, depth, next))
+                }));
             }
         }
     }
-    Ok(None)
+    Ok(())
 }
 
 fn resolve_slot<'a>(

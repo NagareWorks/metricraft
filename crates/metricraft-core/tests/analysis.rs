@@ -152,6 +152,45 @@ fn check_with_selectors_at_vector_uses_only() {
 }
 
 #[test]
+fn counter_advice_follows_lexical_bindings_at_their_use_sites() {
+    for (source, path) in [
+        ("WITH (a=sum(up), b=a) increase(b)", vec![2, 0]),
+        ("rate((WITH (v=sum(up)) v))", vec![0, 1]),
+        ("rate((WITH (v=up) sum(v)))", vec![]),
+        ("WITH (id(x)=x) irate(id(sum(up)))", vec![1, 0]),
+        ("WITH (f(x)=rate(x[5m])) f(sum(up))", vec![1]),
+        ("WITH (f(x)=rate(x{})) f(sum(up))", vec![1]),
+        ("WITH (f(x)=x{}) rate(f(sum(up)))", vec![1, 0]),
+        (
+            "WITH (v=sum(up), f(x)=rate(v)) WITH (v=up) f(v)",
+            vec![2, 1],
+        ),
+    ] {
+        let found = check(source, MetricsQl);
+        assert_eq!(found.len(), 1, "{source}: {found:?}");
+        assert_eq!(found[0].code, "counter.aggregate_before_rate");
+        assert_eq!(found[0].location, Location::Path(path));
+    }
+    for source in [
+        "WITH (v=rate(sum(up))) up",
+        "WITH (f(x)=up) f(rate(sum(up)))",
+        "WITH (f(x)=rate(abs(x))) f(sum(up))",
+        "WITH (f(x)=rate(x{})) f(abs(sum(up)))",
+        "WITH (x=sum(up), y=up) x + rate(y)",
+        "WITH (v=sum(up)) WITH (v=up) rate(v)",
+    ] {
+        assert!(check(source, MetricsQl).is_empty(), "{source}");
+    }
+    let filtered = check(r#"WITH (f(x)=rate(x{job="api"})) f(sum(up))"#, MetricsQl);
+    assert_eq!(filtered[0].code, "query.validation");
+    let both = check(r#"WITH (v=rate(sum({job=~".+"}))) v"#, MetricsQl);
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[0].code, "counter.aggregate_before_rate");
+    assert_eq!(both[1].code, "cost.broad_selector");
+    assert!(both.iter().all(|d| d.location == Location::Path(vec![1])));
+}
+
+#[test]
 fn target_errors_use_the_existing_validation_rules_and_suppress_advice() {
     let mut options = ParseOptions::default();
     options.build.experimental_functions = true;

@@ -7,7 +7,7 @@ use std::sync::Arc;
 mod capture;
 mod matchers;
 mod resolve;
-pub(super) use matchers::{names::Names, referenced_selector};
+pub(super) use matchers::{names::Names, visit_reference};
 mod signatures;
 
 pub(super) fn default_template(name: &str) -> bool {

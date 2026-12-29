@@ -110,6 +110,13 @@ export const groups = [
         description:
           "Store a query in SQLite and read it back when you need it.",
       },
+      {
+        slug: "examples/rule-preview",
+        source: "docs/examples/04_rule_preview/README.md",
+        title: "Preview rule edits",
+        description:
+          "Fix a broken alert and narrow a recording rule, then check the whole file before deploying it.",
+      },
     ],
   },
   {

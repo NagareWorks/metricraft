@@ -101,7 +101,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/backends
       - run: python -m pip install -e ".[dev]"
+      - name: Install vmalert for whole-file checks
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fLsS --retry 3 https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.158.0/vmutils-linux-amd64-v1.158.0.tar.gz -o vmutils.tar.gz
+          echo '1da7a2f0011b1ef80dce5b5fd58e5b1d9f864088802785ba63b7d92f950b5334  vmutils.tar.gz' | sha256sum --check
+          tar -xzf vmutils.tar.gz vmalert-prod
       - run: python scripts/dev.py conformance
+        env:
+          VMALERT: ${{ runner.temp }}/vmalert-prod
+      - name: Validate both outputs of the rule preview example
+        env:
+          METRICRAFT_NATIVE_LIB: ${{ github.workspace }}/target/debug/libmetricraft_ffi.so
+        run: |
+          example=docs/examples/04_rule_preview/main.py
+          python "$example" --output "$RUNNER_TEMP/prom.yml"
+          promtool check rules "$RUNNER_TEMP/prom.yml"
+          python "$example" --mode metricsql --output "$RUNNER_TEMP/vm.yml"
+          "$RUNNER_TEMP/vmalert-prod" -dryRun -rule.validateExpressions=true -rule="$RUNNER_TEMP/vm.yml"
       - name: Check evaluated results through the SDK client
         run: |
           export METRICRAFT_NATIVE_LIB="$GITHUB_WORKSPACE/target/debug/libmetricraft_ffi.so"

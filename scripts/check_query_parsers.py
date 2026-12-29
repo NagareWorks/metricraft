@@ -17,6 +17,22 @@ from parsing import check as check_native_parser
 from metricsql_parsing import check as check_metricsql_parser, check_generated
 
 
+def check_vmalert(binary, directory, original, partial, repaired):
+    for name, text in (("original", original), ("partial", partial), ("repaired", repaired)):
+        path = directory / (name + ".yaml")
+        path.write_text(text, encoding="utf-8")
+        result = subprocess.run(
+            [binary, "-dryRun", "-rule.validateExpressions=true", "-rule=" + str(path)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30,
+        )
+        if name == "repaired":
+            if result.returncode:
+                raise AssertionError("vmalert rejected the repaired file: " + result.stdout)
+        elif not result.returncode or 'invalid expression for rule "Down"' not in result.stdout:
+            raise AssertionError("expected vmalert to reject Down in " + name + ": " + result.stdout)
+    print("vmalert rejected both broken files and accepted the repaired rule group.")
+
+
 def check_rule_preview(directory, metricsql):
     from metricraft import QueryBuilder as Q, RuleEdit, RuleFile
 
@@ -42,6 +58,9 @@ def check_rule_preview(directory, metricsql):
             rules.write_text(result.source, encoding="utf-8")
             subprocess.run(["promtool", "check", "rules", str(rules)], check=True)
         else:
+            if binary := os.environ.get("VMALERT"):
+                partial = RuleFile.preview("api.yml", source, [RuleEdit(0, 0, total)], mode)
+                check_vmalert(binary, directory, source, partial.source, result.source)
             group, = RuleFile.inspect("api.yml", result.source, mode).groups
             metricsql.extend(("preview_" + rule.name, rule.expr) for rule in group.rules)
 

@@ -7,7 +7,7 @@ module.exports = async function resolveRequest({ github, context }) {
   }
 
   const { action, issue, comment } = context.payload;
-  const command = /^\/ci run(?: (compatibility|macos))?$/.exec(comment?.body?.trim() ?? '');
+  const command = /^\/ci run(?: (compatibility|macos|release))?$/.exec(comment?.body?.trim() ?? '');
   if (
     context.eventName !== 'issue_comment' || action !== 'created' ||
     !issue?.pull_request || !command

@@ -8,6 +8,7 @@ runs:
         targets: wasm32-unknown-unknown
         components: rustfmt, clippy
     - uses: Swatinem/rust-cache@v2
+      if: github.event_name != 'issue_comment'
       with:
         workspaces: |
           . -> target

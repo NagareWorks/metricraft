@@ -38,7 +38,7 @@ def versions(tag):
 
 
 def plan(event, ref, publish, rehearsal, target):
-    if event not in ("push", "workflow_dispatch", "pull_request"):
+    if event not in ("push", "workflow_dispatch"):
         raise ValueError("Unexpected release event")
     live = event == "workflow_dispatch" and publish
     if (live or event == "push") and not ref.startswith("refs/tags/"):

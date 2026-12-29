@@ -3,12 +3,6 @@ name: Release
 on:
   push:
     tags: ['v*']
-  pull_request:
-    paths:
-      - '.github/workflows/release.yml'
-      - 'scripts/release.py'
-      - 'scripts/go_package.py'
-      - 'scripts/tests/test_release.py'
   workflow_dispatch:
     inputs:
       publish:
@@ -43,7 +37,7 @@ jobs:
       contents: read
       actions: read
     outputs:
-      sha: ${{ github.event.pull_request.head.sha || github.sha }}
+      sha: ${{ github.sha }}
       tag: ${{ steps.plan.outputs.tag }}
       python: ${{ steps.plan.outputs.python }}
       channel: ${{ steps.plan.outputs.channel }}
@@ -57,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - id: plan
         env:
@@ -68,104 +62,14 @@ jobs:
           GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.token || '' }}
         run: python3 scripts/release.py plan
 
-  # Ordinary PR CI already runs independently on the merge ref. Rehearse
-  # the versioned artifacts on the exact PR head without repeating that CI.
-  rehearsal-wheels:
+  build:
     needs: plan
-    if: github.event_name == 'pull_request'
-    uses: ./.github/workflows/packages.yml
+    if: needs.plan.outputs.live == 'false'
+    uses: ./.github/workflows/release-build.yml
     with:
       source-sha: ${{ needs.plan.outputs.sha }}
       release-tag: ${{ needs.plan.outputs.tag }}
-
-  ci:
-    needs: plan
-    if: github.event_name != 'pull_request' && needs.plan.outputs.live == 'false' && needs.plan.outputs.target != 'npm'
-    uses: ./.github/workflows/ci.yml
-    with:
-      release-tag: ${{ needs.plan.outputs.tag }}
-
-  macos:
-    needs: plan
-    if: needs.plan.outputs.live == 'false' && needs.plan.outputs.target != 'npm'
-    uses: ./.github/workflows/packages.yml
-    with:
-      macos-only: true
-      source-sha: ${{ needs.plan.outputs.sha }}
-      release-tag: ${{ needs.plan.outputs.tag }}
-
-  python:
-    needs: [plan, ci, rehearsal-wheels, macos]
-    if: >-
-      !cancelled() && needs.macos.result == 'success' &&
-      ((github.event_name == 'pull_request' && needs.rehearsal-wheels.result == 'success') ||
-       (github.event_name != 'pull_request' && needs.ci.result == 'success'))
-    runs-on: ubuntu-22.04
-    timeout-minutes: 10
-    env: &identity
-      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
-      SOURCE_SHA: ${{ needs.plan.outputs.sha }}
-      BUILD_RUN: ${{ needs.plan.outputs.build-run }}
-      BUILD_ATTEMPT: ${{ needs.plan.outputs.attempt }}
-    steps:
-      - &checkout
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-      - &python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: metricraft-dist-*
-          path: dist
-          merge-multiple: true
-      - run: python scripts/release.py check python dist
-      - run: python -m pip install twine
-      - run: python -m twine check --strict dist/*
-      - uses: ./.github/actions/backends
-      - name: Exercise the installed Linux wheel with both servers
-        run: python typescript/tests/fixtures.py --wheel dist/*manylinux*.whl
-
-  sdk:
-    needs: plan
-    if: needs.plan.outputs.live == 'false' && needs.plan.outputs.target != 'python'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    env: *identity
-    steps:
-      - *checkout
-      - *python
-      - &node
-        uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.5.0'
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: 'v2.7.14'
-      - uses: ./.github/actions/documentation-tools
-      - uses: ./.github/actions/backends
-      - run: python scripts/release.py export npm artifacts/source
-      - name: Pack once and install the same archive in six consumers
-        working-directory: artifacts/source/typescript
-        run: |
-          npm ci --ignore-scripts
-          node node_modules/playwright-core/cli.js install --with-deps firefox webkit
-          npm run build
-          npm run test:matrix
-      - run: python scripts/release.py check npm artifacts/source/typescript
-      - uses: actions/upload-artifact@v6
-        with:
-          name: metricraft-sdk
-          path: artifacts/source/typescript/*.tgz
-          if-no-files-found: error
-          retention-days: 14
+      target: ${{ needs.plan.outputs.target }}
 
   # Only explicit dispatches at the original tag can consume its successful push run.
   publish:
@@ -181,10 +85,21 @@ jobs:
       contents: read
       actions: read
       id-token: write
-    env: *identity
+    env: &identity
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      SOURCE_SHA: ${{ needs.plan.outputs.sha }}
+      BUILD_RUN: ${{ needs.plan.outputs.build-run }}
+      BUILD_ATTEMPT: ${{ needs.plan.outputs.attempt }}
     steps:
-      - *checkout
-      - *python
+      - &checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - &python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
       - &python-files
         uses: actions/download-artifact@v7
         with:
@@ -219,7 +134,10 @@ jobs:
     env: *identity
     steps:
       - *checkout
-      - *node
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - &npm-file
         uses: actions/download-artifact@v7
         with:

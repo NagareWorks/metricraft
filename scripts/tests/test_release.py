@@ -33,7 +33,7 @@ class ReleaseTests(unittest.TestCase):
     def test_shared_tag_and_source(self):
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         for tag, version, channel in [(self.tag, "0.4.0rc2", "next"), ("v0.4.0", "0.4.0", "latest")]:
-            info = release.plan("pull_request", "refs/pull/7/merge", True, tag, "npm")
+            info = release.plan("workflow_dispatch", "refs/heads/main", False, tag, "both")
             self.assertEqual((info["channel"], info["live"], info["target"]), (channel, "false", "both"))
             python, npm = self.dir / tag / "python", self.dir / tag / "npm"
             release.export_source(info, sha, "python", python)
@@ -232,7 +232,7 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     release.check_build_run(invalid, tag, self.sha)
             gh.assert_not_called()
-            for key, bad in (("id", 43), ("event", "workflow_dispatch"), ("event", "pull_request"),
+            for key, bad in (("id", 43), ("event", "workflow_dispatch"), ("event", "pull_request"), ("event", "issue_comment"),
                              ("path", "other.yml"), ("head_branch", self.tag), ("head_sha", "0" * 40),
                              ("status", "in_progress"), ("conclusion", "failure")):
                 gh.return_value = json.dumps(dict(run, **{key: bad}))
@@ -454,10 +454,44 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaises(HTTPError):
                     release.registry("url")
 
+    def test_release_rehearsal_requires_an_authorized_command(self):
+        workflows = ROOT / ".github/workflows"
+        release_flow = (workflows / "release.yml").read_text("utf-8")
+        optional = (workflows / "compatibility.yml").read_text("utf-8")
+        build = (workflows / "release-build.yml").read_text("utf-8")
+        packages = (workflows / "packages.yml").read_text("utf-8")
+        for event in ("pull_request", "issue_comment"):
+            self.assertNotIn(f"  {event}:", release_flow)
+            with self.assertRaisesRegex(ValueError, "Unexpected release event"):
+                release.plan(event, "refs/heads/main", True, self.tag, "both")
+        command = optional.split("\n  release:\n")[1].split("\n\n")[0]
+        self.assertIn("needs: request", command)
+        self.assertIn("needs.request.outputs.suite == 'release'", command)
+        self.assertIn("source-repository: ${{ needs.request.outputs.repository }}", command)
+        self.assertIn("source-sha: ${{ needs.request.outputs.sha }}", command)
+        for caller in (command, release_flow):
+            self.assertIn("uses: ./.github/workflows/release-build.yml", caller)
+        self.assertIn("if: needs.plan.outputs.live == 'false'", release_flow)
+        self.assertIn("if: github.event_name == 'issue_comment'", build)
+        self.assertIn("needs.rehearsal-wheels.result == 'success'", build)
+        self.assertIn("needs.ci.result == 'success'", build)
+        self.assertNotIn("uses: ./.github/workflows/release.yml", optional)
+        for flow in (optional, build, packages):
+            for forbidden in (": write", "environment:", "secrets: inherit", "npm publish",
+                              "pypi-publish", "release.py github"):
+                self.assertNotIn(forbidden, flow)
+        for flow in (build, packages):
+            self.assertIn("repository: ${{ inputs.source-repository }}", flow)
+            for checkout in flow.split("uses: actions/checkout@v5")[1:]:
+                step = checkout.split("\n      - ", 1)[0]
+                self.assertIn("repository: ${{ inputs.source-repository }}", step)
+                self.assertIn("ref: ${{ inputs.source-sha }}", step)
+                self.assertIn("persist-credentials: false", step)
+
     def test_rehearsal_does_not_consult_registries_or_request_tokens(self):
         output = self.dir / "output"
-        with patch.dict(os.environ, GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/7/merge",
-                        GITHUB_OUTPUT=str(output), REHEARSAL_TAG=self.tag, PUBLISH="true", TARGET="both"), \
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
+                        GITHUB_OUTPUT=str(output), REHEARSAL_TAG=self.tag, PUBLISH="false", TARGET="both"), \
                 patch.object(sys, "argv", ["release.py", "plan"]), \
                 patch("release.urlopen", side_effect=AssertionError("unexpected network request")):
             release.main()

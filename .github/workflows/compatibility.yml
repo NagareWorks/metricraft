@@ -1,6 +1,7 @@
 name: Optional CI
 run-name: >-
-  ${{ startsWith(github.event.comment.body, '/ci run macos') && 'macOS wheels' || 'Upstream compatibility' }} · ${{ github.event.issue.number && format('PR #{0}', github.event.issue.number) || github.ref_name }}
+  ${{ startsWith(github.event.comment.body, '/ci run release') && 'Release rehearsal' ||
+      startsWith(github.event.comment.body, '/ci run macos') && 'macOS wheels' || 'Upstream compatibility' }} · ${{ github.event.issue.number && format('PR #{0}', github.event.issue.number) || github.ref_name }}
 
 on:
   workflow_dispatch:
@@ -38,7 +39,7 @@ jobs:
             const resolve = require('./.github/scripts/ci-command.cjs');
             const target = await resolve({ github, context });
             if (!target) {
-              await core.summary.addRaw('Use `/ci run`, `/ci run compatibility` or `/ci run macos` in a new PR conversation comment.').write();
+              await core.summary.addRaw('Use `/ci run`, `/ci run compatibility`, `/ci run macos` or `/ci run release` in a new PR conversation comment.').write();
               return;
             }
             for (const [key, value] of Object.entries(target)) core.setOutput(key, value);
@@ -62,6 +63,18 @@ jobs:
       macos-only: true
       source-repository: ${{ needs.request.outputs.repository }}
       source-sha: ${{ needs.request.outputs.sha }}
+
+  release:
+    needs: request
+    if: needs.request.outputs.suite == 'release' && needs.request.outputs.sha != ''
+    concurrency:
+      group: release-rehearsal-${{ needs.request.outputs.pr }}
+      cancel-in-progress: true
+    uses: ./.github/workflows/release-build.yml
+    with:
+      source-repository: ${{ needs.request.outputs.repository }}
+      source-sha: ${{ needs.request.outputs.sha }}
+      release-tag: v0.5.0
 
   upstream-matrix:
     needs: request

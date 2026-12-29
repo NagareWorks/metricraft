@@ -1042,6 +1042,7 @@ pub(super) fn emit(
         TypeChecks::new(validation),
         observe,
         budget,
+        &mut None,
     )
 }
 
@@ -1056,16 +1057,26 @@ pub(super) fn validate_rewrite(
     let mut budget = super::parser::regex::Budget::new(options.limits.max_output_bytes, usize::MAX);
     let mut checks = TypeChecks::new(validation);
     checks.explicit_references = true;
-    emit_checked(root, mode, options, checks, |_, _| Ok(()), &mut budget).map(drop)
+    emit_checked(
+        root,
+        mode,
+        options,
+        checks,
+        |_, _| Ok(()),
+        &mut budget,
+        &mut None,
+    )
+    .map(drop)
 }
 
-fn emit_checked<'a>(
+pub(super) fn emit_checked<'a>(
     root: &'a Expr,
     mode: Mode,
     options: BuildOptions,
     mut checks: TypeChecks<'a>,
     mut observe: impl FnMut(&Expr, usize) -> Result<()>,
     budget: &mut super::parser::regex::Budget,
+    rejected: &mut Option<(&'static str, &'a Expr)>,
 ) -> Result<String> {
     let validation = checks.validation;
     let limits = options.limits;
@@ -1403,12 +1414,14 @@ fn emit_checked<'a>(
                 if mode == Mode::PromQl && duration.is_none() && !options.experimental_functions {
                     if let Kind::Call(name, _) | Kind::Aggregate(name, _, _, _) = &expr.0.kind {
                         if super::functions::experimental(name) {
+                            *rejected = Some(("promql.experimental_functions", expr));
                             return Err(format!("{name} requires experimental_functions=True and server --enable-feature=promql-experimental-functions"));
                         }
                     }
                 }
                 if let Some(required) = expr.0.required_mode {
                     if required != mode {
+                        *rejected = Some(("query.dialect", expr));
                         return Err(match required {
                             Mode::MetricsQl => {
                                 "MetricsQL-only operation cannot be built in PromQL mode"
@@ -1451,6 +1464,7 @@ fn emit_checked<'a>(
                             .is_some_and(|x| x.fill_left.is_some() || x.fill_right.is_some())
                         && options.syntax_features & 8 == 0
                     {
+                        *rejected = Some(("promql.fill", expr));
                         return Err("fill requires features=('promql-binop-fill-modifiers',) and its server flag".into());
                     }
                     if mode == Mode::PromQl

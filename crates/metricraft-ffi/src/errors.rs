@@ -50,7 +50,9 @@ pub fn boundary<T>(call: impl FnOnce() -> Result<T, String>) -> Option<T> {
 pub fn last_error() -> *mut McError {
     LAST_ERROR.with(|cell| {
         if let Some((code, msg)) = cell.borrow().as_ref() {
-            if let Ok(cmsg) = CString::new(msg.as_str()) {
+            // Counted input and decoded YAML keys can contain NUL. Preserve
+            // the rest of the diagnostic when returning a C string.
+            if let Ok(cmsg) = CString::new(msg.replace('\0', "\\0")) {
                 let err = McError {
                     code: *code,
                     message: cmsg.into_raw(),

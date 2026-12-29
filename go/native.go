@@ -144,6 +144,27 @@ func (o Options) Parse(text string) (*Query, error) {
 	return o.own(ptr, err)
 }
 
+// InspectRules uses the configured dialect, features and per-expression limits.
+// Malformed rule YAML returns an error. Query issues stay on the affected rule.
+func (o Options) InspectRules(filename, source string) (RuleFile, error) {
+	if err := o.validate(); err != nil {
+		return RuleFile{}, err
+	}
+	var err *C.McError
+	text := C.go_inspect_rules((*C.uint8_t)(unsafe.Pointer(unsafe.StringData(filename))), C.size_t(len(filename)),
+		(*C.uint8_t)(unsafe.Pointer(unsafe.StringData(source))), C.size_t(len(source)),
+		C.uint32_t(o.Dialect), o.parseOptions(), &err)
+	if text == nil {
+		return RuleFile{}, nativeError(err)
+	}
+	defer C.mc_string_free(text)
+	var file RuleFile
+	if err := json.Unmarshal([]byte(C.GoString(text)), &file); err != nil {
+		return RuleFile{}, err
+	}
+	return file, nil
+}
+
 func decodeReport(text *C.char, err *C.McError) ([]Diagnostic, error) {
 	if text == nil {
 		return nil, nativeError(err)

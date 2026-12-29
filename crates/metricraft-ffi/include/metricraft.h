@@ -68,6 +68,12 @@ char *mc_query_diagnose(const uint8_t *source, size_t source_len, uint32_t mode,
                         const McParseOptions *options);
 char *mc_expr_diagnose(const McExpr *expr, uint32_t mode, const McBuildOptions *options);
 
+/* Inspect one rule document. Both counted buffers follow the source contract above.
+ * Returns owned JSON (mc_string_free) or null for malformed YAML or ABI errors. */
+char *mc_rule_file_inspect(const uint8_t *path, size_t path_len,
+                           const uint8_t *source, size_t source_len, uint32_t mode,
+                           const McParseOptions *options);
+
 /* Optional ABI-4 builder and bounded occurrence search. A step's byte slices
  * are UTF-8. Edges index earlier steps. Data and edges are each concatenated
  * in step order. All arrays are borrowed and may be null only when empty.

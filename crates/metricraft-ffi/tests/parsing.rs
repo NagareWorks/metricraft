@@ -282,6 +282,35 @@ fn resolved_metricsql_graph_outlives_source_owner() {
 }
 
 #[test]
+fn rule_report_checks_buffers_and_owns_its_output() {
+    use metricraft_ffi::diagnostics::mc_rule_file_inspect;
+    unsafe {
+        let none = ptr::null();
+        let input = b"groups: []";
+        let read = |p, len| mc_rule_file_inspect(p, len, input.as_ptr(), input.len(), 0, none);
+        assert!(read(ptr::null(), 1).is_null());
+        assert!(message().contains("buffer"));
+        assert!(read([0xff].as_ptr(), 1).is_null());
+        assert!(message().contains("UTF-8"));
+        let bad = b"groups: [{}]";
+        assert!(
+            mc_rule_file_inspect(b"a\0b".as_ptr(), 3, bad.as_ptr(), bad.len(), 0, none).is_null()
+        );
+        assert!(message().starts_with(r"a\0b: groups: [0]: missing group name"));
+        let result = read(b"x".as_ptr(), 1);
+        assert!(!result.is_null());
+        assert!(mc_last_error().is_null());
+        assert_eq!(
+            CStr::from_ptr(result).to_bytes(),
+            br#"{"path":"x","groups":[]}"#
+        );
+        mc_string_free(result);
+        assert!(mc_rule_file_inspect(ptr::null(), 0, ptr::null(), 1, 0, none).is_null());
+        assert!(message().contains("buffer"));
+    }
+}
+
+#[test]
 fn reports_separate_invalid_arguments_from_query_errors() {
     use metricraft_ffi::diagnostics::{mc_expr_diagnose, mc_query_diagnose};
     unsafe {

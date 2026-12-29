@@ -27,6 +27,23 @@ export type Diagnostic = {
   | { readonly path: readonly number[]; readonly span?: never }
   | { readonly span: readonly [number, number]; readonly path?: never }
 );
+export interface RuleFile {
+  readonly path: string;
+  readonly groups: readonly RuleGroup[];
+}
+
+export interface RuleGroup {
+  readonly name: string;
+  readonly rules: readonly Rule[];
+}
+
+export interface Rule {
+  readonly kind: "alert" | "record";
+  readonly name: string;
+  readonly expr: string;
+  readonly diagnostics: readonly Diagnostic[];
+}
+
 export interface PositionMap {
   readonly source: string;
   readonly positions: readonly {
@@ -107,6 +124,7 @@ export interface Query {
 }
 
 export interface Session {
+  inspectRules(path: string, source: string): RuleFile;
   diagnose(text: string): readonly Diagnostic[];
   parse(text: string): Query;
   parseSource(text: string): Query;
@@ -407,6 +425,16 @@ export async function open(
     }
   }
   return {
+    inspectRules(path: string, source: string): RuleFile {
+      const session = live();
+      for (const value of [path, source]) {
+        if (typeof value !== "string" || /[\uD800-\uDFFF]/u.test(value))
+          throw new TypeError("Expected well-formed rule path and YAML strings");
+        if (value.length > 8 * 1024 * 1024)
+          throw new RangeError("Rule path or YAML exceeds 8 MiB");
+      }
+      return JSON.parse(session.inspect_rules(path, source));
+    },
     diagnose(text: string): readonly Diagnostic[] {
       const session = live();
       // Reject oversized JS strings before allocating a WASM input buffer.

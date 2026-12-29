@@ -151,4 +151,6 @@ for method, name, translation in [
 ]:
     TEXT[en.parameter("QueryBuilder", method, name)[1]] = translation
 
+TEXT[en.parameter("RuleFile", "inspect", "path")[1]] = "文件标识。SDK 不会打开此路径。"
+TEXT[en.parameter("RuleFile", "inspect", "source")[1]] = "一份完整的 YAML 文档，最多 8 MiB 和 100,000 个解析事件。"
 TEXT[en.parameter("QueryBuilder", "fill", "mode")[1]] = "选择默认的 'promql' 或 'metricsql'。所有补值修饰符和 build() 应使用同一方言。"

@@ -165,7 +165,7 @@ const signature = (
                     set:text={
                       !methodsOnly
                         ? method.example
-                        : `from metricraft import QueryBuilder as Q\n\n${method.example}`
+                        : `from metricraft import ${cls.name === "QueryBuilder" ? "QueryBuilder as Q" : cls.name}\n\n${method.example}`
                     }
                   />
                 </div>

@@ -27,7 +27,7 @@ pub(super) fn name(kind: &Kind) -> &'static str {
     }
 }
 
-pub(super) struct Json {
+pub(crate) struct Json {
     pub text: String,
     limit: usize,
 }

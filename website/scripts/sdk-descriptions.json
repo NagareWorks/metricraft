@@ -1618,6 +1618,82 @@
       "读取当前节点的标签筛选或分组等字段，不遍历子节点。"
     ]
   },
+  "RuleFile": {
+    "purpose": [
+      "An ordered snapshot of one YAML document. Keep it after closing the session. No handles need to be freed.",
+      "一份 YAML 文档的有序快照。关闭会话后仍可读取，无需释放句柄。"
+    ],
+    "params": {
+      "path": [
+        "File label supplied by the caller.",
+        "调用方提供的文件标识。"
+      ],
+      "groups": [
+        "Rule groups in source order. Use zero-based positions to distinguish names that repeat.",
+        "按原文顺序排列的规则组。重名时用从零开始的下标定位。"
+      ]
+    }
+  },
+  "RuleGroup": {
+    "purpose": [
+      "A named group in a rule file.",
+      "规则文件中的一个分组。"
+    ],
+    "params": {
+      "name": [
+        "Group name as decoded from YAML.",
+        "从 YAML 解码出的组名。"
+      ],
+      "rules": [
+        "Ordered rules, including those with query errors.",
+        "按原文顺序排列的规则，包含查询有误的规则。"
+      ]
+    }
+  },
+  "Rule": {
+    "purpose": [
+      "An alerting or recording rule and the findings for its expression.",
+      "一条告警规则或记录规则及其表达式的诊断结果。"
+    ],
+    "params": {
+      "kind": [
+        "alert or record.",
+        "alert 表示告警，record 表示记录。"
+      ],
+      "name": [
+        "The alert name or the metric recorded by this rule.",
+        "告警名或这条规则记录的指标名。"
+      ],
+      "expr": [
+        "Decoded expression before parsing or rendering.",
+        "YAML 解码后的表达式，保留查询原文。"
+      ],
+      "diagnostics": [
+        "Findings for this expression. Byte spans refer to expr. An empty array means no findings.",
+        "仅包含这条表达式的问题。字节范围相对 expr 计算。空数组表示未发现问题。"
+      ]
+    }
+  },
+  "Session.inspectRules": {
+    "purpose": [
+      "Read a rule file and check each expression with the session dialect, features and per-query limits in one WASM call.",
+      "一次 WASM 调用读取规则文件，按会话方言、功能开关和单条查询限制逐条检查。"
+    ],
+    "params": {
+      "path": [
+        "File label. The SDK never opens this path.",
+        "文件标识。SDK 不会打开此路径。"
+      ],
+      "source": [
+        "One YAML document up to 8 MiB and 100,000 events. Supply its full text.",
+        "一份完整的 YAML 文档，最多 8 MiB 和 100,000 个解析事件。"
+      ]
+    },
+    "notes": [
+      "Malformed rule structure, invalid Unicode, a closed session or a report over 32 MiB throws. A bad query appears in that rule’s diagnostics and does not hide its siblings.",
+      "规则结构错误、Unicode 无效、会话已关闭或报告超过 32 MiB 时抛出异常。单条查询错误会保留在该规则的 diagnostics 中，其他规则仍可读取。"
+    ]
+  },
   "Diagnostic": {
     "purpose": [
       "Read the stable code, severity and reason. A path indexes children in the original tree, with [] at the root. A span gives the start and exclusive end of the affected UTF-8 bytes in the saved text.",

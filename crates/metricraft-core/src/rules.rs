@@ -3,6 +3,7 @@
 //! broken sibling never prevents inspecting or repairing another expression.
 
 mod batch;
+mod report;
 mod yaml;
 
 pub use batch::{RuleChange, RuleEdit, RulePreview};
@@ -61,6 +62,8 @@ pub struct RuleFile<'a> {
 }
 
 impl<'a> RuleFile<'a> {
+    pub const MAX_BYTES: usize = yaml::MAX_BYTES;
+
     /// Index one UTF-8 document (up to 8 MiB and 100,000 YAML events).
     /// The caller owns file I/O. Anchors, tags, aliases and merge keys in
     /// the rule envelope are rejected. Unrelated fields are opaque.

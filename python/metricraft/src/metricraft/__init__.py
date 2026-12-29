@@ -4,6 +4,7 @@
 
 from metricraft.builder import QueryBuilder, QueryMode, vm_only, prom_only, ParseError, Diagnostic
 
+from metricraft.rules import RuleFile, RuleGroup, Rule
 from metricraft.client import DatabaseClient
 from metricraft.models import (
     TimeValue,
@@ -35,6 +36,8 @@ __description__ = "PromQL/MetricsQL query parser, builder and HTTP client"
 __all__ = [
     # === Core Query Building ===
     'QueryBuilder', 'QueryMode', 'vm_only', 'prom_only', 'ParseError', 'Diagnostic',
+
+    'RuleFile', 'RuleGroup', 'Rule',
 
     # === TSDB Client ===
     'DatabaseClient',

@@ -34,6 +34,7 @@ test('each suite resolves a fork PR to its immutable head after checking the com
   for (const [command, suite] of [
     ['/ci run', 'compatibility'], ['/ci run compatibility', 'compatibility'],
     ['/ci run compatibility\r\n', 'compatibility'], ['/ci run macos', 'macos'],
+    ['/ci run release', 'release'],
   ]) {
     const f = fixture();
     f.context.payload.comment.body = command;
@@ -56,7 +57,7 @@ test('same-repository heads and maintain/admin permissions are supported', async
 
 test('read/triage/unknown roles cannot authorize work, even with MEMBER association', async () => {
   for (const permission of ['read', 'triage', 'none', undefined]) {
-    for (const command of ['/ci run', '/ci run macos']) {
+    for (const command of ['/ci run', '/ci run macos', '/ci run release']) {
       const f = fixture();
       f.access.permission = permission;
       f.context.payload.comment.body = command;
@@ -71,6 +72,7 @@ test('unsupported commands, extra arguments and quoted text never call the API',
   for (const body of [
     '', 'please /ci run', '> /ci run', '```\n/ci run\n```', '/ci runner',
     '/ci run unknown', '/ci run compatibility main', '/ci run; echo unsafe',
+    '/ci run release main', '/ci run release --publish', '/ci run release\n/ci run',
     '/ci run macos main', '/ci run macos\n/ci run', '/ci run macosx',
     '/ci run\n/ci run compatibility', '/ci run\nthanks',
   ]) {

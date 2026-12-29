@@ -1,6 +1,8 @@
 """Offline contracts for the shared Python, npm and Go release workflow."""
 import base64
 import hashlib
+from http.client import HTTPResponse
+import io
 import json
 import os
 from pathlib import Path
@@ -9,13 +11,14 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import go_package
 import release
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class ReleaseTests(unittest.TestCase):
@@ -30,7 +33,7 @@ class ReleaseTests(unittest.TestCase):
     def test_shared_tag_and_source(self):
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         for tag, version, channel in [(self.tag, "0.4.0rc2", "next"), ("v0.4.0", "0.4.0", "latest")]:
-            info = release.plan("pull_request", "refs/pull/7/merge", True, tag, "npm")
+            info = release.plan("workflow_dispatch", "refs/heads/main", False, tag, "both")
             self.assertEqual((info["channel"], info["live"], info["target"]), (channel, "false", "both"))
             python, npm = self.dir / tag / "python", self.dir / tag / "npm"
             release.export_source(info, sha, "python", python)
@@ -123,7 +126,7 @@ class ReleaseTests(unittest.TestCase):
         for path in files:
             path.write_bytes(path.name.encode())
         assets = [dict(name=p.name, state="uploaded", digest="sha256:" + release.digest(p)) for p in files]
-        draft = dict(assets=assets, draft=True, prerelease=True, published_at=None)
+        draft = dict(id=17, assets=assets, draft=True, prerelease=True, published_at=None)
         complete = dict(draft, draft=False, published_at="2026-12-01")
         for initial, commands in [(None, ["create", "upload", "edit"]),
                                   (dict(draft, assets=assets[:1]), ["upload", "edit"]),
@@ -146,9 +149,49 @@ class ReleaseTests(unittest.TestCase):
                 release.reconcile_github(files, self.rc, self.sha)
             run.assert_not_called()
         lookup.side_effect = [draft, draft]
-        with self.assertRaisesRegex(ValueError, "not published"):
+        with patch("release.time.monotonic", side_effect=[0, 120]), \
+                self.assertRaisesRegex(ValueError, "Could not verify GitHub .* publication"):
             release.reconcile_github(files, self.rc, self.sha)
         check.assert_called_with(self.tag, self.sha)
+
+    @patch("release.check_tag")
+    @patch("release.github_release")
+    @patch("release.subprocess.run")
+    @patch("release.time.sleep")
+    def test_github_waits_for_each_write_without_repeating_it(self, sleep, run, lookup, check):
+        file = self.dir / "sdk.tgz"
+        file.write_bytes(b"sdk")
+        draft = dict(id=17, assets=[], draft=True, prerelease=True, published_at=None)
+        asset = dict(name=file.name, state="uploaded", digest="sha256:" + release.digest(file))
+        uploaded = dict(draft, assets=[asset])
+        public = dict(uploaded, draft=False, published_at="2026-12-29")
+        unavailable = subprocess.CalledProcessError(1, ["gh", "api"], stderr=b"gh: Service Unavailable (HTTP 503)")
+        lookup.side_effect = [
+            None,  # Initial lookup
+            None, unavailable, draft,  # Draft indexed
+            draft, dict(draft, assets=[dict(asset, digest=None)]), uploaded,  # File and digest indexed
+            uploaded, dict(public, published_at=None), public,  # Publication visible
+        ]
+        release.reconcile_github([file], self.rc, self.sha)
+        self.assertEqual([call.args[0][2] for call in run.call_args_list], ["create", "upload", "edit"])
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 4, 2, 4, 2, 4])
+        check.assert_called_once_with(self.tag, self.sha)
+
+    @patch("release.github_release")
+    @patch("release.subprocess.run")
+    def test_github_never_publishes_unconfirmed_or_conflicting_assets(self, run, lookup):
+        file = self.dir / "sdk.tgz"
+        file.write_bytes(b"sdk")
+        draft = dict(id=17, assets=[], draft=True, prerelease=True, published_at=None)
+        bad = dict(name=file.name, state="uploaded", digest="sha256:wrong")
+        for observed, message in [(None, "asset upload"), (draft, "asset upload"),
+                                  (dict(draft, id=18), "ID changed"),
+                                  (dict(draft, assets=[bad]), "Conflicting")]:
+            run.reset_mock()
+            lookup.side_effect = [draft, observed]
+            with patch("release.time.monotonic", side_effect=[0, 120]), self.assertRaisesRegex(ValueError, message):
+                release.reconcile_github([file], self.rc, self.sha)
+            self.assertEqual([call.args[0][2] for call in run.call_args_list], ["upload"])
 
     @patch("release.check_tag")
     @patch("release.github_release")
@@ -159,7 +202,7 @@ class ReleaseTests(unittest.TestCase):
         file.write_bytes(b"wheel")
         empty = dict(id=7, name=file.name, state="starter", size=0, digest=None)
         full = dict(empty, state="uploaded", size=5, digest="sha256:" + release.digest(file))
-        item = dict(prerelease=True, draft=False, published_at="2026-12-01", assets=[empty])
+        item = dict(id=17, prerelease=True, draft=False, published_at="2026-12-01", assets=[empty])
         for changed in [full, dict(empty, id=8), dict(empty, size=5), dict(empty, name="other")]:
             read.return_value = json.dumps(changed)
             lookup.return_value = item
@@ -189,7 +232,7 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     release.check_build_run(invalid, tag, self.sha)
             gh.assert_not_called()
-            for key, bad in (("id", 43), ("event", "workflow_dispatch"), ("event", "pull_request"),
+            for key, bad in (("id", 43), ("event", "workflow_dispatch"), ("event", "pull_request"), ("event", "issue_comment"),
                              ("path", "other.yml"), ("head_branch", self.tag), ("head_sha", "0" * 40),
                              ("status", "in_progress"), ("conclusion", "failure")):
                 gh.return_value = json.dumps(dict(run, **{key: bad}))
@@ -274,28 +317,32 @@ class ReleaseTests(unittest.TestCase):
             file.write_bytes(file.name.encode())
         pypi = {"urls": [{"filename": f.name, "digests": {"sha256": release.digest(f)}} for f in files[:-1]]}
         integrity = "sha512-" + base64.b64encode(hashlib.sha512(files[-1].read_bytes()).digest()).decode()
-        npm = {"versions": {"0.5.0": {"dist": {"integrity": integrity}}}, "dist-tags": {"latest": "0.5.0"}}
+        dist = {"integrity": integrity, "tarball": "https://registry.npmjs.org/@metricraft/sdk/-/sdk-0.5.0.tgz"}
+        npm = {"versions": {"0.5.0": {"dist": dist}}, "dist-tags": {"latest": "0.5.0"}}
         go = self.go_files(info["tag"])
         assets = [dict(name=p.name, state="uploaded", digest="sha256:" + release.digest(p))
                   for p in files + go]
-        draft = dict(assets=assets, draft=True, prerelease=False, published_at=None)
+        draft = dict(id=17, assets=assets, draft=True, prerelease=False, published_at=None)
         complete = dict(draft, draft=False, published_at="2026-12-20")
         with patch("release.python_files", return_value=files[:-1]), \
-                patch("release.npm_file", return_value=files[-1]), patch("release.registry") as registry:
+                patch("release.npm_file", return_value=files[-1]), patch("release.registry") as registry, \
+                patch("release.urlopen", side_effect=lambda *a, **kw: io.BytesIO(files[-1].read_bytes())), \
+                patch("release.time.sleep") as sleep:
             for responses in ([None], [pypi, None], [pypi, dict(npm, **{"dist-tags": {}})],
                               [pypi, dict(npm, versions={"0.5.0": {"dist": {"integrity": "bad"}}})]):
                 registry.side_effect = responses
-                with self.assertRaises(ValueError):
+                with patch("release.time.monotonic", side_effect=[0, 600, 1200]), self.assertRaises(ValueError):
                     release.finalize(self.dir, self.dir, go[0].parent, info, self.sha)
                 run.assert_not_called()
                 lookup.assert_not_called()
             # A manual npm upload has the exact integrity. Finalize twice without publishing again.
-            registry.side_effect = [pypi, npm, pypi, npm]
+            registry.side_effect = [None, pypi, None, npm, pypi, npm]
             lookup.side_effect = [None, dict(draft, assets=[]), draft, complete, complete]
             for _ in range(2):
                 release.finalize(self.dir, self.dir, go[0].parent, info, self.sha)
             calls = [call.args[0] for call in run.call_args_list]
             self.assertEqual([cmd[2] for cmd in calls], ["create", "upload", "edit"])
+            self.assertEqual(sleep.call_count, 2)
             self.assertNotIn("--prerelease", calls[0])
             self.assertIn("npm install @metricraft/sdk@0.5.0", calls[0][-1])
             self.assertIn("go get github.com/NagareWorks/metricraft/go@v0.5.0", calls[0][-1])
@@ -303,16 +350,148 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn("--draft=false", calls[2])
             check.assert_called_with(info["tag"], self.sha)
 
+    def test_published_python_waits_for_all_files(self):
+        file = self.dir / "sdk.whl"
+        file.write_bytes(b"wheel")
+        available = {"urls": [{"filename": file.name, "digests": {"sha256": release.digest(file)}}]}
+        with patch.dict(os.environ, RELEASE_TAG=self.tag, SOURCE_SHA=self.sha), \
+                patch.object(sys, "argv", ["release.py", "published", "python", "dist"]), \
+                patch("release.python_files", return_value=[file]), patch("release.check_tag"), \
+                patch("release.registry", side_effect=[None, {"urls": []}, available]), \
+                patch("release.time.sleep") as sleep:
+            release.main()
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [10, 20])
+
+    def npm_artifact(self):
+        sdk = self.dir / "sdk.tgz"
+        sdk.write_bytes(b"verified package")
+        version = self.rc["npm"]
+        dist = {"integrity": "sha512-" + base64.b64encode(hashlib.sha512(sdk.read_bytes()).digest()).decode(),
+                "tarball": f"https://registry.npmjs.org/@metricraft/sdk/-/sdk-{version}.tgz"}
+        return sdk, {"versions": {version: {"dist": dist}}, "dist-tags": {"next": version}}
+
+    def test_published_npm_waits_for_version_channel_and_download_without_republishing(self):
+        sdk, ready = self.npm_artifact()
+        old = {**ready, "dist-tags": {"next": "0.4.0-rc.1"}}
+        early = dict(ready, versions={})
+        # Neither partial view may authorize publishing again.
+        for partial in (old, early):
+            with self.assertRaises(ValueError):
+                release.missing_npm(sdk, self.rc, partial)
+        url = ready["versions"][self.rc["npm"]]["dist"]["tarball"]
+        with patch.dict(os.environ, RELEASE_TAG=self.tag, SOURCE_SHA=self.sha), \
+                patch.object(sys, "argv", ["release.py", "published", "npm", "sdk"]), \
+                patch("release.npm_file", return_value=sdk), patch("release.check_tag"), \
+                patch("release.subprocess.run") as run, patch("release.time.sleep") as sleep, \
+                patch("release.registry", side_effect=[None, early, old, ready, ready]), \
+                patch("release.urlopen", side_effect=[HTTPError(url, 404, "", {}, None),
+                                                      io.BytesIO(sdk.read_bytes())]) as get:
+            release.main()
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [10, 20, 30, 30])
+        self.assertEqual([call.args[0] for call in get.call_args_list], [url, url])
+        run.assert_not_called()
+
+    def test_npm_readback_stops_at_deadline_even_on_transport_errors(self):
+        sdk, _ = self.npm_artifact()
+        failures = [HTTPError("url", status, "", {}, None) for status in (429, 503)] + [TimeoutError()]
+        with patch("release.registry", side_effect=failures), patch("release.time.sleep") as sleep, \
+                patch("release.time.monotonic", side_effect=[0, 0, 596, 600]), \
+                self.assertRaisesRegex(ValueError, "Could not verify npm"):
+            release.wait_for_npm(sdk, self.rc)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [10, 4])
+
+    def test_interrupted_npm_transfer_retries_but_complete_mismatch_does_not(self):
+        sdk, ready = self.npm_artifact()
+        expected = sdk.read_bytes()
+
+        bodies = iter([expected[:3], expected, b"x" * len(expected)])
+
+        def download(url, timeout):
+            socket = Mock()
+            headers = f"HTTP/1.1 200 OK\r\nContent-Length: {len(expected)}\r\n\r\n"
+            socket.makefile.return_value = io.BytesIO(headers.encode() + next(bodies))
+            result = HTTPResponse(socket)
+            result.begin()
+            return result
+
+        with patch("release.registry", return_value=ready), patch("release.time.sleep") as sleep, \
+                patch("release.urlopen", side_effect=download):
+            release.wait_for_npm(sdk, self.rc)
+            with self.assertRaisesRegex(ValueError, "Downloaded npm tarball differs"):
+                release.wait_for_npm(sdk, self.rc)
+        sleep.assert_called_once_with(10)
+
+    def test_github_lookup_preserves_permission_diagnostics(self):
+        denied = subprocess.CalledProcessError(1, ["gh", "api"], stderr=b"gh: Forbidden (HTTP 403)\n")
+        with patch("release.subprocess.check_output", side_effect=denied), \
+                patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                self.assertRaises(subprocess.CalledProcessError):
+            release.github_release(self.tag)
+        self.assertIn("gh: Forbidden (HTTP 403)", stderr.getvalue())
+
+    def test_npm_readback_rejects_permanent_errors_without_retrying(self):
+        sdk, ready = self.npm_artifact()
+        with patch("release.time.sleep", side_effect=AssertionError("unexpected retry")):
+            with patch("release.registry", side_effect=HTTPError("url", 403, "", {}, None)), \
+                    self.assertRaises(HTTPError):
+                release.wait_for_npm(sdk, self.rc)
+            with patch("release.registry", return_value=ready):
+                with patch("release.urlopen", return_value=io.BytesIO(b"wrong")), \
+                        self.assertRaisesRegex(ValueError, "Downloaded npm tarball differs"):
+                    release.wait_for_npm(sdk, self.rc)
+                for tags in ({"next": "0.4.0-rc.3"}, {"next": self.rc["npm"], "latest": self.rc["npm"]}):
+                    with patch.dict(ready["dist-tags"], tags), self.assertRaisesRegex(ValueError, "dist-tags"):
+                        release.wait_for_npm(sdk, self.rc)
+                dist = ready["versions"][self.rc["npm"]]["dist"]
+                with patch.dict(dist, tarball="https://example.invalid"), self.assertRaisesRegex(ValueError, "URL"):
+                    release.wait_for_npm(sdk, self.rc)
+                with patch.dict(dist, integrity="wrong"), self.assertRaisesRegex(ValueError, "differs"):
+                    release.wait_for_npm(sdk, self.rc)
+
     def test_lookup_failures_are_not_absence(self):
         for status in (401, 403, 429, 500):
             with patch("release.urlopen", side_effect=HTTPError("url", status, "error", {}, None)):
                 with self.assertRaises(HTTPError):
                     release.registry("url")
 
+    def test_release_rehearsal_requires_an_authorized_command(self):
+        workflows = ROOT / ".github/workflows"
+        release_flow = (workflows / "release.yml").read_text("utf-8")
+        optional = (workflows / "compatibility.yml").read_text("utf-8")
+        build = (workflows / "release-build.yml").read_text("utf-8")
+        packages = (workflows / "packages.yml").read_text("utf-8")
+        for event in ("pull_request", "issue_comment"):
+            self.assertNotIn(f"  {event}:", release_flow)
+            with self.assertRaisesRegex(ValueError, "Unexpected release event"):
+                release.plan(event, "refs/heads/main", True, self.tag, "both")
+        command = optional.split("\n  release:\n")[1].split("\n\n")[0]
+        self.assertIn("needs: request", command)
+        self.assertIn("needs.request.outputs.suite == 'release'", command)
+        self.assertIn("source-repository: ${{ needs.request.outputs.repository }}", command)
+        self.assertIn("source-sha: ${{ needs.request.outputs.sha }}", command)
+        for caller in (command, release_flow):
+            self.assertIn("uses: ./.github/workflows/release-build.yml", caller)
+        self.assertIn("if: needs.plan.outputs.live == 'false'", release_flow)
+        self.assertIn("if: github.event_name == 'issue_comment'", build)
+        self.assertIn("needs.rehearsal-wheels.result == 'success'", build)
+        self.assertIn("needs.ci.result == 'success'", build)
+        self.assertNotIn("uses: ./.github/workflows/release.yml", optional)
+        for flow in (optional, build, packages):
+            for forbidden in (": write", "environment:", "secrets: inherit", "npm publish",
+                              "pypi-publish", "release.py github"):
+                self.assertNotIn(forbidden, flow)
+        for flow in (build, packages):
+            self.assertIn("repository: ${{ inputs.source-repository }}", flow)
+            for checkout in flow.split("uses: actions/checkout@v5")[1:]:
+                step = checkout.split("\n      - ", 1)[0]
+                self.assertIn("repository: ${{ inputs.source-repository }}", step)
+                self.assertIn("ref: ${{ inputs.source-sha }}", step)
+                self.assertIn("persist-credentials: false", step)
+
     def test_rehearsal_does_not_consult_registries_or_request_tokens(self):
         output = self.dir / "output"
-        with patch.dict(os.environ, GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/7/merge",
-                        GITHUB_OUTPUT=str(output), REHEARSAL_TAG=self.tag, PUBLISH="true", TARGET="both"), \
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
+                        GITHUB_OUTPUT=str(output), REHEARSAL_TAG=self.tag, PUBLISH="false", TARGET="both"), \
                 patch.object(sys, "argv", ["release.py", "plan"]), \
                 patch("release.urlopen", side_effect=AssertionError("unexpected network request")):
             release.main()

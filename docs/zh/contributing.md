@@ -56,9 +56,9 @@ CI 还会通过 SDK 客户端，对隔离的 Prometheus 3.17.0 与 VictoriaMetri
 
 独立[兼容性工作流](../../.github/workflows/compatibility.yml) 发现官方 PromQL/MetricsQL 能力，发布 Job Summary 和 `metricraft-upstream-compatibility` 产物，其中包含 `matrix.md`、`matrix.json`、已验证上游源码快照和运行日志。报告、清单和比较快照都是生成输出，不提交。该工作流独立于单元测试和固定版本发布解析器测试集。
 
-有 write、maintain 或 admin 权限的贡献者可在 PR 会话里新发一条评论，单独写一条命令。用 `/ci run` 或 `/ci run compatibility` 运行实时上游兼容性矩阵，用 `/ci run macos` 检查 Intel 和 Apple Silicon 上的 Rust 核心、ABI、wheel 构建和安装。
+有 write、maintain 或 admin 权限的贡献者可在 PR 会话里新发一条评论，单独写一条命令。用 `/ci run` 或 `/ci run compatibility` 运行实时上游兼容性矩阵，用 `/ci run macos` 检查 Intel 和 Apple Silicon 上的 Rust 核心、ABI、wheel 构建和安装。用 `/ci run release` 在 PR 当前提交上演练 Python 和 npm 打包，不发布。
 
-命令会锁定当时的 PR 提交（含 fork），使用只读令牌运行，不共享构建缓存。在 **Actions → Optional CI** 的运行摘要中可查看仓库和提交 SHA。推送新提交后需要重新发命令。这两项检查独立于 `required-checks`。用 **Run workflow** 可手动选择分支或标签运行上游兼容性矩阵。固定版本的兼容性检查仍在每个 PR 上自动运行。
+命令会锁定当时的 PR 提交（含 fork），使用只读令牌运行，不共享构建缓存。在 **Actions → Optional CI** 的运行摘要中可查看仓库和提交 SHA。推送新提交后需要重新发命令。这些检查独立于 `required-checks`。用 **Run workflow** 可手动选择分支或标签运行上游兼容性矩阵。固定版本的兼容性检查仍在每个 PR 上自动运行。
 
 本地先构建原生 SDK，再运行 `python scripts/compatibility/check.py --output /path/outside/checkout/compatibility`。需要 curl、Go 和 promtool 3.17.0。`--offline` 复用输出目录中已验证的源码快照。检测漂移时，下载先前产物并传入 `--compare /download/matrix.json --check`；仓库不维护基线快照。签名缺失、主题未覆盖和解析器拒绝会失败；后端语义、规范化格式和未发布新增功能明确分类。`sampled` 只表示所列样例通过解析，不代表完整语言或语义支持。网络或提取失败不会静默使用过期数据。
 
@@ -115,7 +115,7 @@ PyPI 和 npm 分别使用 `release` 与 `npm` 环境保护发布。管理员应�
 | `v0.4.0-rc.2` | `0.4.0rc2` | `0.4.0-rc.2` | `next` |
 | `v0.4.0` | `0.4.0` | `0.4.0` | `latest` |
 
-在 **Release → Run workflow** 中选择分支，保持 **publish** 关闭，按上表填写 **rehearsal-tag** 就能只做演练。修改发布工作流或契约测试的 PR 会用最新提交演练正式版。不要手动运行历史标签，它们仍使用当时的工作流。
+在 **Release → Run workflow** 中选择分支，保持 **publish** 关闭，按上表填写 **rehearsal-tag** 就能只做演练。普通 PR 会自动运行发布契约测试。需要完整演练时，用 `/ci run release` 触发。不要手动运行历史标签，它们仍使用当时的工作流。
 
 1. 只推送一次共用标签。这一步只构建和验收三个 SDK。等待完整 CI、四个平台的 wheel 安装、sdist 重建、两个真实后端的查询、同一 npm 包在六种运行时的测试，以及 Linux 和 Windows 上的 Go 安装测试通过。记下这次推送触发的运行 ID，产物保留 14 天。
 2. 首次发布 npm 包时，维护者可以从这次标签构建下载已验收的 `.tgz`，按上表选择分发标签并公开发布。不要重新打包或使用演练产物。自动上传使用 `NagareWorks/metricraft` 的 `release.yml` 配置可信发布。PyPI 使用 `release` 环境，npm 使用 `npm` 环境并允许直接发布。

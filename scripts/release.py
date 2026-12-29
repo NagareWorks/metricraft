@@ -2,6 +2,7 @@
 import base64
 from email.parser import BytesParser
 import hashlib
+from http.client import IncompleteRead
 import io
 import json
 import os
@@ -12,13 +13,16 @@ import subprocess
 import sys
 import tarfile
 import time
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 import zipfile
 
 import go_package
 from build_native_wheel import TARGETS
 from check_native_wheel import verify
+
+
+NPM_REGISTRY = "https://registry.npmjs.org/@metricraft%2fsdk"
 
 
 def versions(tag):
@@ -34,7 +38,7 @@ def versions(tag):
 
 
 def plan(event, ref, publish, rehearsal, target):
-    if event not in ("push", "workflow_dispatch", "pull_request"):
+    if event not in ("push", "workflow_dispatch"):
         raise ValueError("Unexpected release event")
     live = event == "workflow_dispatch" and publish
     if (live or event == "push") and not ref.startswith("refs/tags/"):
@@ -199,10 +203,45 @@ def channel_key(version):
     return int(major), int(minor), int(patch), rc is None, int(rc or 0)
 
 
+def wait_for_visibility(label, read, *, timeout, step):
+    """Poll read-only state after a write. A false result means the new state is not visible yet."""
+    deadline = time.monotonic() + timeout
+    delay = step
+    while True:
+        try:
+            result = read()
+            if result:
+                return result
+            reason = "not visible yet"
+        except HTTPError as error:
+            if error.code not in (404, 429) and not 500 <= error.code < 600:
+                raise
+            reason = f"HTTP {error.code} from {error.url}"
+        except subprocess.CalledProcessError as error:
+            if not re.search(rb"\bHTTP (429|5\d\d)\b", error.stderr or b""):
+                raise
+            reason = error.stderr.decode(errors="replace").strip()
+        except (URLError, TimeoutError, ConnectionError, IncompleteRead, subprocess.TimeoutExpired) as error:
+            reason = str(error)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError(f"Could not verify {label} after {timeout}s ({reason}). Check before retrying.")
+        pause = min(delay, remaining)
+        print(f"Waiting for {label} ({reason}). Checking again in {pause:.0f}s.", flush=True)
+        time.sleep(pause)
+        delay = min(delay + step, 30)
+
+
 def github_release(tag):
     # The authenticated list includes drafts, including interrupted uploads.
-    pages = json.loads(subprocess.check_output([
-        "gh", "api", "--paginate", "--slurp", "repos/{owner}/{repo}/releases?per_page=100"]))
+    try:
+        pages = json.loads(subprocess.check_output([
+            "gh", "api", "--paginate", "--slurp", "repos/{owner}/{repo}/releases?per_page=100"],
+            stderr=subprocess.PIPE, timeout=30))
+    except subprocess.CalledProcessError as error:
+        if error.stderr:
+            print(error.stderr.decode(errors="replace").rstrip(), file=sys.stderr)
+        raise
     matches = [item for page in pages for item in page if item["tag_name"] == tag]
     if len(matches) > 1:
         raise ValueError("Ambiguous release for " + tag)
@@ -227,18 +266,34 @@ def reconcile_github(files, release, sha):
     tag = release["tag"]
     rc = release["channel"] == "next"
 
-    def missing(item):
+    def missing(item, *, reading_back=False):
         if not item or item["prerelease"] != rc:
             raise ValueError("Missing release or unexpected prerelease status")
         assets = {a["name"]: a for a in item["assets"]}
         pending = []
         for path in files:
             asset = assets.get(path.name)
-            if not asset or empty_upload(asset):
+            if not asset or empty_upload(asset) or (
+                    reading_back and asset["state"] == "uploaded" and asset.get("digest") is None):
                 pending.append(path)
             elif asset["state"] != "uploaded" or asset["digest"] != "sha256:" + digest(path):
                 raise ValueError("Conflicting GitHub asset " + path.name)
         return pending
+
+    def read_back(stage, release_id=None):
+        def observed():
+            current = github_release(tag)
+            if current is None:
+                return None
+            if release_id is not None and current["id"] != release_id:
+                raise ValueError("GitHub release ID changed during publication")
+            if missing(current, reading_back=True) and stage != "creation":
+                return None
+            if stage == "publication" and (current["draft"] or not current["published_at"]):
+                return None
+            return current
+
+        return wait_for_visibility(f"GitHub {tag} {stage}", observed, timeout=120, step=2)
 
     item = github_release(tag)
     if not item:
@@ -247,39 +302,43 @@ def reconcile_github(files, release, sha):
         if rc:
             args.append("--prerelease")
         subprocess.run(args, check=True)
-        item = github_release(tag)
+        item = read_back("creation")
     pending = missing(item)
     if pending:
         for asset in item["assets"]:
             if asset["name"] in {path.name for path in pending} and empty_upload(asset):
                 clear_empty_upload(asset)
         subprocess.run(["gh", "release", "upload", tag, *pending], check=True)
-        item = github_release(tag)
-    if missing(item):
-        raise ValueError("GitHub release is missing verified files")
+        item = read_back("asset upload", item["id"])
     if item["draft"]:
         check_tag(tag, sha)
         subprocess.run(["gh", "release", "edit", tag, "--draft=false"], check=True)
-        item = github_release(tag)
-    if missing(item) or item["draft"] or not item["published_at"]:
+        item = read_back("publication", item["id"])
+    if not item["published_at"]:
         raise ValueError("GitHub release was not published with all expected files")
 
 
-def missing_npm(path, release, response):
+def missing_npm(path, release, response, *, allow_lag=False):
     if response is None:
         return [path]
     version = release["npm"]
     previous = response["versions"].get(version)
+    if previous is not None:
+        expected = "sha512-" + base64.b64encode(hashlib.sha512(path.read_bytes()).digest()).decode()
+        if previous["dist"]["integrity"] != expected:
+            raise ValueError("npm tarball differs from the checked artifact")
+    current = response["dist-tags"].get(release["channel"])
+    if release["channel"] == "next" and response["dist-tags"].get("latest") == version:
+        raise ValueError("Unexpected npm dist-tags for a release candidate")
     if previous is None:
-        current = response["dist-tags"].get(release["channel"])
+        if allow_lag and current == version:
+            return [path]
         if current is not None and channel_key(current) >= channel_key(version):
             raise ValueError("Refusing to roll back or overwrite the npm channel")
         return [path]
-    expected = "sha512-" + base64.b64encode(hashlib.sha512(path.read_bytes()).digest()).decode()
-    if previous["dist"]["integrity"] != expected:
-        raise ValueError("npm tarball differs from the checked artifact")
-    if response["dist-tags"].get(release["channel"]) != version or (
-            release["channel"] == "next" and response["dist-tags"].get("latest") == version):
+    if current != version:
+        if allow_lag and (current is None or channel_key(current) < channel_key(version)):
+            return [path]
         raise ValueError("Existing npm version has unexpected dist-tags. Do not publish again.")
     return []
 
@@ -294,6 +353,32 @@ def registry(url):
         raise
 
 
+def wait_for_npm(path, release):
+    # The version, dist-tag and tarball can become visible at different times.
+    version = release["npm"]
+    url = f"https://registry.npmjs.org/@metricraft/sdk/-/sdk-{version}.tgz"
+
+    def available():
+        metadata = registry(NPM_REGISTRY)
+        if missing_npm(path, release, metadata, allow_lag=True):
+            return False
+        if metadata["versions"][version]["dist"]["tarball"] != url:
+            raise ValueError("Unexpected npm tarball URL")
+        expected = path.read_bytes()
+        with urlopen(url, timeout=30) as response:
+            # A bounded HTTPResponse.read(n) can silently return a truncated body.
+            # read() enforces Content-Length when the advertised size matches our artifact.
+            length = getattr(response, "length", None)
+            if length is not None and length != len(expected):
+                raise ValueError("Downloaded npm tarball size differs from the checked artifact")
+            actual = response.read() if length is not None else response.read(len(expected) + 1)
+        if actual != expected:
+            raise ValueError("Downloaded npm tarball differs from the checked artifact")
+        return True
+
+    wait_for_visibility(f"npm {version}", available, timeout=600, step=10)
+
+
 def check_tag(tag, sha):
     ref = "refs/tags/" + tag
     remote = subprocess.check_output(["git", "ls-remote", "origin", ref, ref + "^{}"], text=True)
@@ -306,17 +391,24 @@ def pending_files(side, files, release):
     if side == "python":
         return missing_python(files, registry(
             "https://pypi.org/pypi/metricraft/" + release["python"] + "/json"))
-    return missing_npm(files[0], release, registry("https://registry.npmjs.org/@metricraft%2fsdk"))
+    return missing_npm(files[0], release, registry(NPM_REGISTRY))
+
+
+def wait_for_publication(side, files, release):
+    if side == "npm":
+        wait_for_npm(files[0], release)
+    else:
+        wait_for_visibility(f"PyPI {release['python']}", lambda: not pending_files(side, files, release),
+                            timeout=600, step=10)
 
 
 def finalize(dist, sdk, go_dist, release, sha):
     python = python_files(dist, release, sha)
     npm = npm_file(sdk, release, sha)
     go = go_package.release_files(go_dist, release["tag"], sha)
+    wait_for_publication("python", python, release)
+    wait_for_publication("npm", [npm], release)
     check_tag(release["tag"], sha)
-    for side, files in (("python", python), ("npm", [npm])):
-        if pending_files(side, files, release):
-            raise ValueError(f"{side} publication incomplete. Resume that side before finalizing.")
     reconcile_github([*python, npm, *go], release, sha)
 
 
@@ -377,20 +469,17 @@ def main():
     if action not in ("pending", "published"):
         raise ValueError("Unexpected release operation")
     check_tag(release["tag"], sha)
-    for delay in ([0] if action == "pending" else [0, 10, 20, 30]):
-        time.sleep(delay)
-        pending = pending_files(side, files, release)
-        if action == "pending":
-            if pending and side == "python":
-                folder = Path("missing")
-                folder.mkdir()
-                for path in pending:
-                    shutil.copyfile(path, folder / path.name)
-            output(count=len(pending))
-            return
-        if not pending:
-            return
-    raise SystemExit("Published artifacts not visible. Verify registry state before retrying.")
+    if action == "published":
+        wait_for_publication(side, files, release)
+        return
+
+    pending = pending_files(side, files, release)
+    if pending and side == "python":
+        folder = Path("missing")
+        folder.mkdir()
+        for path in pending:
+            shutil.copyfile(path, folder / path.name)
+    output(count=len(pending))
 
 
 if __name__ == "__main__":

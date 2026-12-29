@@ -101,6 +101,7 @@ posting one command in a new PR conversation comment.
 | --- | --- |
 | `/ci run` or `/ci run compatibility` | Discover and test live upstream capabilities. |
 | `/ci run macos` | Test the Rust core and ABI, build wheels and verify installation on Intel and Apple Silicon. |
+| `/ci run release` | Rehearse versioned Python and npm builds on the PR head without publishing. |
 
 Each command tests the current PR head, including forks, with a read-only token
 and no shared build caches. Find the tested repository and SHA in the run summary
@@ -231,9 +232,9 @@ library from each ZIP and verify the exported symbols.
 | `v0.4.0` | `0.4.0` | `0.4.0` | `latest` |
 
 For a read-only rehearsal, select a branch in **Release → Run workflow**.
-Leave **publish** off and set **rehearsal-tag** to either format. PRs touching
-the release workflow or its contract tests rehearse the stable version on the
-PR head. Never dispatch a historical tag. It uses its original workflow.
+Leave **publish** off and set **rehearsal-tag** to either format. For PRs,
+request the full rehearsal with `/ci run release`. Ordinary CI runs the release
+contract tests automatically. Never dispatch a historical tag. It uses its original workflow.
 
 1. Push the shared tag once. This builds and tests the three SDKs. Wait for
    full CI, installs on all four wheel platforms, the sdist rebuild, checks

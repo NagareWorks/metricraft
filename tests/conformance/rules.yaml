@@ -1,0 +1,16 @@
+groups:
+  - name: 服务
+    rules:
+      - alert: Traffic
+        expr: |-
+          up{job="服务"} + )
+      - alert: Traffic
+        expr: >-
+          rate(sum(requests_total)[5m:1m])
+      - record: api:up
+        expr: up
+        labels: {team: ops}
+  - name: 服务
+    rules:
+      - record: api:median
+        expr: median(up)

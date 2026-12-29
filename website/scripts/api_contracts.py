@@ -116,7 +116,17 @@ EXAMPLES = {
 }
 
 
+RULE_FILE = (
+    "Read a rule file and check each decoded expression independently with the selected dialect, features and per-query limits.",
+    "RuleFile — immutable path and groups in source order. Each group has a name and a tuple of rules. Each rule has kind ('alert' or 'record'), name, expr and diagnostics. Use zero-based positions to distinguish repeated names.",
+    "Invalid YAML structure or a report over 32 MiB raises ValueError. A bad query stays on its rule. Byte spans refer to the decoded expr. No cleanup is required.",
+    'RuleFile.inspect("alerts.yml", "groups: [{name: api, rules: [{alert: Down, expr: up}]}]").groups[0].rules[0].diagnostics',
+)
+
+
 def contract(cls, entry):
+    if cls == "RuleFile":
+        return RULE_FILE
     name = entry["name"]
     if cls == "QueryBuilder":
         return (PURPOSES[name], RETURNS.get(name, "QueryBuilder — a new immutable expression sharing unchanged native subtrees. The receiver is unchanged; no data is queried."), NOTES.get(name, ""), EXAMPLES.get(name, ""))

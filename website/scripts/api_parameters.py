@@ -141,6 +141,12 @@ CONFIG_PARAMS = {
 
 
 def parameter(cls, method, name):
+    if cls == "RuleFile":
+        if name == "path":
+            return ("str", "File label. The SDK never opens this path.")
+        if name == "source":
+            return ("str", "One complete YAML document, up to 8 MiB and 100,000 events.")
+        return parameter("QueryBuilder", "diagnose_query", name)
     if cls == "QueryBuilder" and method in ("fill", "fill_left", "fill_right") and name == "mode":
         return ("QueryMode | str", "Select 'promql' (default) or 'metricsql'. Use the same dialect for all fill modifiers and build().")
     if cls == "QueryBuilder" and method in ("find", "rewrite"):

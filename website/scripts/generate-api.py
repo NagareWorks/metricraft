@@ -68,7 +68,7 @@ def main():
         return result
 
     output = []
-    for name in ("QueryBuilder", "DatabaseClient", "PrometheusConfig", "VMSingleConfig", "VMClusterConfig", "HttpClientOptions"):
+    for name in ("QueryBuilder", "RuleFile", "DatabaseClient", "PrometheusConfig", "VMSingleConfig", "VMClusterConfig", "HttpClientOptions"):
         node, path = classes[name]
         entries = {k: v for k, v in methods(name).items() if not k.startswith("_") or k == "__init__"}
         if name == "HttpClientOptions" and "__init__" not in entries:
@@ -92,7 +92,9 @@ def main():
                     p["type"], p["description"] = parameter(name, editorial["name"], p["name"])
             except KeyError as exc:
                 raise SystemExit(f"Missing editorial contract: {name}.{key} / {exc}") from exc
-            entry["category"] = CATEGORIES[entry["group"]] if name == "QueryBuilder" else "client" if name == "DatabaseClient" else "configuration"
+            entry["category"] = (CATEGORIES[entry["group"]] if name == "QueryBuilder"
+                                 else "diagnostics" if name == "RuleFile"
+                                 else "client" if name == "DatabaseClient" else "configuration")
             entry["id"] = f"api-{name.lower()}-{key}"
         output.append({"name": name, "methods": sorted(entries.values(), key=lambda m: m["name"])})
     destination = ROOT / "website/.generated/api.json"

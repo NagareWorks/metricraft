@@ -12,10 +12,15 @@ export const categories = {
   functions: "Call",
   templates: "Binding Ref TemplateCall Builder.With Query.Resolve",
   diagnostics:
-    "Diagnostic Diagnose Options.Diagnose Query.Diagnose Query.Find Filter ValueType ValueType.Instant ValueType.RangeVector ValueType.Scalar ValueType.Text Path Query.At Query.SharesNode Edit Query.ReplaceAt Query.ReplaceMany Query.Rewrite ParseError ParseError.Error ErrorKind ErrorKind.Syntax ErrorKind.Validation ErrorKind.DialectError ErrorKind.Unsupported ErrorKind.Limit ErrorKind.Other ErrClosed",
+    "RuleFile RuleGroup Rule InspectRules Options.InspectRules Diagnostic Diagnose Options.Diagnose Query.Diagnose Query.Find Filter ValueType ValueType.Instant ValueType.RangeVector ValueType.Scalar ValueType.Text Path Query.At Query.SharesNode Edit Query.ReplaceAt Query.ReplaceMany Query.Rewrite ParseError ParseError.Error ErrorKind ErrorKind.Syntax ErrorKind.Validation ErrorKind.DialectError ErrorKind.Unsupported ErrorKind.Limit ErrorKind.Other ErrClosed",
 };
 
 export const purpose = {
+  RuleFile: "一份 YAML 文档的快照。用从零开始的组和规则下标区分重名项。",
+  RuleGroup: "规则组，保留查询有误的规则。",
+  Rule: "告警规则或记录规则。诊断位置相对解码后的 Expr 计算，无需关闭句柄。",
+  InspectRules: "用默认限制逐条检查传入的 YAML。文件名仅用于标识，SDK 不会读取磁盘。",
+  "Options.InspectRules": "按配置的方言、功能开关及单条查询限制检查规则。文件结构错误返回 error，查询错误保留在对应规则中。",
   Builder:
     "不可变的构建计划。每次链式调用都只增加一条指令，编译时一次性交给 Rust 校验。",
   Metric: "选择指定指标。可继续用 Match 添加标签条件。",
@@ -123,6 +128,16 @@ export const purpose = {
 };
 
 export const params = {
+  filename: ["File label. No file is opened.", "文件标识，不会打开文件。"],
+  source: ["One YAML document, up to 8 MiB and 100,000 events. Reports over 32 MiB return an error.", "一份完整的 YAML 文档，最多 8 MiB 和 100,000 个解析事件。报告超过 32 MiB 时返回错误。"],
+  "RuleFile.Path": ["File label supplied by the caller.", "调用方提供的文件标识。"],
+  "RuleFile.Groups": ["Groups in source order.", "按原文顺序排列的分组。"],
+  "RuleGroup.Name": ["Group name decoded from YAML.", "从 YAML 解码出的组名。"],
+  "RuleGroup.Rules": ["Rules in source order, including invalid expressions.", "按原文顺序排列的规则，包含查询有误的规则。"],
+  "Rule.Kind": ["alert or record.", "alert 表示告警，record 表示记录。"],
+  "Rule.Name": ["Alert name or recorded metric.", "告警名或记录的指标名。"],
+  "Rule.Expr": ["Query text decoded from YAML.", "YAML 解码后的查询文本。"],
+  "Rule.Diagnostics": ["Findings for Expr. Empty when no issues were found.", "这条表达式的诊断结果。未发现问题时为空。"],
   "Metric.name": [
     "Metric name, e.g. http_requests_total.",
     "指标名，例如 http_requests_total。",

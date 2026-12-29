@@ -11,6 +11,7 @@ import {
 import type {
   Dialect,
   Diagnostic,
+  RuleFile,
   Edit,
   NodeFilter,
   Query,
@@ -1525,10 +1526,31 @@ function checkDiagnostics(session: Session, test: DiagnosticCase) {
   rejects(() => parsed.diagnose());
 }
 
+function checkRules(session: Session, dialect: Dialect, yaml: string): RuleFile {
+  const file: RuleFile = measure("inspect rules", "nativesession_inspect_rules", () =>
+    session.inspectRules("alerts.yml", yaml),
+  );
+  const [first, second] = file.groups;
+  check(file.path === "alerts.yml" && first.name === "服务" && second.name === first.name, "groups");
+  const [broken, risky, good] = first.rules;
+  check(broken.name === risky.name && broken.kind === "alert" && good.kind === "record", "identity");
+  check(broken.diagnostics[0].span?.join() === "19,20", "decoded UTF-8 span");
+  check(risky.diagnostics[0].code === "counter.aggregate_before_rate", "warning");
+  check(!good.diagnostics.length, "valid sibling");
+  check(second.rules[0].diagnostics.length === (dialect === "promql" ? 1 : 0), "rule dialect");
+  for (const group of file.groups)
+    for (const rule of group.rules)
+      check(JSON.stringify(rule.diagnostics) === JSON.stringify(session.diagnose(rule.expr)), rule.name);
+  rejects(() => session.inspectRules("bad", "groups: [{name: api}]"));
+  rejects(() => session.inspectRules("bad", "\ud800"), TypeError);
+  return file;
+}
+
 export async function run(
   times: TimeCase[],
   queries: SharedQuery[],
   diagnostics: DiagnosticCase[],
+  yaml: string,
   prom?: string,
   vm?: string,
   time?: number,
@@ -1549,6 +1571,7 @@ export async function run(
     const other = await open(dialect);
     for (const test of queries)
       if (test.dialect === dialect) checkSharedQuery(session, test);
+    const file = checkRules(session, dialect, yaml);
     for (const test of diagnostics)
       if (test.dialect === dialect) checkDiagnostics(session, test);
     const risky = Q.fromMetric("requests_total").sum().subquery("5m", "1m").rate();
@@ -1680,6 +1703,8 @@ export async function run(
     const compiled = await rangeChecks(session, dialect, endpoint, time);
     other.close();
     session.close();
+    rejects(() => session.inspectRules("closed", yaml));
+    check(file.groups[0].rules[2].expr === "up", "report survives session close");
     rejects(() => session.diagnose("up"));
     session.close();
     rejects(() => root.build());

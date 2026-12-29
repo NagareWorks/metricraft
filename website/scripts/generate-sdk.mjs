@@ -49,7 +49,7 @@ const categories = {
   labels: "keepMetricNames",
   templates: "reference templateCall template with",
   diagnostics:
-    "Validation Diagnostic Session.diagnose Query.diagnose NodeFilter PositionMap Edit Query.atPath Query.sharesNode Query.replaceMany Query.nodeKind Query.valueType Query.fields Query.analyze Query.toDebugJSON Query.positions Query.children Query.find Query.replaceAt Query.rewrite Query.renderSource Query.resolve Query.validate",
+    "Validation RuleFile RuleGroup Rule Session.inspectRules Diagnostic Session.diagnose Query.diagnose NodeFilter PositionMap Edit Query.atPath Query.sharesNode Query.replaceMany Query.nodeKind Query.valueType Query.fields Query.analyze Query.toDebugJSON Query.positions Query.children Query.find Query.replaceAt Query.rewrite Query.renderSource Query.resolve Query.validate",
   client:
     "instantQuery queryRange DatabaseClient createClient DatabaseClient.query DatabaseClient.queryRange DatabaseClient.isClosed DatabaseClient.close DatabaseClient.labels DatabaseClient.labelValues DatabaseClient.series DatabaseClient.health DatabaseClient.insert",
   configuration:

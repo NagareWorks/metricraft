@@ -73,6 +73,11 @@ for name, translation in {
     TEXT[en.NOTES[name]] = translation
 
 
+TEXT[en.RULE_FILE[0]] = "读取规则文件，按所选方言、功能开关和单条查询限制逐条检查解码后的表达式。"
+TEXT[en.RULE_FILE[1]] = "RuleFile 是不可变快照，包含 path 和按原文顺序排列的 groups。每组有 name 和 rules 元组。每条规则有 kind（alert 或 record）、name、expr 和 diagnostics。重名时用从零开始的下标定位。"
+TEXT[en.RULE_FILE[2]] = "YAML 结构无效或报告超过 32 MiB 时抛出 ValueError。查询错误保留在对应规则中，字节范围相对解码后的 expr 计算。无需释放资源。"
+
+
 def translate(text, mapping=TEXT):
     if not text:
         return text
@@ -86,7 +91,7 @@ def localize(api):
         for method in cls["methods"]:
             method["purpose"] = translate(method["purpose"])
             method["notes"] = translate(method["notes"])
-            if cls["name"] == "QueryBuilder":
+            if cls["name"] in ("QueryBuilder", "RuleFile"):
                 method["returns"] = translate(method["returns"])
             else:
                 method["returns"] = {"HTTP transport": "HTTP 传输", "Async HTTP transport": "异步 HTTP 传输"}.get(method["returns"], method["returns"])

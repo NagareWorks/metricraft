@@ -2,6 +2,7 @@
 use super::{NativeEdits, NativeSession};
 use crate::query::{mode, Options};
 use metricraft_core::expression::{diagnose_query, diagnostics_json, Filter as Predicate, Search};
+use metricraft_core::rules::RuleFile;
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
@@ -58,6 +59,13 @@ impl NativeSession {
         let limits = Options::read(&self.options)?.build().limits;
         self.get(id)?
             .fields_json(limits.max_output_bytes, limits.max_expanded_nodes)
+    }
+
+    pub fn inspect_rules(&self, path: &str, source: &str) -> Result<String, JsError> {
+        let options = Options::read(&self.options)?.parse();
+        RuleFile::parse_with_options(path, source, mode(self.vm), options)
+            .and_then(|file| file.inspect_json())
+            .map_err(|e| JsError::new(&e))
     }
 
     pub fn diagnose_text(&self, text: &str) -> Result<String, JsError> {

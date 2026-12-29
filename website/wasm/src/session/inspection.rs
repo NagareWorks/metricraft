@@ -68,16 +68,16 @@ impl NativeSession {
         source: &str,
         words: &[u32],
     ) -> Result<String, JsError> {
-        let chunks = words.chunks_exact(3);
-        if !chunks.remainder().is_empty() || chunks.len() > 100_000 {
+        let (chunks, remainder) = words.as_chunks::<3>();
+        if !remainder.is_empty() || chunks.len() > 100_000 {
             return Err(JsError::new("invalid rule edit batch"));
         }
         let mut edits = Vec::with_capacity(chunks.len());
-        for triple in chunks {
+        for &[group, rule, id] in chunks {
             edits.push(RuleEdit {
-                group: triple[0] as usize,
-                rule: triple[1] as usize,
-                replacement: &self.get(triple[2])?.0,
+                group: group as usize,
+                rule: rule as usize,
+                replacement: &self.get(id)?.0,
             });
         }
         let options = Options::read(&self.options)?.parse();

@@ -82,6 +82,41 @@ fn only_warn_when_the_risky_shape_is_present() {
 }
 
 #[test]
+fn computed_subqueries_only_warn_for_known_positive_intervals() {
+    let expected = check("up[10000s:1s]", PromQl);
+    for source in [
+        "up[(10000s):1s]",
+        "up[100s:(100s - 99990ms)]",
+        "up[(10s):(3ms / 2)]",
+        "up[10s:(1ms / 2 + 1ms / 2)]",
+        "up[(6h + 4h) / 2:min_of(2s, 1s)]",
+        "up[max_of(1h, 3h):(1s)]",
+        "up[10000s:(2s - 1s)]",
+    ] {
+        assert_eq!(check(source, PromQl), expected, "{source}");
+    }
+    for source in [
+        "up[(1d * 2):]",
+        "up[1d:(100ms + 200ms - 300ms)]",
+        "up[99999ms:(100s - 99990ms)]",
+        "up[(10000s):1001ms]",
+        "up[10s:(1ms / 2)]",
+        "up[(1e6 * 1e6):1s]",
+        "up[(1d + range()):1s]",
+        "up[1d:max_of(step(), 1s)]",
+        "up[1d:(1s - 1s)]",
+        "up[1d:(1s - 2s)]",
+        "up[1d:(1s / (3 - 3))]",
+    ] {
+        assert!(check(source, PromQl).is_empty(), "{source}");
+    }
+    assert_eq!(
+        check("up[(1s / 0s):1s]", PromQl)[0].code,
+        "query.validation"
+    );
+}
+
+#[test]
 fn distinguish_selector_fragments_from_independent_queries() {
     let mut options = ParseOptions::default();
     options.build.experimental_functions = true;

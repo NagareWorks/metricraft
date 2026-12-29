@@ -40,6 +40,25 @@ def test_built_diagnostics_do_not_render_or_walk_in_python(monkeypatch):
     assert Q.parse("median(up)", "metricsql").diagnose()[0].code == "query.dialect"
 
 
+def test_computed_window_preserves_the_edit_path_and_shared_input():
+    from metricraft import RuleFile
+
+    up = Q.from_metric("up")
+    window = Q.from_duration("5000s") * 2
+    dense = up.subquery(window, "1s")
+    query = dense.max_over_time()
+    expected = Q.diagnose_query("max_over_time(up[10000s:1s])")
+    assert query.diagnose("promql") == expected
+    assert query.at_path(expected[0].path).shares_node(dense)
+    source = "groups: [{name: api, rules: [{record: peak, expr: 'max_over_time(up[(5000s * 2):1s])'}]}]"
+    rule = RuleFile.inspect("api.yml", source, "promql").groups[0].rules[0]
+    assert rule.diagnostics == expected
+    smaller = query.replace_at([0, 1], Q.from_duration("9999s"), "promql")
+    assert not smaller.diagnose("promql")
+    assert smaller.at_path([0, 0]).shares_node(up)
+    assert query.diagnose("promql") == expected
+
+
 def test_limits_feature_flags_and_binding_errors():
     assert Q.diagnose_query("up", max_input_bytes=1)[0].code == "query.limit"
     source = "a + fill(0) b"

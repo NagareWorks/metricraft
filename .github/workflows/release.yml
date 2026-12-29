@@ -214,7 +214,7 @@ jobs:
       group: metricraft-npm-${{ needs.plan.outputs.channel }}
       cancel-in-progress: false
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions: *publisher
     env: *identity
     steps:

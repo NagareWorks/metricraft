@@ -1,7 +1,7 @@
 //! Bounded occurrence search. Only paths or one new root cross the boundary.
 use super::{NativeEdits, NativeSession};
 use crate::query::{mode, Options};
-use metricraft_core::expression::{Filter as Predicate, Search};
+use metricraft_core::expression::{diagnose_query, diagnostics_json, Filter as Predicate, Search};
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
@@ -58,6 +58,22 @@ impl NativeSession {
         let limits = Options::read(&self.options)?.build().limits;
         self.get(id)?
             .fields_json(limits.max_output_bytes, limits.max_expanded_nodes)
+    }
+
+    pub fn diagnose_text(&self, text: &str) -> Result<String, JsError> {
+        let options = Options::read(&self.options)?.parse();
+        Ok(diagnostics_json(&diagnose_query(
+            text,
+            mode(self.vm),
+            options,
+        )))
+    }
+
+    pub fn diagnose(&self, id: u32) -> Result<String, JsError> {
+        let options = Options::read(&self.options)?.build();
+        Ok(diagnostics_json(
+            &self.get(id)?.0.diagnose(mode(self.vm), options),
+        ))
     }
 
     pub fn inspect(&self, id: u32, analysis: bool) -> Result<String, JsError> {

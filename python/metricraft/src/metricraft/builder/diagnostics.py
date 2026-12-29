@@ -1,16 +1,58 @@
 """Read-only native validation, graph inspection and source positions."""
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, Optional
+from typing import Any, Dict, Iterable, Literal, NamedTuple, Optional, Tuple
 
 from ._types import BuildMode
 from .capabilities import QueryMode
+
+
+class Diagnostic(NamedTuple):
+    """One finding with an AST path (root = ()) or a half-open UTF-8 byte span."""
+
+    code: str
+    severity: Literal["error", "warning"]
+    reason: str
+    path: Optional[Tuple[int, ...]]
+    span: Optional[Tuple[int, int]]
 
 
 class DiagnosticMixin:
     """Read-only native validation, graph inspection and source positions."""
 
     __slots__ = ()
+
+    @staticmethod
+    def diagnose_query(
+        source: str, mode: BuildMode = QueryMode.PROMQL, *,
+        max_input_bytes: Optional[int] = None, max_tokens: Optional[int] = None,
+        max_depth: Optional[int] = None, max_work: Optional[int] = None,
+        max_output_bytes: Optional[int] = None, max_expanded_nodes: Optional[int] = None,
+        experimental_functions: bool = False, features: Iterable[str] = (),
+    ) -> Tuple[Diagnostic, ...]:
+        """Check saved text without executing it. Query errors are returned as findings."""
+        from .. import _native_diagnostics
+
+        return _native_diagnostics.diagnose_query(
+            source, 0 if QueryMode(mode) == QueryMode.PROMQL else 1,
+            max_input_bytes, max_tokens, max_depth, max_work,
+            max_output_bytes, max_expanded_nodes, experimental_functions, features,
+        )
+
+    def diagnose(
+        self, mode: BuildMode = QueryMode.PROMQL, *,
+        max_output_bytes: Optional[int] = None, max_expanded_nodes: Optional[int] = None,
+        experimental_functions: bool = False, features: Iterable[str] = (),
+    ) -> Tuple[Diagnostic, ...]:
+        """Check this AST against the chosen dialect and return issues at its original paths."""
+        if self._handle is None:
+            raise ValueError("start with a from_* factory before diagnose()")
+        from .. import _native_diagnostics
+
+        return _native_diagnostics.diagnose(
+            self._handle, 0 if QueryMode(mode) == QueryMode.PROMQL else 1,
+            max_output_bytes, max_expanded_nodes, experimental_functions, features,
+        )
 
     def validate(
         self, standard: Optional[str] = None, strict: bool = True, **build_options: Any

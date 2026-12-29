@@ -12,7 +12,7 @@ export const categories = {
   functions: "Call",
   templates: "Binding Ref TemplateCall Builder.With Query.Resolve",
   diagnostics:
-    "Query.Find Filter ValueType ValueType.Instant ValueType.RangeVector ValueType.Scalar ValueType.Text Path Query.At Query.SharesNode Edit Query.ReplaceAt Query.ReplaceMany Query.Rewrite ParseError ParseError.Error ErrorKind ErrorKind.Syntax ErrorKind.Validation ErrorKind.DialectError ErrorKind.Unsupported ErrorKind.Limit ErrorKind.Other ErrClosed",
+    "Diagnostic Diagnose Options.Diagnose Query.Diagnose Query.Find Filter ValueType ValueType.Instant ValueType.RangeVector ValueType.Scalar ValueType.Text Path Query.At Query.SharesNode Edit Query.ReplaceAt Query.ReplaceMany Query.Rewrite ParseError ParseError.Error ErrorKind ErrorKind.Syntax ErrorKind.Validation ErrorKind.DialectError ErrorKind.Unsupported ErrorKind.Limit ErrorKind.Other ErrClosed",
 };
 
 export const purpose = {
@@ -114,6 +114,10 @@ export const purpose = {
   ErrClosed: "查询为 nil、尚未初始化或已经关闭时返回的错误。",
   Query:
     "不可变原生表达式的句柄。副本共享生命周期，派生查询独立持有资源。读取和 Close 可以并发执行。",
+  Diagnostic: "一条查询错误或警告。位置由原树路径或原文的 UTF-8 字节范围表示，结果在查询关闭后仍可读取。",
+  Diagnose: "按指定方言检查已保存的查询，使用默认限制。语法错误作为诊断结果返回。",
+  "Options.Diagnose": "按所选方言、限制和功能开关检查查询。参数无效时返回 Go 错误。",
+  "Query.Diagnose": "按创建时的方言检查当前表达式树。关闭查询后调用会返回 ErrClosed。",
   Parse: "按指定方言解析保存的查询，使用默认限制并关闭可选特性。",
   Path: "从根节点开始，按从零计数的子节点索引逐层定位。空路径指向根节点。",
 };
@@ -197,6 +201,11 @@ export const params = {
     "变量用 nil，模板用参数名切片。",
   ],
   Body: ["Expression bound to the name.", "绑定到该名称的表达式。"],
+  "Diagnostic.Code": ["Stable identifier for programmatic checks.", "适合程序判断的稳定标识。"],
+  "Diagnostic.Severity": ["error or warning.", "error 表示错误，warning 表示警告。"],
+  "Diagnostic.Reason": ["Explanation for the reader. Use Code for comparisons.", "面向读者的说明。程序判断请使用 Code。"],
+  "Diagnostic.Path": ["Pass to Query.At. Empty selects the root. Nil when Span is present.", "传给 Query.At 定位节点。空路径表示根，有 Span 时为 nil。"],
+  "Diagnostic.Span": ["Start and exclusive end in UTF-8 bytes. Nil for AST paths.", "原文字节起点和不含在内的终点。使用 AST 路径时为 nil。"],
   Path: ["Original occurrence path.", "原查询中的位置。"],
   Value: ["Open replacement query.", "用于替换的有效查询句柄。"],
   "Filter.Kind": [

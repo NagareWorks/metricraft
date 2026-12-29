@@ -17,7 +17,7 @@ mod search;
 mod selector;
 mod syntax;
 mod templates;
-pub use analysis::{diagnose_query, Diagnostic, Location, Severity};
+pub use analysis::{diagnose_query, diagnostics_json, Diagnostic, Location, Severity};
 pub use parser::{ParseError, ParseErrorKind, ParseOptions};
 pub use plan::Step;
 pub use render::{BuildLimits, BuildOptions, Complexity};

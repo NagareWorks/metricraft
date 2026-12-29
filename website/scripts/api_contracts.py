@@ -37,6 +37,8 @@ CONFIG = {
     "to_dict": "Export configured HTTP settings and extras as a dictionary.",
 }
 RETURNS = {
+    "diagnose_query": "tuple[Diagnostic, ...] — the first error or ordered warnings. Each finding has code, severity, reason and either a half-open UTF-8 byte span or an AST path. An empty tuple means no findings.",
+    "diagnose": "tuple[Diagnostic, ...] — the first error or ordered warnings with code, severity, reason and an AST path. An empty path identifies the root. An empty result means no findings.",
     "find": "Iterator[metricraft.ast.Occurrence] — lazy, ordered matches, including each occurrence of shared nodes.",
     "rewrite": "QueryBuilder — immutable edited root sharing unchanged nodes. The original root is validated and shared when no replacement is selected.",
     "fields": "metricraft.ast.Fields — a frozen record for this node, or None for a structural node.",
@@ -75,6 +77,8 @@ NOTES = {
 for name in ("fill", "fill_left", "fill_right"):
     NOTES[name] = "PromQL requires features=('promql-binop-fill-modifiers',) and the server flag. Pass mode='metricsql' for VictoriaMetrics without a flag."
 EXAMPLES = {
+    "diagnose_query": 'Q.diagnose_query("up + )")[0].span',
+    "diagnose": 'Q.from_metric("requests_total").sum().subquery("5m", "1m").rate().diagnose()',
     "integral": 'Q.from_metric("hourly_cost").integral("7d", strategy=2).build("promql", experimental_functions=True)',
     "find": 'list(Q.parse("up > 10").find(lambda m: m.node.node_kind() == "selector"))',
     "rewrite": 'Q.parse("up > 10").rewrite(lambda m: Q.from_scalar(20) if m.path == (1,) else None, "promql").build("promql")',

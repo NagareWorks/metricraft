@@ -18,6 +18,15 @@ export interface NodeFilter {
   readonly name?: string;
   readonly within?: readonly number[];
 }
+/** An original AST path (root = []) or a half-open UTF-8 byte span in saved text. */
+export type Diagnostic = {
+  readonly code: string;
+  readonly severity: "error" | "warning";
+  readonly reason: string;
+} & (
+  | { readonly path: readonly number[]; readonly span?: never }
+  | { readonly span: readonly [number, number]; readonly path?: never }
+);
 export interface PositionMap {
   readonly source: string;
   readonly positions: readonly {
@@ -71,6 +80,7 @@ export interface Query {
   valueType(): string;
   children(): readonly Query[];
   fields(): Readonly<Record<string, unknown>>;
+  diagnose(): readonly Diagnostic[];
   analyze(): Readonly<Record<string, unknown>>;
   toDebugJSON(): string;
   positions(source?: string): PositionMap;
@@ -97,6 +107,7 @@ export interface Query {
 }
 
 export interface Session {
+  diagnose(text: string): readonly Diagnostic[];
   parse(text: string): Query;
   parseSource(text: string): Query;
   compile(builder: QueryBuilder): Query;
@@ -261,6 +272,9 @@ export async function open(
     fields() {
       return JSON.parse(live().fields(Handle.#read(this)));
     }
+    diagnose(): readonly Diagnostic[] {
+      return JSON.parse(live().diagnose(Handle.#read(this)));
+    }
     analyze() {
       return JSON.parse(live().inspect(Handle.#read(this), true));
     }
@@ -373,13 +387,17 @@ export async function open(
     }
   }
 
-  function readQuery(text: string, source: boolean) {
+  function checkText(text: string) {
     if (typeof text !== "string")
       throw new TypeError("Expected a query string");
     if (text.length > 1_048_576)
       throw new ParseError("Input byte limit exceeded", "limit", 0, 0);
     if (/[\uD800-\uDFFF]/u.test(text))
       throw new TypeError("Expected a well-formed query string");
+  }
+
+  function readQuery(text: string, source: boolean) {
+    checkText(text);
     try {
       return new Handle(owner, live().parse(text, source));
     } catch (error) {
@@ -389,6 +407,17 @@ export async function open(
     }
   }
   return {
+    diagnose(text: string): readonly Diagnostic[] {
+      const session = live();
+      // Reject oversized JS strings before allocating a WASM input buffer.
+      try {
+        checkText(text);
+      } catch (error) {
+        if (!(error instanceof ParseError)) throw error;
+        return [{ code: "query.limit", severity: "error", reason: error.message, span: [0, 0] }];
+      }
+      return JSON.parse(session.diagnose_text(text));
+    },
     parse(text: string) {
       return readQuery(text, false);
     },

@@ -1618,6 +1618,38 @@
       "读取当前节点的标签筛选或分组等字段，不遍历子节点。"
     ]
   },
+  "Diagnostic": {
+    "purpose": [
+      "Read the stable code, severity and reason. A path indexes children in the original tree, with [] at the root. A span gives the start and exclusive end of the affected UTF-8 bytes in the saved text.",
+      "用 code 判断问题类型，severity 区分错误与警告，reason 解释原因。path 是原树中的子节点下标序列，空数组表示根。span 是原文的 UTF-8 字节范围，包含起点，不含终点。"
+    ]
+  },
+  "Session.diagnose": {
+    "purpose": [
+      "Check saved text against the session dialect and feature flags. Returns the first error or ordered warnings. An empty array means no findings.",
+      "按会话的方言和功能开关检查已保存的查询，返回首个错误或按顺序排列的警告。空数组表示未发现问题。"
+    ],
+    "params": {
+      "text": [
+        "Complete query text. The session’s parsing limits apply.",
+        "完整查询文本，沿用会话的解析限制。"
+      ]
+    },
+    "notes": [
+      "Malformed Unicode throws TypeError. A closed session throws Error. Query syntax errors are returned as findings.",
+      "无效 Unicode 抛出 TypeError，会话已关闭时抛出 Error。查询语法错误会作为诊断结果返回。"
+    ]
+  },
+  "Query.diagnose": {
+    "purpose": [
+      "Check the current AST in its session. Pass a reported path to atPath() to inspect that occurrence. Warnings about counter resets and query cost depend on the data.",
+      "按当前会话检查表达式树。将返回的路径传给 atPath() 可查看对应节点。计数器重置和查询成本的警告需要结合实际数据判断。"
+    ],
+    "notes": [
+      "A freed query or a closed session throws Error. Findings remain usable after free().",
+      "查询已释放或会话已关闭时抛出 Error。已返回的诊断结果在 free() 后仍可读取。"
+    ]
+  },
   "Query.analyze": {
     "purpose": [
       "Count unique nodes, collect metric names and flag expensive patterns within the diagnostic limits.",

@@ -59,6 +59,15 @@ typedef struct McBuildOptions {
     size_t max_output_bytes, max_expanded_nodes;
     uint32_t flags;
 } McBuildOptions;
+
+/* Optional ABI-4 diagnostics. Inputs follow mc_expr_parse and build options.
+ * Returns a JSON array of {code, severity, reason, path | span}. An empty
+ * path denotes the root. A span is [start, end) in UTF-8 bytes. Query errors
+ * are findings. NULL indicates an ABI error. Free text with mc_string_free. */
+char *mc_query_diagnose(const uint8_t *source, size_t source_len, uint32_t mode,
+                        const McParseOptions *options);
+char *mc_expr_diagnose(const McExpr *expr, uint32_t mode, const McBuildOptions *options);
+
 /* Optional ABI-4 builder and bounded occurrence search. A step's byte slices
  * are UTF-8. Edges index earlier steps. Data and edges are each concatenated
  * in step order. All arrays are borrowed and may be null only when empty.

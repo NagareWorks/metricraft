@@ -454,6 +454,74 @@ fn binding_body(value: &Expr) -> &Expr {
     }
 }
 
+/// Search vector uses without materializing template expansion. Attribute at
+/// most one matching selector to each reference in the original query.
+pub(in crate::expression) fn referenced_selector<'a>(
+    scopes: &[Scope<'a>],
+    root: &'a Expr,
+    matches: fn(&Expr) -> bool,
+    fragment: fn(&Expr, usize) -> bool,
+    mut charge: impl FnMut(usize) -> Result<()>,
+) -> Result<Option<&'a Expr>> {
+    let mut pending = vec![(root, (scopes.len(), usize::MAX), 0)];
+    let mut nested = Vec::new();
+    while let Some((value, mut before, depth)) = pending.pop() {
+        nested.truncate(depth);
+        charge(1)?;
+        match &value.0.kind {
+            Kind::Selector(_) if matches(value) => return Ok(Some(value)),
+            Kind::Template(Template::With(bindings, body)) => {
+                nested.push(Nested::Bindings {
+                    bindings,
+                    outer: before,
+                });
+                pending.push((
+                    body,
+                    (scopes.len() + nested.len(), usize::MAX),
+                    nested.len(),
+                ));
+            }
+            Kind::Template(Template::Reference(name, args, kind))
+                if *kind != super::ReferenceKind::DeferredCall =>
+            {
+                let caller = before;
+                let Some(Target::Value(target)) =
+                    locate_slot(scopes, &nested, name, false, &mut before, &mut charge)?
+                else {
+                    continue;
+                };
+                if let Kind::Template(Template::Definition(signature, body)) = &target.0.kind {
+                    nested.push(Nested::Call {
+                        names: &signature.names,
+                        args,
+                        outer: before,
+                        caller,
+                    });
+                    pending.push((
+                        body,
+                        (scopes.len() + nested.len(), usize::MAX),
+                        nested.len(),
+                    ));
+                } else {
+                    pending.push((target, before, depth));
+                }
+            }
+            _ => {
+                let children = value.child_refs();
+                charge(children.len())?;
+                pending.extend(
+                    children
+                        .enumerate()
+                        .rev()
+                        .filter(|(slot, _)| !fragment(value, *slot))
+                        .map(|(_, child)| (child, before, depth)),
+                );
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn resolve_slot<'a>(
     scopes: &[Scope<'a>],
     name: &'a str,

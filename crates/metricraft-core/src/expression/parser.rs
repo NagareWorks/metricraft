@@ -110,6 +110,27 @@ impl Expr {
         options: ParseOptions,
         validation: Validation,
     ) -> Result<Self> {
+        let (expr, mut budget) = Self::parse_tree(source, mode, options, validation)?;
+        super::render::emit(
+            &expr,
+            mode,
+            options.build,
+            validation,
+            |_, _| Ok(()),
+            &mut budget,
+        )
+        .map_err(|message| ParseError::kind(budget.kind, 0, source.len(), message))?;
+        Ok(expr)
+    }
+
+    // Both strict parsing and diagnostics finish with the same renderer.
+    // Never expose the intermediate tree before that validation pass.
+    pub(super) fn parse_tree(
+        source: &str,
+        mode: Mode,
+        options: ParseOptions,
+        validation: Validation,
+    ) -> Result<(Self, regex::Budget)> {
         if options.max_input_bytes == 0
             || options.max_tokens == 0
             || options.max_work == 0
@@ -160,20 +181,11 @@ impl Expr {
                 "unexpected or unsupported trailing input",
             ));
         }
-        let mut budget = regex::Budget::new(
+        let budget = regex::Budget::new(
             options.build.limits.max_output_bytes,
             options.max_work - parser.work,
         );
-        super::render::emit(
-            &expr,
-            mode,
-            options.build,
-            validation,
-            |_, _| Ok(()),
-            &mut budget,
-        )
-        .map_err(|message| ParseError::kind(budget.kind, 0, source.len(), message))?;
-        Ok(expr)
+        Ok((expr, budget))
     }
 }
 

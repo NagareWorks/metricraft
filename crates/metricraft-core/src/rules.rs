@@ -7,7 +7,10 @@ mod yaml;
 
 pub use batch::{RuleChange, RuleEdit, RulePreview};
 
-use crate::{expression::ParseOptions, Expr, Mode};
+use crate::{
+    expression::{diagnose_query, Diagnostic, ParseOptions},
+    Expr, Mode,
+};
 use saphyr_parser::ScalarStyle;
 use std::{borrow::Cow, ops::Range};
 
@@ -33,6 +36,19 @@ pub struct Rule<'a> {
 pub struct Group<'a> {
     pub name: Cow<'a, str>,
     pub rules: Vec<Rule<'a>>,
+}
+
+/// Query diagnostics with borrowed rule identity. Source offsets are relative
+/// to the decoded expression, not the YAML file.
+#[derive(Debug)]
+pub struct RuleDiagnostics<'file> {
+    pub path: &'file str,
+    pub group: usize,
+    pub rule: usize,
+    pub group_name: &'file str,
+    pub name: &'file str,
+    pub kind: RuleKind,
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 #[derive(Debug)]
@@ -102,6 +118,21 @@ impl<'a> RuleFile<'a> {
         let item = self.rule(group, rule)?;
         Expr::parse_with_options(&item.expr, self.mode, self.options)
             .map_err(|e| self.expr_error(group, rule, item, e))
+    }
+
+    /// Inspect one rule without parsing its siblings. Missing positions return
+    /// an error. Invalid query text returns a report for the selected rule.
+    pub fn diagnose(&self, group: usize, rule: usize) -> Result<RuleDiagnostics<'_>> {
+        let item = self.rule(group, rule)?;
+        Ok(RuleDiagnostics {
+            path: self.path,
+            group,
+            rule,
+            group_name: &self.groups[group].name,
+            name: &item.name,
+            kind: item.kind,
+            diagnostics: diagnose_query(&item.expr, self.mode, self.options),
+        })
     }
 
     /// Preview a single AST replacement. Preserve every byte outside the

@@ -4,7 +4,7 @@
 
 from metricraft.builder import QueryBuilder, QueryMode, vm_only, prom_only, ParseError, Diagnostic
 
-from metricraft.rules import RuleFile, RuleGroup, Rule
+from metricraft.rules import RuleFile, RuleGroup, Rule, RuleEdit, RuleChange, RulePreview
 from metricraft.client import DatabaseClient
 from metricraft.models import (
     TimeValue,
@@ -37,7 +37,7 @@ __all__ = [
     # === Core Query Building ===
     'QueryBuilder', 'QueryMode', 'vm_only', 'prom_only', 'ParseError', 'Diagnostic',
 
-    'RuleFile', 'RuleGroup', 'Rule',
+    'RuleFile', 'RuleGroup', 'Rule', 'RuleEdit', 'RuleChange', 'RulePreview',
 
     # === TSDB Client ===
     'DatabaseClient',

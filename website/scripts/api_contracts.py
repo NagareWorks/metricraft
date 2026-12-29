@@ -124,9 +124,17 @@ RULE_FILE = (
 )
 
 
+RULE_PREVIEW = (
+    "Preview one batch without writing a file. Reparse the candidate YAML and each changed expression under the selected dialect, limits and feature flags.",
+    "RulePreview — source contains the complete YAML. Each entry in changes gives group, rule, kind, name, before and after. The expressions are decoded YAML values in file order. Equivalent replacements are omitted.",
+    "Duplicate or missing positions, invalid YAML, rejected replacements or a report over 32 MiB raise ValueError. Invalid types raise TypeError. No partial result is returned. Unchanged queries may still have errors.",
+    'RuleFile.preview("alerts.yml", "groups: [{name: api, rules: [{alert: Down, expr: up}]}]", [RuleEdit(0, 0, Q.parse("up == 0"))]).changes',
+)
+
+
 def contract(cls, entry):
     if cls == "RuleFile":
-        return RULE_FILE
+        return RULE_PREVIEW if entry["name"] == "preview" else RULE_FILE
     name = entry["name"]
     if cls == "QueryBuilder":
         return (PURPOSES[name], RETURNS.get(name, "QueryBuilder — a new immutable expression sharing unchanged native subtrees. The receiver is unchanged; no data is queried."), NOTES.get(name, ""), EXAMPLES.get(name, ""))

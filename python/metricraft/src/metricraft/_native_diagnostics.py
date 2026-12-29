@@ -35,30 +35,6 @@ def _report(result):
     return _findings(json.loads(_native._string(result)))
 
 
-def inspect_rules(path, source, mode, *limits):
-    from .rules import RuleFile, RuleGroup, Rule
-
-    if not isinstance(path, str) or not isinstance(source, str):
-        raise TypeError("path and source must be strings")
-    try:
-        inspect = _native.lib.mc_rule_file_inspect
-    except AttributeError as exc:
-        raise RuntimeError("Rule inspection requires a matching MetriCraft native library") from exc
-    inspect.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t,
-                        ctypes.c_uint32, ctypes.POINTER(Options)]
-    inspect.restype = _native.pointer
-    options = parse_options(*limits)
-    label, data = path.encode("utf-8"), source.encode("utf-8")
-    result = inspect(label, len(label), data, len(data), mode, ctypes.byref(options))
-    report = json.loads(_native._string(result))
-    return RuleFile(report["path"], tuple(
-        RuleGroup(group["name"], tuple(
-            Rule(rule["kind"], rule["name"], rule["expr"], _findings(rule["diagnostics"]))
-            for rule in group["rules"]
-        )) for group in report["groups"]
-    ))
-
-
 def diagnose_query(source, mode, *limits):
     if not isinstance(source, str):
         raise TypeError("source must be a string")

@@ -27,6 +27,26 @@ export type Diagnostic = {
   | { readonly path: readonly number[]; readonly span?: never }
   | { readonly span: readonly [number, number]; readonly path?: never }
 );
+export interface RuleEdit {
+  readonly group: number;
+  readonly rule: number;
+  readonly replacement: Query;
+}
+
+export interface RuleChange {
+  readonly group: number;
+  readonly rule: number;
+  readonly kind: "alert" | "record";
+  readonly name: string;
+  readonly before: string;
+  readonly after: string;
+}
+
+export interface RulePreview {
+  readonly source: string;
+  readonly changes: readonly RuleChange[];
+}
+
 export interface RuleFile {
   readonly path: string;
   readonly groups: readonly RuleGroup[];
@@ -125,6 +145,7 @@ export interface Query {
 
 export interface Session {
   inspectRules(path: string, source: string): RuleFile;
+  previewRules(path: string, source: string, edits: readonly RuleEdit[]): RulePreview;
   diagnose(text: string): readonly Diagnostic[];
   parse(text: string): Query;
   parseSource(text: string): Query;
@@ -275,6 +296,24 @@ export async function open(
       return query.#id;
     }
 
+    static previewRules(path: string, source: string, edits: readonly RuleEdit[]): RulePreview {
+      checkRules(path, source);
+      if (!Array.isArray(edits)) throw new TypeError("Expected a rule edit array");
+      const count = edits.length;
+      if (count > 100_000) throw new RangeError("Too many rule edits");
+      const words = new Uint32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const { group, rule, replacement } = edits[i];
+        for (const index of [group, rule])
+          if (!Number.isInteger(index) || index < 0 || index > 0xffffffff)
+            throw new RangeError("Expected an unsigned 32-bit rule index");
+        words[3 * i] = group;
+        words[3 * i + 1] = rule;
+        words[3 * i + 2] = Handle.#read(replacement);
+      }
+      return JSON.parse(live().preview_rules(path, source, words));
+    }
+
     nodeKind() {
       return live().node_kind(Handle.#read(this));
     }
@@ -405,6 +444,15 @@ export async function open(
     }
   }
 
+  function checkRules(path: string, source: string) {
+    for (const value of [path, source]) {
+      if (typeof value !== "string" || /[\uD800-\uDFFF]/u.test(value))
+        throw new TypeError("Expected well-formed rule path and YAML strings");
+      if (value.length > 8 * 1024 * 1024)
+        throw new RangeError("Rule path or YAML exceeds 8 MiB");
+    }
+  }
+
   function checkText(text: string) {
     if (typeof text !== "string")
       throw new TypeError("Expected a query string");
@@ -426,15 +474,10 @@ export async function open(
   }
   return {
     inspectRules(path: string, source: string): RuleFile {
-      const session = live();
-      for (const value of [path, source]) {
-        if (typeof value !== "string" || /[\uD800-\uDFFF]/u.test(value))
-          throw new TypeError("Expected well-formed rule path and YAML strings");
-        if (value.length > 8 * 1024 * 1024)
-          throw new RangeError("Rule path or YAML exceeds 8 MiB");
-      }
-      return JSON.parse(session.inspect_rules(path, source));
+      checkRules(path, source);
+      return JSON.parse(live().inspect_rules(path, source));
     },
+    previewRules: Handle.previewRules,
     diagnose(text: string): readonly Diagnostic[] {
       const session = live();
       // Reject oversized JS strings before allocating a WASM input buffer.

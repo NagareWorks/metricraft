@@ -12,10 +12,15 @@ export const categories = {
   functions: "Call",
   templates: "Binding Ref TemplateCall Builder.With Query.Resolve",
   diagnostics:
-    "RuleFile RuleGroup Rule InspectRules Options.InspectRules Diagnostic Diagnose Options.Diagnose Query.Diagnose Query.Find Filter ValueType ValueType.Instant ValueType.RangeVector ValueType.Scalar ValueType.Text Path Query.At Query.SharesNode Edit Query.ReplaceAt Query.ReplaceMany Query.Rewrite ParseError ParseError.Error ErrorKind ErrorKind.Syntax ErrorKind.Validation ErrorKind.DialectError ErrorKind.Unsupported ErrorKind.Limit ErrorKind.Other ErrClosed",
+    "RuleFile RuleGroup Rule InspectRules Options.InspectRules RuleEdit RuleChange RulePreview PreviewRules Options.PreviewRules Diagnostic Diagnose Options.Diagnose Query.Diagnose Query.Find Filter ValueType ValueType.Instant ValueType.RangeVector ValueType.Scalar ValueType.Text Path Query.At Query.SharesNode Edit Query.ReplaceAt Query.ReplaceMany Query.Rewrite ParseError ParseError.Error ErrorKind ErrorKind.Syntax ErrorKind.Validation ErrorKind.DialectError ErrorKind.Unsupported ErrorKind.Limit ErrorKind.Other ErrClosed",
 };
 
 export const purpose = {
+  RuleEdit: "按原文件下标指定一次替换。查询句柄仍归调用方所有。",
+  RuleChange: "一条实际变更。前后文本均为 YAML 解码值。",
+  RulePreview: "完整候选文件及按原文顺序排列的差异，无需关闭句柄。",
+  PreviewRules: "用默认限制预览整批修改，不写文件。",
+  "Options.PreviewRules": "按指定方言和限制重新解析候选文件及已改的表达式。失败时返回零值和错误。未修改的查询仍可能有错。",
   RuleFile: "一份 YAML 文档的快照。用从零开始的组和规则下标区分重名项。",
   RuleGroup: "规则组，保留查询有误的规则。",
   Rule: "告警规则或记录规则。诊断位置相对解码后的 Expr 计算，无需关闭句柄。",
@@ -128,6 +133,19 @@ export const purpose = {
 };
 
 export const params = {
+  "RuleEdit.Group": ["Original zero-based group index.", "从零开始的原规则组下标。"],
+  "RuleEdit.Rule": ["Original zero-based position within the group.", "从零开始的组内原规则下标。"],
+  "RuleEdit.Replacement": ["Live query borrowed for this call. A closed query returns ErrClosed.", "调用期间借用的查询，已关闭时返回 ErrClosed。"],
+  "RuleChange.Group": ["Original group index.", "原规则组下标。"],
+  "RuleChange.Rule": ["Original rule index in that group.", "原组内规则下标。"],
+  "RuleChange.Kind": ["alert or record.", "alert 表示告警，record 表示记录。"],
+  "RuleChange.Name": ["Alert name or recorded metric.", "告警名或记录的指标名。"],
+  "RuleChange.Before": ["Original decoded expression.", "原表达式的解码文本。"],
+  "RuleChange.After": ["Expression decoded from the reparsed file.", "从重新解析的候选文件中解码出的表达式。"],
+  "RulePreview.Source": ["Complete candidate YAML.", "完整候选 YAML。"],
+  "RulePreview.Changes": ["Changes in source order. Equivalent edits are omitted.", "按原文顺序列出的变更，省略等价替换。"],
+  "PreviewRules.edits": ["Up to 100,000 distinct positions, in any order. Invalid targets or replacements fail the batch.", "最多 100,000 个不同目标，顺序不限。目标或替换无效时整批失败。"],
+  "Options.PreviewRules.edits": ["Up to 100,000 distinct positions, in any order. Invalid targets or replacements fail the batch.", "最多 100,000 个不同目标，顺序不限。目标或替换无效时整批失败。"],
   filename: ["File label. No file is opened.", "文件标识，不会打开文件。"],
   source: ["One YAML document, up to 8 MiB and 100,000 events. Reports over 32 MiB return an error.", "一份完整的 YAML 文档，最多 8 MiB 和 100,000 个解析事件。报告超过 32 MiB 时返回错误。"],
   "RuleFile.Path": ["File label supplied by the caller.", "调用方提供的文件标识。"],

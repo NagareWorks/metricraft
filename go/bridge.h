@@ -13,6 +13,15 @@ static inline McExpr *go_parse(const uint8_t *src, size_t count, uint32_t mode,
     return p;
 }
 
+static inline char *go_preview_rules(const uint8_t *path, size_t path_len,
+                                     const uint8_t *src, size_t n, uint32_t mode,
+                                     McParseOptions opts, const McRuleEdit *edits,
+                                     size_t count, McError **err) {
+    char *p = mc_rule_file_preview(path, path_len, src, n, mode, &opts, edits, count);
+    if (!p) *err = mc_last_error();
+    return p;
+}
+
 static inline char *go_inspect_rules(const uint8_t *path, size_t path_len,
                                      const uint8_t *src, size_t n, uint32_t mode,
                                      McParseOptions opts, McError **err) {

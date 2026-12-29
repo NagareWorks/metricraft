@@ -12,6 +12,8 @@ import type {
   Dialect,
   Diagnostic,
   RuleFile,
+  RulePreview,
+  RuleEdit,
   Edit,
   NodeFilter,
   Query,
@@ -1526,6 +1528,33 @@ function checkDiagnostics(session: Session, test: DiagnosticCase) {
   rejects(() => parsed.diagnose());
 }
 
+function checkPreview(session: Session, other: Session, yaml: string): RulePreview {
+  const up = session.parse("up");
+  check(!("packRules" in up.constructor), "raw native IDs exposed");
+  const first: RuleEdit = { group: 0, rule: 0, replacement: up };
+  const preview = measure("preview rules", "nativesession_preview_rules", () =>
+    session.previewRules("alerts.yml", yaml, [
+      { ...first, group: 1 }, { ...first, rule: 2 }, first,
+    ]),
+  );
+  const expected = yaml.replace('up{job="服务"} + )', "up").replace("median(up)", "'up'");
+  check(preview.source === expected, "unrelated YAML changed");
+  check(preview.changes.length === 2 && preview.changes[0].group === 0 &&
+    preview.changes[1].group === 1 && preview.changes[1].before === "median(up)" &&
+    preview.changes[1].after === "up", "unexpected diff");
+  const foreign = other.parse("up");
+  rejects(() => session.previewRules("a", yaml, [first, { ...first, replacement: foreign }]), TypeError);
+  foreign.free();
+  for (const rule of [0, 99, -1, 0.5, 2 ** 32])
+    rejects(() => session.previewRules("a", yaml, [first, { ...first, rule }]));
+  check(up.build() === "up", "replacement lost after rejected batch");
+  check(!session.previewRules("a", expected, [first]).changes.length, "canonical no-op");
+  check(session.previewRules("a", yaml, []).source === yaml, "empty batch");
+  up.free();
+  rejects(() => session.previewRules("a", yaml, [first]));
+  return preview;
+}
+
 function checkRules(session: Session, dialect: Dialect, yaml: string): RuleFile {
   const file: RuleFile = measure("inspect rules", "nativesession_inspect_rules", () =>
     session.inspectRules("alerts.yml", yaml),
@@ -1572,6 +1601,7 @@ export async function run(
     for (const test of queries)
       if (test.dialect === dialect) checkSharedQuery(session, test);
     const file = checkRules(session, dialect, yaml);
+    const rulePreview = checkPreview(session, other, yaml);
     for (const test of diagnostics)
       if (test.dialect === dialect) checkDiagnostics(session, test);
     const risky = Q.fromMetric("requests_total").sum().subquery("5m", "1m").rate();
@@ -1703,6 +1733,8 @@ export async function run(
     const compiled = await rangeChecks(session, dialect, endpoint, time);
     other.close();
     session.close();
+    rejects(() => session.previewRules("closed", yaml, []));
+    check(rulePreview.changes[0].name === "Traffic", "preview survives close");
     rejects(() => session.inspectRules("closed", yaml));
     check(file.groups[0].rules[2].expr === "up", "report survives session close");
     rejects(() => session.diagnose("up"));

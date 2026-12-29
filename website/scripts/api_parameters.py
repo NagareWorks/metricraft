@@ -142,6 +142,8 @@ CONFIG_PARAMS = {
 
 def parameter(cls, method, name):
     if cls == "RuleFile":
+        if name == "edits":
+            return ("Iterable[RuleEdit]", "Up to 100,000 distinct RuleEdit(group, rule, replacement) entries in any order. Use zero-based indexes in the original file and a QueryBuilder replacement. An empty batch keeps the original text.")
         if name == "path":
             return ("str", "File label. The SDK never opens this path.")
         if name == "source":

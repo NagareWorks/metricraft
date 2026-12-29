@@ -3,6 +3,8 @@ use super::{Group, Result, Rule, RuleKind};
 use saphyr_parser::{Event, Parser, ScalarStyle, Span, StrInput};
 use std::{borrow::Cow, collections::BTreeSet, ops::Range};
 
+pub(super) const MAX_BYTES: usize = 8 * 1024 * 1024;
+
 struct Reader<'a> {
     events: Parser<'a, StrInput<'a>>,
     remaining: usize,
@@ -12,7 +14,7 @@ struct Reader<'a> {
 }
 
 pub(super) fn groups(source: &str) -> Result<Vec<Group<'_>>> {
-    if source.len() > 8 * 1024 * 1024 || source.contains('\0') {
+    if source.len() > MAX_BYTES || source.contains('\0') {
         return Err("rule YAML exceeds 8 MiB or contains NUL".into());
     }
     let mut reader = Reader {

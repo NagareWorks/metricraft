@@ -301,6 +301,44 @@ fn nested_arguments_are_checked_once_per_input_context() {
 }
 
 #[test]
+fn filtered_selector_alternatives_are_order_independent() {
+    for filters in [r#"job="api" or job=~".+""#, r#"job=~".+" or job="api""#] {
+        let base = format!("WITH (v={{{filters}}})");
+        let filtered = check(&format!(r#"{base} v{{region="east"}}"#), MetricsQl);
+        assert!(filtered.is_empty(), "{filters}: {filtered:?}");
+        let sibling = check(
+            &format!(r#"{base} (v{{region="east"}}, {{pod=~".+"}})"#),
+            MetricsQl,
+        );
+        assert_eq!(sibling.len(), 1, "{filters}: {sibling:?}");
+        assert_eq!(sibling[0].location, Location::Path(vec![1, 1]));
+        let unfiltered = check(&format!("{base} v"), MetricsQl);
+        assert_eq!(unfiltered.len(), 1);
+        assert_eq!(unfiltered[0].code, "cost.broad_selector");
+    }
+}
+
+#[test]
+fn narrow_alternatives_do_not_trigger_expansion_at_each_use() {
+    let selectors = vec![r#"{job="api" or job="web"}"#; 750].join(",");
+    let uses = vec!["v"; 750].join(",");
+    let query = format!("WITH (v=({selectors})) ({uses})");
+    let found = check(&query, MetricsQl);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn repeated_subquery_uses_keep_independent_warning_paths() {
+    let query = "WITH (v=max_over_time(up[2h47m:1s]), w=max_over_time(up[1h:1s])) (v, w, v, w)";
+    let found = check(query, MetricsQl);
+    assert_eq!(found.len(), 2, "{found:?}");
+    for (warning, slot) in found.iter().zip([0, 2]) {
+        assert_eq!(warning.code, "cost.dense_subquery");
+        assert_eq!(warning.location, Location::Path(vec![2, slot]));
+    }
+}
+
+#[test]
 fn filtered_references_still_evaluate_their_timestamps() {
     for (query, code) in [
         (

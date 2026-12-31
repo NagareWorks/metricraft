@@ -4,7 +4,7 @@ use super::{
     parser::regex::Budget,
     render,
     syntax::Interval,
-    templates::{referenced_selector, Scope, Template, TypeChecks},
+    templates::{visit_reference, Scope, Template, TypeChecks},
     BuildOptions, Expr, Extra, Kind, Mode, ParseError, ParseErrorKind, ParseOptions, Validation,
 };
 use std::{borrow::Cow, fmt::Write, ops::Range};
@@ -136,43 +136,53 @@ impl Expr {
             return error("query.limit", message, Location::Path(vec![]));
         }
         let mut rejected = None;
-        let mut has_broad_selector = false;
+        let mut candidates = Candidates::default();
+        let mut has_aggregate = false;
         let failure = render::emit_checked(
             self,
             mode,
             options,
             TypeChecks::new(Validation::Strict),
             |node, _| {
-                has_broad_selector |= broad_selector(node);
+                if mode == Mode::MetricsQl {
+                    candidates.selector |= broad_selector(node);
+                    candidates.counter |= counter_call(node);
+                    candidates.subquery |= matches!(
+                        node.0.kind,
+                        Kind::Subquery { .. } | Kind::Extra(Extra::Subquery(..))
+                    );
+                    has_aggregate |= matches!(node.0.kind, Kind::Aggregate(..));
+                }
                 Ok(())
             },
             &mut budget,
             &mut rejected,
         )
         .err();
+        candidates.counter &= has_aggregate;
         match (failure, rejected) {
             (Some(message), Some((code, node))) => {
-                self.findings(Some((node, code, message)), false)
+                self.findings(Some((node, code, message)), Candidates::default())
             }
             (Some(message), None) => error(code(budget.kind), message, Location::Path(vec![])),
-            (None, _) => self.findings(None, has_broad_selector),
+            (None, _) => self.findings(None, candidates),
         }
     }
 
     fn findings(
         &self,
         rejection: Option<(&Expr, &'static str, String)>,
-        has_broad: bool,
+        candidates: Candidates,
     ) -> Vec<Diagnostic> {
         let mut result = Vec::new();
         let mut path = Vec::new();
         let mut parents = Vec::new();
         let mut scopes = Vec::new();
-        let mut pending = vec![(self, 0, 0, false)];
+        let mut pending = vec![(self, 0, 0, Context::default())];
         // A deep shared graph can have far more path elements than nodes.
         let mut remaining = 100_000usize;
         let mut lookups = ParseOptions::default().max_work;
-        while let Some((node, depth, slot, fragment)) = pending.pop() {
+        while let Some((node, depth, slot, context)) = pending.pop() {
             if depth > 1024 {
                 if rejection.is_some() {
                     break;
@@ -188,25 +198,33 @@ impl Expr {
                 path.push(slot);
             }
             parents.truncate(depth);
-            // A WITH selector can be reused as a fragment and independently
-            // as a vector. Report at the vector use, preserving its edit path.
-            let target = match &node.0.kind {
-                Kind::Template(Template::Reference(..)) if has_broad && !fragment => {
-                    match selector_at_use(&parents, &path, &mut scopes, node, &mut lookups) {
-                        Ok(value) => value.unwrap_or(node),
-                        Err(reason) => {
-                            return error("analysis.limit", reason, Location::Path(path))
-                        }
-                    }
-                }
-                _ => node,
-            };
-            parents.push(node);
-            if let Some((bad, code, reason)) = &rejection {
+            let warnings = if let Some((bad, code, reason)) = &rejection {
                 if std::ptr::eq(node, *bad) {
                     return error(code, reason.clone(), Location::Path(path));
                 }
-            } else if let Some((code, reason)) = warning(target, fragment) {
+                [None; 3]
+            } else if (candidates.selector || candidates.counter || candidates.subquery)
+                && matches!(node.0.kind, Kind::Template(Template::Reference(..)))
+            {
+                // A binding may be unused or appear in several different contexts.
+                // Only the reference in the original tree has the caller's edit path.
+                match warnings_at_use(
+                    &parents,
+                    &path,
+                    &mut scopes,
+                    node,
+                    context,
+                    candidates,
+                    &mut lookups,
+                ) {
+                    Ok(found) => found,
+                    Err(reason) => return error("analysis.limit", reason, Location::Path(path)),
+                }
+            } else {
+                [warning(node, context), None, None]
+            };
+            parents.push(node);
+            for (code, reason) in warnings.into_iter().flatten() {
                 let Some(left) = remaining.checked_sub(1 + path.len()) else {
                     return error(
                         "analysis.limit",
@@ -223,9 +241,18 @@ impl Expr {
                 });
             }
             pending.extend(
-                node.child_refs().enumerate().rev().map(|(i, child)| {
-                    (child, depth + 1, i, fragment || selector_fragment(node, i))
-                }),
+                node.child_refs()
+                    .enumerate()
+                    .rev()
+                    .filter_map(|(i, child)| {
+                        // Validation errors can point inside an unused definition.
+                        let next = if rejection.is_some() {
+                            context
+                        } else {
+                            descend(node, i, context)?
+                        };
+                        Some((child, depth + 1, i, next))
+                    }),
             );
         }
         if let Some((_, code, reason)) = rejection {
@@ -235,13 +262,28 @@ impl Expr {
     }
 }
 
-fn selector_at_use<'a>(
+#[derive(Clone, Copy, Default)]
+struct Candidates {
+    selector: bool,
+    counter: bool,
+    subquery: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Context {
+    counter_input: bool,
+    filtered: bool,
+}
+
+fn warnings_at_use<'a>(
     parents: &[&'a Expr],
     path: &[usize],
     scopes: &mut Vec<Scope<'a>>,
     reference: &'a Expr,
+    context: Context,
+    candidates: Candidates,
     remaining: &mut usize,
-) -> super::Result<Option<&'a Expr>> {
+) -> super::Result<[Option<Warning>; 3]> {
     let mut charge = |n: usize| {
         *remaining = remaining
             .checked_sub(n)
@@ -261,24 +303,60 @@ fn selector_at_use<'a>(
             _ => {}
         }
     }
-    referenced_selector(scopes, reference, broad_selector, selector_fragment, charge)
+    let mut found = [None; 3];
+    visit_reference(
+        scopes,
+        reference,
+        context,
+        |node, ctx| {
+            if ctx.counter_input && matches!(node.0.kind, Kind::Aggregate(..)) {
+                found[0] = Some(COUNTER);
+            }
+            if candidates.selector && !ctx.filtered && broad_selector(node) {
+                found[1] = Some(BROAD);
+            }
+            if candidates.subquery && found[2].is_none() {
+                found[2] = subquery_warning(node);
+            }
+            (!candidates.counter || found[0].is_some())
+                && (!candidates.selector || found[1].is_some())
+                && (!candidates.subquery || found[2].is_some())
+        },
+        descend,
+        charge,
+    )?;
+    Ok(found)
 }
 
-// Some operands describe filters on another vector. A bare selector in a
-// WITH binding can also be just a matcher set until the binding is expanded.
-fn selector_fragment(parent: &Expr, slot: usize) -> bool {
+// A WITH definition or argument only contributes through a resolved use.
+// A filter narrows the base selector but not an independent @ timestamp.
+fn descend(parent: &Expr, slot: usize, ctx: Context) -> Option<Context> {
     match &parent.0.kind {
-        Kind::Call(name, _) => name.eq_ignore_ascii_case("info") && slot == 1,
-        Kind::Extra(Extra::Matcher(..) | Extra::FilterRef(..)) => true,
-        // A bare x{} or an empty alternative still selects all of x.
-        Kind::Extra(Extra::BoundSelector(_, filters)) => {
-            slot != 0
-                || !super::syntax::selector_counts(filters).is_some_and(|(_, empty)| empty > 0)
+        Kind::Template(Template::With(bindings, _)) => {
+            return (slot == bindings.len()).then_some(ctx)
         }
-        Kind::Template(Template::Reference(..)) => true,
-        Kind::Template(Template::With(bindings, _)) => slot < bindings.len(),
-        _ => false,
+        Kind::Template(Template::Reference(..))
+        | Kind::Extra(Extra::Matcher(..) | Extra::FilterRef(..)) => return None,
+        Kind::Call(name, _) if slot == 1 && name.eq_ignore_ascii_case("info") => return None,
+        Kind::Extra(Extra::BoundSelector(_, filters)) => {
+            let filtered = !unfiltered(filters);
+            return (slot == 0).then_some(Context {
+                counter_input: ctx.counter_input && !filtered,
+                filtered: ctx.filtered || filtered,
+            });
+        }
+        _ => {}
     }
+    Some(Context {
+        counter_input: slot == 0
+            && (counter_call(parent) || ctx.counter_input && transparent_input(parent).is_some()),
+        filtered: slot == 0 && ctx.filtered,
+    })
+}
+
+// A bare x{} or an empty alternative still selects all of x.
+fn unfiltered(filters: &Expr) -> bool {
+    super::syntax::selector_counts(filters).is_some_and(|(_, empty)| empty > 0)
 }
 
 fn broad_selector(node: &Expr) -> bool {
@@ -293,25 +371,33 @@ fn broad_selector(node: &Expr) -> bool {
         })
 }
 
-fn warning(node: &Expr, fragment: bool) -> Option<(&'static str, &'static str)> {
+type Warning = (&'static str, &'static str);
+const COUNTER: Warning = (
+    "counter.aggregate_before_rate",
+    "Aggregating counters first can hide resets. Apply the counter function before aggregation.",
+);
+const BROAD: Warning = (
+    "cost.broad_selector",
+    "A lone broad regex without a metric name may select many series. Check the series count.",
+);
+
+fn counter_call(node: &Expr) -> bool {
+    matches!(&node.0.kind, Kind::Call(name, _) if ["rate", "irate", "increase"]
+        .iter().any(|s| name.eq_ignore_ascii_case(s)))
+}
+
+fn warning(node: &Expr, ctx: Context) -> Option<Warning> {
     match &node.0.kind {
-        Kind::Call(name, args)
-            if ["rate", "irate", "increase"]
-                .iter()
-                .any(|s| name.eq_ignore_ascii_case(s))
-                && args.first().is_some_and(aggregated) =>
-        {
-            Some((
-                "counter.aggregate_before_rate",
-                "Aggregating counters first can hide resets. Apply the counter function before aggregation.",
-            ))
+        Kind::Call(_, args) if counter_call(node) && args.first().is_some_and(aggregated) => {
+            Some(COUNTER)
         }
-        Kind::Selector(_) if !fragment && broad_selector(node) => {
-            Some((
-                "cost.broad_selector",
-                "A lone broad regex without a metric name may select many series. Check the series count.",
-            ))
-        }
+        Kind::Selector(_) if !ctx.filtered && broad_selector(node) => Some(BROAD),
+        _ => subquery_warning(node),
+    }
+}
+
+fn subquery_warning(node: &Expr) -> Option<Warning> {
+    match &node.0.kind {
         Kind::Subquery {
             window: Interval::Literal(window),
             step: Interval::Literal(step),
@@ -373,25 +459,31 @@ fn fold_seconds(expr: &Expr) -> Option<f64> {
 // Follow only the transparent wrappers of the counter input. An aggregation deeper
 // in another function or a sibling is not enough to infer the evaluation order.
 fn aggregated(mut expr: &Expr) -> bool {
-    loop {
-        expr = match &expr.0.kind {
-            Kind::Aggregate(..) => return true,
-            Kind::Parenthesized(child)
-            | Kind::Range(child, _)
-            | Kind::Subquery { child, .. }
-            | Kind::At(child, _)
-            | Kind::Offset(child, _)
-            | Kind::KeepNames(child)
-            | Kind::Extra(
-                Extra::Subquery(child, ..)
-                | Extra::Range(child, ..)
-                | Extra::BoundRange(child, _)
-                | Extra::Offset(child, ..)
-                | Extra::BoundOffset(child, _)
-                | Extra::At(child, _)
-                | Extra::Limit(child, _),
-            ) => child,
-            _ => return false,
-        }
+    while let Some(child) = transparent_input(expr) {
+        expr = child;
+    }
+    matches!(expr.0.kind, Kind::Aggregate(..))
+}
+
+fn transparent_input(expr: &Expr) -> Option<&Expr> {
+    match &expr.0.kind {
+        Kind::Extra(Extra::BoundSelector(child, filters)) if unfiltered(filters) => Some(child),
+        Kind::Template(Template::With(_, child))
+        | Kind::Parenthesized(child)
+        | Kind::Range(child, _)
+        | Kind::Subquery { child, .. }
+        | Kind::At(child, _)
+        | Kind::Offset(child, _)
+        | Kind::KeepNames(child)
+        | Kind::Extra(
+            Extra::Subquery(child, ..)
+            | Extra::Range(child, ..)
+            | Extra::BoundRange(child, _)
+            | Extra::Offset(child, ..)
+            | Extra::BoundOffset(child, _)
+            | Extra::At(child, _)
+            | Extra::Limit(child, _),
+        ) => Some(child),
+        _ => None,
     }
 }

@@ -322,15 +322,52 @@ fn warning(node: &Expr, fragment: bool) -> Option<(&'static str, &'static str)> 
                 let (seconds, steps) = literals::duration(value, false).ok()?;
                 (steps == 0.0).then_some(seconds)
             };
-            // Allow a few ULPs for converting compound and millisecond durations.
-            let steps = fixed(window)? / fixed(step)?;
-            (steps >= 10_000.0 * (1.0 - 4.0 * f64::EPSILON)).then_some((
-                "cost.dense_subquery",
-                "The explicit window spans at least 10,000 steps. Check the resolution and input series count.",
-            ))
+            dense_subquery(fixed(window)?, fixed(step)?)
+        }
+        Kind::Extra(Extra::Subquery(_, window, Some(step), _)) => {
+            dense_subquery(fixed_millis(window)?, fixed_millis(step)?)
         }
         _ => None,
     }
+}
+
+fn dense_subquery(window: f64, step: f64) -> Option<(&'static str, &'static str)> {
+    // Allow a few ULPs for converting compound and millisecond durations.
+    (window / step >= 10_000.0 * (1.0 - 4.0 * f64::EPSILON)).then_some((
+        "cost.dense_subquery",
+        "The explicit window spans at least 10,000 steps. Check the resolution and input series count.",
+    ))
+}
+
+// PromQL rounds bare literals to nanoseconds in the parser. For arithmetic
+// it truncates the final result to milliseconds (promql/durations.go).
+// Keep fractional intermediate values and never infer a zero-length step.
+fn fixed_millis(expr: &Expr) -> Option<f64> {
+    let millis = match expr.0.kind {
+        Kind::Number(n) => (n * 1e9).round() / 1e6,
+        _ => fold_seconds(expr)? * 1000.0,
+    };
+    if millis > i64::MAX as f64 / 1e6 {
+        return None;
+    }
+    let millis = millis.trunc();
+    (millis > 0.0).then_some(millis)
+}
+
+// Strict validation already checked the duration grammar. Fold only these
+// scalar operands in postorder, borrowing the AST and reusing builder math.
+fn fold_seconds(expr: &Expr) -> Option<f64> {
+    let mut pending = vec![(expr, false)];
+    let mut values = Vec::new();
+    while let Some((node, visited)) = pending.pop() {
+        if visited || matches!(node.0.kind, Kind::Number(_)) {
+            literals::finish_duration(node, false, &mut values).ok()?;
+        } else {
+            pending.push((node, true));
+            pending.extend(node.child_refs().rev().map(|child| (child, false)));
+        }
+    }
+    values.pop()?
 }
 
 // Follow only the transparent wrappers of the counter input. An aggregation deeper

@@ -31,7 +31,7 @@ pub(super) fn collect<'a>(
                 return Err("expected a string fragment".into());
             }
             let caller = before;
-            match locate_slot(
+            match locate_slot::<()>(
                 scopes,
                 &nested,
                 name,

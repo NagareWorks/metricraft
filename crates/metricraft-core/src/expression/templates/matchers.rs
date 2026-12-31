@@ -1,6 +1,7 @@
 //! Revalidate parsed matcher values on edits, including moves between scopes.
 use super::{Expr, Kind, Result, Scope, Template, TypeChecks};
 use crate::expression::{parser::regex, syntax};
+use std::collections::{BTreeMap, BTreeSet};
 pub(super) mod names;
 pub(super) mod patterns;
 pub(super) mod propagation;
@@ -454,9 +455,10 @@ fn binding_body(value: &Expr) -> &Expr {
     }
 }
 
-/// Walk the lexical expansion without building a new tree. Preserve the
-/// caller's state through references, parameters and nested WITH bodies.
-pub(in crate::expression) fn visit_reference<'a, S: Copy>(
+/// Walk the lexical expansion without materializing it. Each use site reports
+/// at most one warning of each kind. For each binding and input state, visit
+/// the body once, then replay only the parameter uses for each caller.
+pub(in crate::expression) fn visit_reference<'a, S: Copy + Ord>(
     scopes: &[Scope<'a>],
     root: &'a Expr,
     initial: S,
@@ -464,59 +466,114 @@ pub(in crate::expression) fn visit_reference<'a, S: Copy>(
     descend: fn(&Expr, usize, S) -> Option<S>,
     mut charge: impl FnMut(usize) -> Result<()>,
 ) -> Result<()> {
-    let mut pending = vec![(root, (scopes.len(), usize::MAX), 0, initial)];
-    let mut nested = Vec::new();
-    while let Some((value, mut before, depth, state)) = pending.pop() {
+    enum Task<'a> {
+        Visit(&'a Expr),
+        Arguments(&'a [Expr], (usize, usize)),
+    }
+    use Task::{Arguments, Visit};
+
+    let mut pending = vec![(Visit(root), (scopes.len(), usize::MAX), 0, initial)];
+    let mut nested: Vec<Nested<S>> = Vec::new();
+    // One table per live lexical scope. A sibling WITH reusing the same
+    // depth cannot see the previous scope's entries.
+    type Uses<S> = BTreeMap<(usize, S), BTreeSet<(usize, S)>>;
+    let mut uses: Vec<Uses<S>> = Vec::new();
+    let mut arguments = Vec::new();
+    while let Some((task, mut before, depth, state)) = pending.pop() {
         nested.truncate(depth);
+        uses.resize_with(scopes.len() + depth + 1, BTreeMap::new);
+        arguments.resize_with(uses.len(), BTreeSet::new);
         charge(1)?;
-        match &value.0.kind {
-            _ if done(value, state) => return Ok(()),
+        let value = match task {
+            Visit(value) => value,
+            Arguments(args, (level, binding)) => {
+                let params = &uses[level][&(binding, state)];
+                charge(params.len())?;
+                for &(index, input) in params.iter().rev() {
+                    if let Some(arg) = args.get(index) {
+                        // Different input contexts can replay the same nested
+                        // argument. Its slot is stable within this caller's
+                        // lexical prefix; never merge distinct argument slots.
+                        let key = (before.1, arg as *const Expr, input);
+                        if arguments[before.0].insert(key) {
+                            pending.push((Visit(arg), before, depth, input));
+                        }
+                    }
+                }
+                continue;
+            }
+        };
+        if done(value, state) {
+            return Ok(());
+        }
+        let (scope, body) = match &value.0.kind {
             Kind::Template(Template::With(bindings, body)) => {
-                nested.push(Nested::Bindings {
-                    bindings,
-                    outer: before,
-                });
-                pending.push((
-                    body,
-                    (scopes.len() + nested.len(), usize::MAX),
-                    nested.len(),
-                    state,
-                ));
+                (Scope::Bindings(bindings, None), body)
             }
             Kind::Template(Template::Reference(name, args, kind))
                 if *kind != super::ReferenceKind::DeferredCall =>
             {
                 let caller = before;
-                let Some(Target::Value(target)) =
-                    locate_slot(scopes, &nested, name, false, &mut before, &mut charge)?
+                let target =
+                    match locate_slot(scopes, &nested, name, false, &mut before, &mut charge)? {
+                        Some(Target::Value(target)) => target,
+                        Some(Target::Parameter(_, index)) => {
+                            if before.0 > scopes.len() {
+                                let Nested::Analysis {
+                                    outer: (level, binding),
+                                    input,
+                                    ..
+                                } = nested[before.0 - scopes.len() - 1]
+                                else {
+                                    unreachable!()
+                                };
+                                uses[level]
+                                    .entry((binding, input))
+                                    .or_default()
+                                    .insert((index, state));
+                            }
+                            continue;
+                        }
+                        None => continue,
+                    };
+                // LIFO: finish the declaration before following its arguments
+                // in the caller's environment. Unused arguments stay unvisited.
+                if !args.is_empty() {
+                    pending.push((Arguments(args, before), caller, depth, state));
+                }
+                let std::collections::btree_map::Entry::Vacant(entry) =
+                    uses[before.0].entry((before.1, state))
                 else {
                     continue;
                 };
+                entry.insert(BTreeSet::new());
                 if let Kind::Template(Template::Definition(signature, body)) = &target.0.kind {
-                    nested.push(Nested::Call {
-                        names: &signature.names,
-                        args,
-                        outer: before,
-                        caller,
-                    });
-                    pending.push((
-                        body,
-                        (scopes.len() + nested.len(), usize::MAX),
-                        nested.len(),
-                        state,
-                    ));
+                    (Scope::Parameters(signature, target), body)
                 } else {
-                    pending.push((target, before, depth, state));
+                    pending.push((Visit(target), before, depth, state));
+                    continue;
                 }
             }
             _ => {
                 let children = value.child_refs();
                 charge(children.len())?;
                 pending.extend(children.enumerate().rev().filter_map(|(slot, child)| {
-                    descend(value, slot, state).map(|next| (child, before, depth, next))
+                    descend(value, slot, state).map(|next| (Visit(child), before, depth, next))
                 }));
+                continue;
             }
-        }
+        };
+        nested.push(Nested::Analysis {
+            scope,
+            outer: before,
+            input: state,
+        });
+        pending.push((
+            Visit(body),
+            (scopes.len() + nested.len(), usize::MAX),
+            nested.len(),
+            state,
+        ));
     }
     Ok(())
 }
@@ -526,7 +583,7 @@ fn resolve_slot<'a>(
     name: &'a str,
     follow_aliases: bool,
 ) -> Option<Target<'a>> {
-    locate_slot(
+    locate_slot::<()>(
         scopes,
         &[],
         name,
@@ -539,7 +596,14 @@ fn resolve_slot<'a>(
 
 // A nested string body may point back into an earlier binding. Store just
 // the borrowed names and the lexical prefix visible at the declaration.
-enum Nested<'a> {
+enum Nested<'a, S = ()> {
+    // Diagnostics follow parameter uses. String expansion below substitutes
+    // the actual arguments immediately instead.
+    Analysis {
+        scope: Scope<'a>,
+        outer: (usize, usize),
+        input: S,
+    },
     Bindings {
         bindings: &'a [(String, Expr)],
         outer: (usize, usize),
@@ -556,9 +620,9 @@ enum Nested<'a> {
 
 // A concatenated binding introduces several lookups. Each term sees
 // precisely the scopes and the binding prefix preceding its declaration.
-fn locate_slot<'a>(
+fn locate_slot<'a, S>(
     scopes: &[Scope<'a>],
-    nested: &[Nested<'a>],
+    nested: &[Nested<'a, S>],
     mut name: &'a str,
     follow_aliases: bool,
     before: &mut (usize, usize),
@@ -573,6 +637,10 @@ fn locate_slot<'a>(
         let local;
         let scope = if level > scopes.len() {
             match &nested[level - scopes.len() - 1] {
+                Nested::Analysis { scope, outer, .. } => {
+                    cursor = *outer;
+                    scope
+                }
                 Nested::Bindings { bindings, outer } => {
                     cursor = *outer;
                     local = Scope::Bindings(bindings, None);
@@ -604,6 +672,7 @@ fn locate_slot<'a>(
                 for (i, param) in params.names.iter().enumerate() {
                     charge(param.len().min(name.len()).max(1))?;
                     if param == name {
+                        *before = (level, i);
                         return Ok(Some(Target::Parameter(decl, i)));
                     }
                 }

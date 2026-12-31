@@ -82,6 +82,41 @@ fn only_warn_when_the_risky_shape_is_present() {
 }
 
 #[test]
+fn computed_subqueries_only_warn_for_known_positive_intervals() {
+    let expected = check("up[10000s:1s]", PromQl);
+    for source in [
+        "up[(10000s):1s]",
+        "up[100s:(100s - 99990ms)]",
+        "up[(10s):(3ms / 2)]",
+        "up[10s:(1ms / 2 + 1ms / 2)]",
+        "up[(6h + 4h) / 2:min_of(2s, 1s)]",
+        "up[max_of(1h, 3h):(1s)]",
+        "up[10000s:(2s - 1s)]",
+    ] {
+        assert_eq!(check(source, PromQl), expected, "{source}");
+    }
+    for source in [
+        "up[(1d * 2):]",
+        "up[1d:(100ms + 200ms - 300ms)]",
+        "up[99999ms:(100s - 99990ms)]",
+        "up[(10000s):1001ms]",
+        "up[10s:(1ms / 2)]",
+        "up[(1e6 * 1e6):1s]",
+        "up[(1d + range()):1s]",
+        "up[1d:max_of(step(), 1s)]",
+        "up[1d:(1s - 1s)]",
+        "up[1d:(1s - 2s)]",
+        "up[1d:(1s / (3 - 3))]",
+    ] {
+        assert!(check(source, PromQl).is_empty(), "{source}");
+    }
+    assert_eq!(
+        check("up[(1s / 0s):1s]", PromQl)[0].code,
+        "query.validation"
+    );
+}
+
+#[test]
 fn distinguish_selector_fragments_from_independent_queries() {
     let mut options = ParseOptions::default();
     options.build.experimental_functions = true;
@@ -188,6 +223,100 @@ fn counter_advice_follows_lexical_bindings_at_their_use_sites() {
     assert_eq!(both[0].code, "counter.aggregate_before_rate");
     assert_eq!(both[1].code, "cost.broad_selector");
     assert!(both.iter().all(|d| d.location == Location::Path(vec![1])));
+}
+
+#[test]
+fn reference_work_tracks_bindings_not_expanded_occurrences() {
+    let mut bindings = vec!["a0=up".to_owned()];
+    for i in 1..=19 {
+        let prev = i - 1;
+        bindings.push(format!("a{i}=a{prev}+a{prev}"));
+    }
+    let chain = format!("WITH ({}) a19", bindings.join(","));
+    assert!(check(&format!("{chain} + sum(rate(foo))"), MetricsQl).is_empty());
+    let found = check(&format!("{chain} + rate(sum(foo))"), MetricsQl);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].code, "counter.aggregate_before_rate");
+    assert_eq!(found[0].location, Location::Path(vec![20, 1]));
+
+    // The same value may be used normally and as a counter input. Calls at
+    // the same nesting depth can also bind different arguments.
+    for query in [
+        "WITH (x=sum(foo), y=x + rate(x)) y",
+        "WITH (a=sum(foo), f(x)=WITH (y=x) rate(y), v=f(up)+f(a)) v",
+    ] {
+        assert_eq!(
+            check(query, MetricsQl)[0].code,
+            "counter.aggregate_before_rate"
+        );
+    }
+}
+
+#[test]
+fn repeated_calls_reuse_parameter_uses_not_argument_values() {
+    let mut bindings = vec!["a0(x)=x".to_owned()];
+    for i in 1..=19 {
+        let prev = i - 1;
+        bindings.push(format!("a{i}(x)=a{prev}(x)+a{prev}(x)"));
+    }
+    let chain = format!("WITH ({}) a19(up)", bindings.join(","));
+    for suffix in ["sum(rate(foo))", "avg_over_time(foo[5m:1m])"] {
+        assert!(check(&format!("{chain} + {suffix}"), MetricsQl).is_empty());
+    }
+    let found = check(&format!("{chain} + rate(sum(foo))"), MetricsQl);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].location, Location::Path(vec![20, 1]));
+
+    for source in [
+        "WITH (f(x)=x+rate(x), v=f(up)+f(sum(foo))) v",
+        "WITH (f(x)=WITH (g(y)=rate(x)+y) g(up), v=f(up)+f(sum(foo))) v",
+        "WITH (f(x)=rate(x), g(x)=f(x), v=g(up)+g(sum(foo))) v",
+        "WITH (f(x)=rate(x), v=f(up)+f(f(sum(foo)))) v",
+    ] {
+        let found = check(source, MetricsQl);
+        assert_eq!(found.len(), 1, "{source}: {found:?}");
+        assert_eq!(found[0].code, "counter.aggregate_before_rate", "{source}");
+    }
+    assert!(check("WITH (f(x,y)=rate(x), v=f(up,sum(foo))) v", MetricsQl).is_empty());
+}
+
+#[test]
+fn nested_arguments_are_checked_once_per_input_context() {
+    let nest = |value| {
+        format!(
+            "WITH (f(x)=x+rate(x)) {}{value}{}",
+            "f(".repeat(21),
+            ")".repeat(21)
+        )
+    };
+    for suffix in ["sum(rate(foo))", "avg_over_time(foo[5m:1m])"] {
+        let safe = format!("{} + {suffix}", nest("up"));
+        assert!(check(&safe, MetricsQl).is_empty());
+        let risky = format!("{} + {suffix}", nest("sum(up)"));
+        let found = check(&risky, MetricsQl);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].code, "counter.aggregate_before_rate");
+        assert_eq!(found[0].location, Location::Path(vec![1, 0]));
+    }
+}
+
+#[test]
+fn filtered_references_still_evaluate_their_timestamps() {
+    for (query, code) in [
+        (
+            r#"WITH (v={job=~".+"} @ scalar(rate(sum(foo)))) v{job="api"}"#,
+            "counter.aggregate_before_rate",
+        ),
+        (
+            r#"WITH (v=up @ scalar({job=~".+"})) v{job="api"}"#,
+            "cost.broad_selector",
+        ),
+    ] {
+        let found = check(query, MetricsQl);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].code, code);
+        assert_eq!(found[0].location, Location::Path(vec![1, 0]));
+    }
 }
 
 #[test]

@@ -7,7 +7,7 @@ use super::{
     templates::{visit_reference, Scope, Template, TypeChecks},
     BuildOptions, Expr, Extra, Kind, Mode, ParseError, ParseErrorKind, ParseOptions, Validation,
 };
-use std::{borrow::Cow, fmt::Write, ops::Range};
+use std::{borrow::Cow, collections::HashMap, fmt::Write, ops::Range, sync::Arc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -145,7 +145,9 @@ impl Expr {
             TypeChecks::new(Validation::Strict),
             |node, _| {
                 if mode == Mode::MetricsQl {
-                    candidates.selector |= broad_selector(node);
+                    if !candidates.selector {
+                        candidates.selector = has_broad_selector(node);
+                    }
                     candidates.counter |= counter_call(node);
                     candidates.subquery |= matches!(
                         node.0.kind,
@@ -177,7 +179,7 @@ impl Expr {
         let mut result = Vec::new();
         let mut path = Vec::new();
         let mut parents = Vec::new();
-        let mut scopes = Vec::new();
+        let mut scratch = ReferenceScratch::default();
         let mut pending = vec![(self, 0, 0, Context::default())];
         // A deep shared graph can have far more path elements than nodes.
         let mut remaining = 100_000usize;
@@ -211,7 +213,7 @@ impl Expr {
                 match warnings_at_use(
                     &parents,
                     &path,
-                    &mut scopes,
+                    &mut scratch,
                     node,
                     context,
                     candidates,
@@ -275,10 +277,18 @@ struct Context {
     filtered: bool,
 }
 
+#[derive(Default)]
+struct ReferenceScratch<'a> {
+    scopes: Vec<Scope<'a>>,
+    // Subquery density depends only on the node, including a negative result.
+    // The input AST owns every node for this entire diagnostic pass.
+    subqueries: HashMap<*const super::Node, Option<Warning>>,
+}
+
 fn warnings_at_use<'a>(
     parents: &[&'a Expr],
     path: &[usize],
-    scopes: &mut Vec<Scope<'a>>,
+    scratch: &mut ReferenceScratch<'a>,
     reference: &'a Expr,
     context: Context,
     candidates: Candidates,
@@ -291,6 +301,7 @@ fn warnings_at_use<'a>(
         Ok(())
     };
     charge(path.len())?;
+    let ReferenceScratch { scopes, subqueries } = scratch;
     scopes.clear();
     for (&parent, &slot) in parents.iter().zip(path) {
         match &parent.0.kind {
@@ -315,8 +326,16 @@ fn warnings_at_use<'a>(
             if candidates.selector && !ctx.filtered && broad_selector(node) {
                 found[1] = Some(BROAD);
             }
-            if candidates.subquery && found[2].is_none() {
-                found[2] = subquery_warning(node);
+            if candidates.subquery
+                && found[2].is_none()
+                && matches!(
+                    node.0.kind,
+                    Kind::Subquery { .. } | Kind::Extra(Extra::Subquery(..))
+                )
+            {
+                found[2] = *subqueries
+                    .entry(Arc::as_ptr(&node.0))
+                    .or_insert_with(|| subquery_warning(node));
             }
             (!candidates.counter || found[0].is_some())
                 && (!candidates.selector || found[1].is_some())
@@ -338,6 +357,7 @@ fn descend(parent: &Expr, slot: usize, ctx: Context) -> Option<Context> {
         Kind::Template(Template::Reference(..))
         | Kind::Extra(Extra::Matcher(..) | Extra::FilterRef(..)) => return None,
         Kind::Call(name, _) if slot == 1 && name.eq_ignore_ascii_case("info") => return None,
+        Kind::Extra(Extra::Selectors(..)) => return Some(ctx),
         Kind::Extra(Extra::BoundSelector(_, filters)) => {
             let filtered = !unfiltered(filters);
             return (slot == 0).then_some(Context {
@@ -357,6 +377,25 @@ fn descend(parent: &Expr, slot: usize, ctx: Context) -> Option<Context> {
 // A bare x{} or an empty alternative still selects all of x.
 fn unfiltered(filters: &Expr) -> bool {
     super::syntax::selector_counts(filters).is_some_and(|(_, empty)| empty > 0)
+}
+
+// Selector alternatives render together. Inspect the actual branches once
+// before enabling reference expansion, including nested groups from builders.
+fn has_broad_selector(node: &Expr) -> bool {
+    let Kind::Extra(Extra::Selectors(branches, ..)) = &node.0.kind else {
+        return broad_selector(node);
+    };
+    let mut pending = vec![branches];
+    while let Some(group) = pending.pop() {
+        for branch in group {
+            if let Kind::Extra(Extra::Selectors(nested, ..)) = &branch.0.kind {
+                pending.push(nested);
+            } else if broad_selector(branch) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn broad_selector(node: &Expr) -> bool {
